@@ -1,6 +1,8 @@
 fastapi==0.115.0
 uvicorn[standard]==0.30.6
 pydantic-settings==2.5.2
+# pydantic-settings 2.5.2 usa una función interna que pydantic 2.14 ya no tiene
+pydantic==2.13.5
 psycopg[binary]==3.2.1
 pgvector==0.3.4
 sentence-transformers==3.1.1
