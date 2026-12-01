@@ -5,8 +5,10 @@ y audios transcritos, agrupados por la foto a la que se refieren.
 Solo con la sesión iniciada en la plataforma: así los participantes del estudio
 no pueden pedirle al asistente (en Telegram, donde no hay sesión, o en el chat
 web sin entrar) lo que describieron los demás y copiarlo."""
+import difflib
 import logging
 import re
+import unicodedata
 from datetime import date, timedelta
 from typing import Any
 
@@ -43,6 +45,42 @@ NOTA = ("Son descripciones cualitativas que las personas de un grupo de Telegram
         "personas, sin compararlas. Son percepciones: no las conviertas en valores de flujo. "
         "'pregunta' es el código de la pregunta que respondía cada texto (ADICIONAL: lo que agregó al final); "
         "los «No sé» y «No aplica» solo se cuentan.")
+
+
+def _plano(texto: Any) -> str:
+    base = unicodedata.normalize("NFKD", str(texto or "")).encode("ascii", "ignore").decode().lower()
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", base).split())
+
+
+def resolver_sitio(pedido: str, sitios: list[str]) -> str | None:
+    """El grupo al que se refiere la persona aunque lo escriba distinto: sin
+    tildes ni guiones («guatavita monquentiva»), solo una parte («Monquentiva»)
+    o con un error de digitación («monquetiva»). None si no se parece a ninguno."""
+    pedido_plano = _plano(pedido)
+    if not pedido_plano:
+        return None
+    planos = {s: _plano(s) for s in sitios}
+    exactos = [s for s, p in planos.items() if pedido_plano == p]
+    if exactos:
+        return exactos[0]
+    junto = pedido_plano.replace(" ", "")
+    contienen = [s for s, p in planos.items() if pedido_plano in p or junto in p.replace(" ", "")]
+    if contienen:
+        # «Chingaza» está en dos grupos: se deja la búsqueda tal cual para que traiga ambos.
+        return contienen[0] if len(contienen) == 1 else None
+    palabras: dict[str, set[str]] = {}
+    for s, p in planos.items():
+        for w in p.split():
+            if len(w) >= 4:
+                palabras.setdefault(w, set()).add(s)
+    candidatos: set[str] = set()
+    for w in pedido_plano.split():
+        for parecida in difflib.get_close_matches(w, list(palabras), n=2, cutoff=0.8):
+            candidatos |= palabras[parecida]
+    if len(candidatos) == 1:
+        return candidatos.pop()
+    completa = difflib.get_close_matches(pedido_plano, list(planos.values()), n=1, cutoff=0.75)
+    return next((s for s, p in planos.items() if completa and p == completa[0]), None)
 
 
 def _fechas(valor: Any) -> tuple[date | None, date | None]:
@@ -92,7 +130,9 @@ class ObservacionesGrupoToolProvider(ToolProvider):
                 "en audio sobre ellas. Sin 'foto' devuelve una lista breve (número, fecha y hora, título y "
                 "cuántas descripciones tiene cada foto); con 'foto' (o ultima=true) devuelve esa foto con sus "
                 "descripciones, lo que la IA ve en ella y la imagen. Filtra por sitio y fecha. Es solo lo de "
-                "Telegram: los archivos subidos desde el chat se consultan con consultar_archivos_subidos. Con "
+                "Telegram: los archivos subidos desde el chat se consultan con consultar_archivos_subidos. Sin "
+                "ningún argumento devuelve también los grupos registrados: úsala cuando pregunten qué grupos hay "
+                "o por los datos de un grupo (por ejemplo Guatavita-Monquentiva o Chingaza-Calostros). Con "
                 "exportar=true entrega el Excel: cada respuesta a las preguntas de cada foto con su fecha, "
                 "autor, ubicación y los atributos del sitio que menciona (cielo, agua, suelo, vegetación, "
                 "olor...), una fila por persona y foto, las fotos y el listado de preguntas. Solo funciona con "
@@ -101,7 +141,8 @@ class ObservacionesGrupoToolProvider(ToolProvider):
             parameters={
                 "type": "object",
                 "properties": {
-                    "sitio": {"type": "string", "description": "Nombre del sitio del grupo, por ejemplo Paramox"},
+                    "sitio": {"type": "string", "description": "Nombre del grupo o de su sitio, por ejemplo "
+                                                               "Guatavita-Monquentiva"},
                     "fecha": {"type": "string", "description": "AAAA-MM-DD, AAAA-MM, «hoy» o «ayer»"},
                     "foto": {"type": "integer", "description": "Número de la foto si se pregunta por una concreta"},
                     "ultima": {"type": "boolean", "description": "true si se pregunta por la última foto enviada"},
@@ -132,6 +173,12 @@ class ObservacionesGrupoToolProvider(ToolProvider):
         foto = arguments.get("foto")
         foto = int(foto) if foto not in (None, "") else None
         sitio = str(arguments.get("sitio") or "").strip()
+        grupos = self._servicio.grupos()
+        nombres = [g["sitio"] for g in grupos]
+        if sitio:
+            # Se escribe de muchas formas («monquetiva», «guatavita monquentiva»): se
+            # busca el grupo registrado más parecido antes de filtrar.
+            sitio = resolver_sitio(sitio, nombres) or sitio
         filas = self._servicio.consultar(sitio, desde, hasta, foto)
         if arguments.get("ultima") and foto is None and filas:
             fotos = [f for f in filas if f["tipo"] == "foto"]
@@ -142,13 +189,16 @@ class ObservacionesGrupoToolProvider(ToolProvider):
             sitios_foto = sorted({f["sitio"] for f in filas})
             return {"aclarar": f"La foto {foto} existe en varios grupos ({', '.join(sitios_foto)}). "
                                "Pregunta de qué sitio es y vuelve a consultar con 'sitio'."}
+        registrados = [{"grupo": g["sitio"], "activo": g["activo"], "mensajes": g["mensajes"]} for g in grupos]
         if not filas:
-            grupos = [g["sitio"] for g in self._servicio.grupos()]
-            return {"sin_datos": True,
-                    "nota": "No hay mensajes de grupos de observación con esos criterios. "
-                            + (f"Grupos registrados: {', '.join(grupos)}." if grupos else "No hay grupos registrados.")}
+            return {"sin_datos": True, "grupos_registrados": registrados,
+                    "nota": ("No hay fotos ni descripciones con esos criterios. Dile a la persona cuáles grupos hay "
+                             "(grupos_registrados) y pregúntale si se refiere a uno de ellos; no digas que no tienes "
+                             "acceso." if grupos else "No hay grupos de observación registrados.")}
         datos = resumir(filas)
         salida = _detalle(datos) if foto is not None else _lista(datos)
+        if foto is None and not sitio:
+            salida["grupos_registrados"] = registrados
         if arguments.get("exportar"):
             sitios = sorted({f["sitio"] for f in filas})
             salida["exportar"] = {"titulo": "Respuestas", "filas": _filas_mensajes(filas),

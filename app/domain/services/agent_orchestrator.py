@@ -31,6 +31,11 @@ HISTORY_MAX_CHARS = 6000
 # Si la pregunta se parece mucho a un término del diccionario de campo, su
 # definición se entrega al modelo desde el principio (ver _consultar_diccionario).
 SIEMPRE_VISIBLES = {"listar_sitios"}
+# Con la sesión iniciada, la de los grupos de observación también va siempre:
+# «los datos del grupo Guatavita-Monquentiva» o «¿a qué grupos tienes acceso?» no
+# se parecen a su descripción y el enrutador la dejaba por fuera (el modelo
+# contestaba que no tenía acceso).
+VISIBLES_CON_SESION = {"consultar_observaciones_grupo"}
 HERRAMIENTA_DICCIONARIO = "buscar_diccionario"
 # Palabras de los títulos del diccionario que no identifican un término por sí solas.
 # Herramientas cuyos resultados se pueden descargar en Excel. Solo tras una de
@@ -246,6 +251,8 @@ class AgentOrchestrator:
         # listar_sitios siempre va: un nombre propio suelto («¿dónde queda Calostros?»)
         # no se parece a ninguna descripción y el modelo contestaba que no sabía.
         visibles = [*visibles, *[t for t in todas if t.name in SIEMPRE_VISIBLES and t not in visibles]]
+        if autorizacion_actual.get():
+            visibles = [*visibles, *[t for t in todas if t.name in VISIBLES_CON_SESION and t not in visibles]]
         if acepta_excel or re.search(r"excel|xlsx|exporta", text.lower()):
             # «dámelo en Excel» no se parece a ninguna herramienta: van todas las que exportan.
             visibles = [*visibles, *[t for t in todas if t.name in HERRAMIENTAS_EXPORTABLES and t not in visibles]]
