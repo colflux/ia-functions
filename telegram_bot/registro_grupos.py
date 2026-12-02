@@ -61,6 +61,19 @@ INSTRUCCIONES_PERSONA = (
     "proyecto; en cualquiera puedes tocar «Prefiero no responder».\n\n"
     "Responde con tus palabras, por escrito o con una nota de voz. Si te equivocas, toca «↩️ Corregir la "
     "anterior»; y al terminar podrás cambiar cualquier respuesta.")
+# Modo «caracterización y descripción libre»: el listado tiene activas solo las
+# preguntas sobre la persona (alcance persona) y ninguna de la foto. Quien no se
+# ha caracterizado responde primero esas preguntas y después describe libremente.
+INSTRUCCIONES_PERSONA_LIBRE = (
+    "Esta es la foto del sitio «{sitio}». Antes de describirla, te haré {persona} preguntas sobre ti. Estas solo "
+    "se hacen esta vez, sirven para el estudio y solo las ve el equipo del proyecto; en cualquiera puedes tocar "
+    "«Prefiero no responder».\n\n"
+    "Responde con tus palabras, por escrito o con una nota de voz. Si te equivocas, toca «↩️ Corregir la anterior».")
+SEGUIMOS_PERSONA_LIBRE = ("Seguimos con las preguntas sobre ti: te faltan {pendientes}. Después describes la foto del "
+                          "sitio «{sitio}».")
+FIN_PERSONA_LIBRE = "Gracias, terminamos las preguntas sobre ti."
+DESCRIBE_LIBRE = ("Ahora describe la foto con tus palabras: lo que ves, oyes, hueles o sientes del lugar. Puedes "
+                  "escribir o enviar notas de voz, en uno o varios mensajes. Cuando termines, toca «✅ Terminar».")
 SEGUIMOS = "Seguimos con la foto del sitio «{sitio}»: ya respondiste {respondidas} de {total} preguntas."
 SEGUIMOS_PERSONA = "Seguimos con las preguntas sobre ti: te faltan {pendientes}. Después siguen las de la foto del sitio «{sitio}»."
 YA_RESPONDIDAS = "Ya respondiste las {total} preguntas de esta foto del sitio «{sitio}»."
@@ -228,6 +241,12 @@ def es_fin(texto: str) -> bool:
     return _plano(texto) in FIN
 
 
+def sin_preguntas_de_foto(pregunta: dict | None) -> bool:
+    """El listado no tiene preguntas activas sobre la foto (solo, quizá, las de la
+    persona): después de la caracterización, la descripción es libre."""
+    return bool(pregunta) and "total_foto" in pregunta and not pregunta.get("total_foto")
+
+
 def es_de_persona(pregunta: dict | None) -> bool:
     return bool(pregunta) and pregunta.get("alcance") == "persona" and not pregunta.get("cierre")
 
@@ -257,6 +276,8 @@ def texto_lista(lista: list[dict]) -> str:
 
 def texto_pregunta(pregunta: dict) -> str:
     if pregunta.get("cierre"):
+        if sin_preguntas_de_foto(pregunta):
+            return DESCRIBE_LIBRE
         return PREGUNTA_FINAL.format(pregunta=pregunta["pregunta"])
     numero, total = pregunta.get("numero_en") or pregunta["paso"] + 1, pregunta.get("de") or pregunta["total"]
     if es_de_persona(pregunta):
@@ -617,6 +638,16 @@ class RegistroGrupos:
         total = pregunta.get("total_foto", pregunta["total"])
         respondidas = pregunta.get("respondidas", 0)
         pendientes = pregunta.get("persona_pendientes", 0)
+        if sin_preguntas_de_foto(pregunta):
+            if not es_de_persona(pregunta):
+                # Ya se caracterizó (o no hay preguntas sobre la persona): descripción libre.
+                self._tg.enviar(chat, INSTRUCCIONES.format(sitio=datos["sitio"]), teclado=TECLADO_DESCRIPCION)
+                return
+            plantilla = (INSTRUCCIONES_PERSONA_LIBRE if pendientes == pregunta.get("persona_total")
+                         else SEGUIMOS_PERSONA_LIBRE)
+            self._tg.enviar(chat, plantilla.format(sitio=datos["sitio"], persona=pendientes, pendientes=pendientes))
+            self._preguntar(chat, pregunta)
+            return
         if es_de_persona(pregunta) and pendientes == pregunta.get("persona_total"):
             intro = INSTRUCCIONES_PERSONA.format(sitio=datos["sitio"], total=total, persona=pendientes)
         elif es_de_persona(pregunta):
@@ -747,6 +778,8 @@ class RegistroGrupos:
                 antes = CAMBIADA
             if es_de_persona(actual) and not es_de_persona(pregunta) and not pregunta.get("cierre"):
                 antes = f"{antes}\n\n{AHORA_FOTO}"  # terminó las preguntas sobre la persona
+            elif es_de_persona(actual) and sin_preguntas_de_foto(pregunta) and pregunta.get("cierre"):
+                antes = f"{antes}\n\n{FIN_PERSONA_LIBRE}"  # y sigue la descripción libre
             self._preguntar(chat, pregunta, antes)
             return
         self._tg.enviar(chat, GUARDADO, mensaje["message_id"], teclado=TECLADO_DESCRIPCION)
@@ -824,9 +857,14 @@ class RegistroGrupos:
                 en_curso = self.en_curso(persona)
                 if en_curso:
                     siguiente = en_curso.get("pregunta") or {}
-                    cambio = (resultado.get("pregunta_alcance") == "persona" and not es_de_persona(siguiente)
-                              and not siguiente.get("cierre"))
-                    self._preguntar(chat, siguiente, AHORA_FOTO if cambio else "")
+                    de_persona = resultado.get("pregunta_alcance") == "persona" and not es_de_persona(siguiente)
+                    if de_persona and not siguiente.get("cierre"):
+                        antes = AHORA_FOTO
+                    elif de_persona and sin_preguntas_de_foto(siguiente):
+                        antes = FIN_PERSONA_LIBRE
+                    else:
+                        antes = ""
+                    self._preguntar(chat, siguiente, antes)
         except Exception:
             logger.exception("No se pudo avisar la transcripción del audio %s", id_)
 

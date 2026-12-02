@@ -168,6 +168,19 @@ preguntas adaptadas a la foto: quedan en el listado como inactivas).
    no se cambia una vez hay respuestas (es lo que las une en el Excel); para una
    pregunta nueva, un código nuevo. Otra ruta: variable `PREGUNTAS_FOTO`. Sin
    archivo, la descripción es libre, como antes.
+
+   Con la columna `activa` se elige entre tres formas de trabajar, sin tocar
+   código:
+
+   | Listado | Qué pasa al tocar «Describir esta foto» |
+   |---|---|
+   | Todo en `si` | Caracterización (la primera vez) y las 31 preguntas de la foto. |
+   | Solo `alcance = persona` en `si` | Caracterización para quien no la ha hecho y después descripción libre («Ahora describe la foto con tus palabras…»); quien ya se caracterizó va directo a la descripción libre. |
+   | Todo en `no` | Descripción libre para todos, sin caracterización. |
+
+   El despliegue deja el listado como está en GitHub (todo en `si`): si se
+   cambió a mano en el servidor, hay que volver a cambiarlo después de cada
+   despliegue.
 2. **Una por una:** la pregunta que toca es la primera del listado que la
    persona no ha respondido sobre esa foto. Si deja la foto a medias y vuelve a
    tocar «✍️ Describir esta foto», sigue donde iba; si ya respondió todo, pasa a
