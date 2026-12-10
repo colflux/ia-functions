@@ -15,6 +15,7 @@ Guía completa: evaluacion/GUIA_CORRIDA.txt. Esquema del resultado: evaluacion/e
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -27,6 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from app.domain.services.consumo import ORIGEN_EVALUACION, en_conversacion
 from evaluacion.banco import CARPETA_BANCO, Banco, ErrorBanco, Pregunta, cargar_banco, sha256_banco
 from evaluacion.copia_api import PIEZA as PIEZA_COPIA, CopiaApi, ErrorCopia, Relleno, cargar_copia, rellenar
 from evaluacion.corrida import (
@@ -61,6 +63,10 @@ class Opciones:
     solo: list[str] | None = None
     max_preguntas: int | None = None
     repetir_saturadas: bool = False
+    # Configuración por corrida (None = la de producción, o sea la línea base v0).
+    prompt: Path | None = None    # archivo de texto con el prompt de sistema
+    top_k: int | None = None      # fragmentos que devuelve el RAG
+    modelo: str | None = None     # modelo del proveedor configurado (no cambia de proveedor)
 
 
 @dataclass
@@ -86,18 +92,29 @@ class CorridaInterrumpida(KeyboardInterrupt):
 
 
 @contextmanager
-def app_en_proceso(sesion_simulada: bool):
+def app_en_proceso(sesion_simulada: bool, prompt: str | None = None, top_k: int | None = None,
+                   modelo: str | None = None):
     """Arma el orquestador del container con el proveedor medido, las guardias y, si se
-    pide, la sesión simulada. Al salir deja el container como estaba."""
+    pide, la sesión simulada. Al salir deja el container como estaba.
+
+    ``prompt``, ``top_k`` y ``modelo`` se inyectan por constructor (``armar_orquestador`` y
+    ``armar_tool_registry``); sin ellos se usa exactamente lo de producción (línea base v0).
+    El modelo se fija en la configuración del proveedor elegido y se restaura al salir."""
     from app.bootstrap import container as c
     from app.config import settings
     from evaluacion.medicion import LLMMedido
 
+    campo_modelo = f"{(settings.llm_provider or '').strip().lower()}_model"
+    if modelo and not hasattr(settings, campo_modelo):
+        raise EntornoInvalido([f"--modelo: LLM_PROVIDER «{settings.llm_provider}» no tiene un modelo configurable"])
+    modelo_original = getattr(settings, campo_modelo, None)
     guardia_bd = GuardiaBaseDatos().instalar()
     guardia_http = GuardiaHttp(settings.backend_api_base_url).instalar()
     originales = {n: getattr(c, n) for n in ("get_llm_provider", "BackendUserDirectory")}
     centinela = token_centinela() if sesion_simulada else None
     try:
+        if modelo:
+            setattr(settings, campo_modelo, modelo)
         for nombre in _CACHES:
             getattr(c, nombre).cache_clear()
         if sesion_simulada:
@@ -105,8 +122,15 @@ def app_en_proceso(sesion_simulada: bool):
             c.BackendUserDirectory = lambda *a, **k: directorio
         medido = LLMMedido(originales["get_llm_provider"]())
         c.get_llm_provider = lambda: medido
-        yield Proceso(c.get_orchestrator(), c.get_tool_registry(), medido, centinela, guardia_bd, guardia_http)
+        if top_k is None and prompt is None:
+            orquestador, registro = c.get_orchestrator(), c.get_tool_registry()
+        else:
+            registro = c.armar_tool_registry(top_k=top_k)
+            orquestador = c.armar_orquestador(registro, prompt)
+        yield Proceso(orquestador, registro, medido, centinela, guardia_bd, guardia_http)
     finally:
+        if modelo:
+            setattr(settings, campo_modelo, modelo_original)
         for nombre, valor in originales.items():
             setattr(c, nombre, valor)
         for nombre in _CACHES:
@@ -149,16 +173,19 @@ def preguntar(prep: Preparada, proc: Proceso, corrida_id: str, pausa_s: float,
     bloqueos_antes = (len(proc.guardia_bd.bloqueos), len(proc.guardia_http.bloqueos))
     inicio = datetime.now(timezone.utc).isoformat(timespec="seconds")
     try:
-        for turno in prep.turnos:  # mismo usuario y en orden; no se miden
+        # Origen «evaluacion»: el consumo de la corrida queda aparte y no dispara la alerta de
+        # producción. Una conversación por pregunta (el usuario sintético es único).
+        with en_conversacion(usuario, usuario, ORIGEN_EVALUACION):
+            for turno in prep.turnos:  # mismo usuario y en orden; no se miden
+                proc.medido.iniciar()
+                proc.orquestador.respond(turno, usuario, autorizacion)
+                proc.medido.tomar()
+                dormir(pausa_s)
             proc.medido.iniciar()
-            proc.orquestador.respond(turno, usuario, autorizacion)
-            proc.medido.tomar()
-            dormir(pausa_s)
-        proc.medido.iniciar()
-        t0 = time.monotonic()
-        salida = proc.orquestador.respond(prep.final, usuario, autorizacion)
-        latencia = round(time.monotonic() - t0, 3)
-        llamadas = proc.medido.tomar()
+            t0 = time.monotonic()
+            salida = proc.orquestador.respond(prep.final, usuario, autorizacion)
+            latencia = round(time.monotonic() - t0, 3)
+            llamadas = proc.medido.tomar()
     except Exception as exc:  # una falla de infraestructura no es una respuesta del bot
         proc.medido.tomar()
         r = ResultadoPregunta(id=p.id, tipo=p.tipo, respuesta="", error=f"{type(exc).__name__}: {exc}",
@@ -196,6 +223,37 @@ def _consumo(r: ResultadoPregunta, llamadas) -> None:
     r.modelos = sorted({l.modelo for l in llamadas if l.modelo})
 
 
+def _leer_prompt(ruta: Path | None) -> str | None:
+    if ruta is None:
+        return None
+    try:
+        texto = Path(ruta).read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise EntornoInvalido([f"--prompt: no se pudo leer {ruta}: {exc}"]) from exc
+    if not texto:
+        raise EntornoInvalido([f"--prompt: {ruta} está vacío"])
+    return texto
+
+
+def _configuracion(op: Opciones, texto_prompt: str | None, registro: dict[str, Any]) -> dict[str, Any]:
+    """Qué se midió: prompt (solo su huella y ruta, no el texto), top_k y modelo. Sin
+    inyecciones es la línea base v0: el prompt, el top_k y el modelo de producción."""
+    from app.config import settings
+    from app.domain.services.agent_orchestrator import SYSTEM_PROMPT
+
+    efectivo = texto_prompt or SYSTEM_PROMPT
+    return {
+        "prompt_origen": "archivo" if texto_prompt else "produccion",
+        "prompt_ruta": str(op.prompt) if op.prompt else None,
+        "prompt_sha256": hashlib.sha256(efectivo.encode("utf-8")).hexdigest(),
+        "top_k": op.top_k if op.top_k is not None else settings.retrieval_top_k,
+        "top_k_inyectado": op.top_k,
+        "modelo": (registro.get("llm") or {}).get("modelo"),
+        "modelo_inyectado": op.modelo,
+        "origen_consumo": ORIGEN_EVALUACION,
+    }
+
+
 def _compatible(anterior: dict[str, Any], actual: dict[str, Any]) -> list[str]:
     """Lo que cambió entre la corrida a reanudar y el entorno de ahora."""
     def toma(d, *camino):
@@ -206,7 +264,11 @@ def _compatible(anterior: dict[str, Any], actual: dict[str, Any]) -> list[str]:
     claves = [("entorno", "llm", "proveedor"), ("entorno", "llm", "modelo"), ("entorno", "embeddings", "modelo"),
               ("entorno", "embeddings", "dimension"), ("corrida", "banco", "sha256"), ("copia_api", "sha256"),
               ("entorno", "sesion")]
-    return [".".join(c) for c in claves if toma(anterior, *c) != toma(actual, *c)]
+    cambios = [".".join(c) for c in claves if toma(anterior, *c) != toma(actual, *c)]
+    if anterior.get("configuracion") is not None:  # las corridas v0 viejas no la traen
+        cambios += [f"configuracion.{k}" for k in ("prompt_sha256", "top_k", "modelo")
+                    if anterior["configuracion"].get(k) != actual["configuracion"].get(k)]
+    return cambios
 
 
 def _escribir(carpeta: Path, documento: dict[str, Any], redactor: Redactor) -> dict[str, Any]:
@@ -231,6 +293,10 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
             op.copia_api = Path(anterior["copia_api"]["ruta"])
         op.sesion = anterior.get("entorno", {}).get("sesion", op.sesion)
         op.solo = op.solo or (previas.get("opciones") or {}).get("solo")
+        conf = anterior.get("configuracion") or {}
+        op.prompt = op.prompt or (Path(conf["prompt_ruta"]) if conf.get("prompt_ruta") else None)
+        op.top_k = op.top_k if op.top_k is not None else conf.get("top_k_inyectado")
+        op.modelo = op.modelo or conf.get("modelo_inyectado")
     else:
         anterior = None
         corrida_id = op.corrida or datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -255,8 +321,11 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
     simulada = op.sesion == "simulada"
     sesiones = {"reportador"} if simulada else set()
     redactor = Redactor()
+    texto_prompt = _leer_prompt(op.prompt)
+    if op.top_k is not None and op.top_k < 1:
+        raise EntornoInvalido(["--top-k debe ser un entero mayor o igual a 1"])
 
-    with app_en_proceso(simulada) as proc:
+    with app_en_proceso(simulada, texto_prompt, op.top_k, op.modelo) as proc:
         # Primero lo que se ejecutaría con todas las fuentes, para saber qué verificar.
         candidatas = seleccionar(banco, anexos=anexos, sesiones_disponibles=sesiones,
                                  piezas_disponibles={"wiki", "diccionario", "datos_api",
@@ -281,6 +350,7 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
             "reanudaciones": (anterior or {}).get("corrida", {}).get("reanudaciones", -1) + 1,
         }
         cabecera = {"esquema": ESQUEMA, "corrida": corrida, "entorno": entorno.registro,
+                    "configuracion": _configuracion(op, texto_prompt, entorno.registro),
                     "copia_api": copia.registro() if copia else None,
                     "valores_calculados": {pr.pregunta.id: {"parametros": pr.relleno.parametros,
                                                             "valores_esperados": pr.relleno.valores_esperados}
@@ -349,13 +419,18 @@ def _opciones(argv: list[str] | None) -> Opciones:
     parser.add_argument("--reanudar", type=Path, help="carpeta de una corrida interrumpida")
     parser.add_argument("--solo", help="ids separados por comas (subconjunto)")
     parser.add_argument("--max", type=int, dest="max_preguntas", help="como mucho N preguntas en esta pasada")
+    parser.add_argument("--prompt", type=Path, help="archivo de texto con el prompt de sistema de la corrida "
+                                                    "(por defecto, el de producción)")
+    parser.add_argument("--top-k", type=int, help="fragmentos del RAG por consulta (por defecto RETRIEVAL_TOP_K)")
+    parser.add_argument("--modelo", help="modelo del proveedor de LLM_PROVIDER para esta corrida (por defecto el .env)")
     parser.add_argument("--repetir-saturadas", action="store_true",
                         help="al reanudar, vuelve a preguntar las que quedaron SATURADO")
     a = parser.parse_args(argv)
     return Opciones(banco=a.banco, salida=a.salida, copia_api=a.copia_api, sesion=a.sesion, pausa_s=a.pausa,
                     corrida=a.corrida, reanudar=a.reanudar,
                     solo=[x.strip() for x in a.solo.split(",") if x.strip()] if a.solo else None,
-                    max_preguntas=a.max_preguntas, repetir_saturadas=a.repetir_saturadas)
+                    max_preguntas=a.max_preguntas, repetir_saturadas=a.repetir_saturadas,
+                    prompt=a.prompt, top_k=a.top_k, modelo=a.modelo)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -372,6 +447,8 @@ def main(argv: list[str] | None = None) -> int:
     g = doc["global"]
     print(f"Corrida {doc['corrida']['id']} ({doc['corrida']['estado']}): {doc['_carpeta']}")
     print(f"  Proveedor {doc['entorno']['llm']['proveedor']} · modelo {doc['entorno']['llm']['modelo']}")
+    conf = doc["configuracion"]
+    print(f"  Prompt {conf['prompt_origen']} ({conf['prompt_sha256'][:8]}) · top_k {conf['top_k']}")
     print(f"  Ejecutadas {doc['ejecutadas']} · precisión de enrutamiento {g['precision_enrutamiento']} "
           f"({g['enrutamiento_ok']}/{g['con_chequeo']}) · rechazos falsos {g['rechazos_falsos']}/{g['base_rechazo']}")
     print(f"  Tokens {g['tokens_total']} · costo USD {g['costo_usd']}{' (incompleto)' if g['costo_incompleto'] else ''}"

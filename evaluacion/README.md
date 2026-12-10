@@ -82,6 +82,8 @@ python -m evaluacion.capturar_api --salida ~/colflux-eval/datos/copia_api.json -
 python -m evaluacion.preparar_anexos            # con EVAL_BASE_DESECHABLE=1, una vez
 python -m evaluacion.ejecutar --banco evaluacion/banco/ --copia-api <copia.json> --sesion simulada --pausa 3
 python -m evaluacion.ejecutar --reanudar evaluacion/resultados/<corrida>
+# corridas A1–A3 (prompt, top_k y modelo por corrida; sin ellos es la línea base v0):
+python -m evaluacion.ejecutar --corrida A1 --prompt <prompt.txt> --top-k 6 [--modelo <modelo>] --banco ... --copia-api ...
 ```
 
 | Módulo | Qué hace |

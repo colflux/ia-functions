@@ -281,9 +281,12 @@ def _ultimo_usuario(messages) -> tuple[str, list]:
 
 class ModeloFalso:
     vistos: list[str] = []
+    sistemas: list[str | None] = []
+    modelos_pedidos: list[str | None] = []
 
     def __init__(self, modelo: str | None = None) -> None:
         self.modelo = "gpt-oss-120b"
+        ModeloFalso.modelos_pedidos.append(modelo or settings.cerebras_model)  # como los reales
 
     def _reply(self, texto="", llamadas=None) -> ModelReply:
         import time
@@ -293,6 +296,7 @@ class ModeloFalso:
     def converse(self, messages, tools, system=None) -> ModelReply:
         pregunta, despues = _ultimo_usuario(messages)
         ModeloFalso.vistos.append(pregunta)
+        ModeloFalso.sistemas.append(system)
         resultados = [m for m in despues if m.role == "tool"]
         llamo = {m.tool_name for m in resultados}
         p = pregunta.lower()
@@ -363,6 +367,8 @@ def _limpiar_caches():
 def entorno(tmp_path, monkeypatch):
     base, backend = BaseFalsa(), BackendFalso()
     ModeloFalso.vistos = []
+    ModeloFalso.sistemas = []
+    ModeloFalso.modelos_pedidos = []
     _limpiar_caches()
     original = session.get_connection
     import sys
@@ -687,3 +693,84 @@ def test_linea_de_comandos(entorno, monkeypatch, capsys):
     monkeypatch.setattr(settings, "wiki_url", WIKI)
     assert modulo.main([*args[:-1], "cli-2"]) == 2
     assert "WIKI_URL debe estar vacía" in capsys.readouterr().err
+
+
+# ── configuración por corrida y origen «evaluacion» ───────────────────────
+
+
+def _inserciones_consumo(base):
+    return [p for sql, p in base.sql if " ".join(str(sql).split()).startswith("INSERT INTO consumo_llm")]
+
+
+def test_configuracion_por_defecto_es_la_linea_base_v0_y_el_consumo_sale_como_evaluacion(entorno):
+    from app.domain.services.agent_orchestrator import SYSTEM_PROMPT
+    doc = _correr(entorno)
+    conf = doc["configuracion"]
+    assert conf["prompt_origen"] == "produccion" and conf["prompt_ruta"] is None
+    assert conf["prompt_sha256"] == __import__("hashlib").sha256(SYSTEM_PROMPT.encode()).hexdigest()
+    assert conf["top_k"] == settings.retrieval_top_k and conf["top_k_inyectado"] is None
+    assert conf["modelo_inyectado"] is None and conf["origen_consumo"] == "evaluacion"
+    assert set(ModeloFalso.sistemas) == {SYSTEM_PROMPT}
+    filas = _inserciones_consumo(entorno["base"])
+    assert filas, "la corrida debe registrar consumo"
+    # origen, componente, conversacion_id, usuario son las primeras columnas del INSERT
+    assert {f[0] for f in filas} == {"evaluacion"}
+    assert all(f[2] and f[2].startswith("eval-prueba-") and f[3] == f[2] for f in filas)
+
+
+def test_las_filas_de_evaluacion_no_entran_en_la_alerta_de_produccion(entorno):
+    from app.domain.services.consumo import ORIGEN_PRODUCCION, revisar_consumo_diario
+    from datetime import date
+    _correr(entorno)
+    consultas = []
+
+    class Repo:
+        def total(self, desde, hasta, origen):
+            consultas.append(origen)
+            from app.domain.models import TotalConsumo
+            return TotalConsumo()
+
+        def por_conversacion(self, *a):
+            return []
+
+    from zoneinfo import ZoneInfo
+    revisar_consumo_diario(Repo(), date(2026, 12, 10), ZoneInfo("America/Bogota"), 1.0, 1, 5)
+    assert consultas == [ORIGEN_PRODUCCION]
+    assert "produccion" not in {f[0] for f in _inserciones_consumo(entorno["base"])}
+
+
+def test_prompt_top_k_y_modelo_se_inyectan_por_corrida_y_se_restauran(entorno):
+    from app.adapters.tools.rag_tool_provider import RagToolProvider
+    prompt = entorno["tmp"] / "prompt_a1.txt"
+    prompt.write_text("Eres un asistente de prueba A1.\n", encoding="utf-8")
+    original = settings.retrieval_top_k, settings.cerebras_model
+    doc = _correr(entorno, prompt=prompt, top_k=9, modelo="otro-modelo")
+    conf = doc["configuracion"]
+    assert conf["prompt_origen"] == "archivo" and conf["top_k"] == 9 and conf["top_k_inyectado"] == 9
+    assert conf["modelo"] == "otro-modelo" and doc["entorno"]["llm"]["modelo"] == "otro-modelo"
+    assert set(ModeloFalso.sistemas) == {"Eres un asistente de prueba A1."}
+    assert "otro-modelo" in ModeloFalso.modelos_pedidos
+    assert (settings.retrieval_top_k, settings.cerebras_model) == original  # la app no queda cambiada
+    with app_en_proceso(False, "P", 7) as proc:
+        rag = [p for p in proc.registro._owner_by_tool.values() if isinstance(p, RagToolProvider)][0]
+        assert rag._top_k == 7 and proc.orquestador._system_prompt == "P"
+    with app_en_proceso(False) as proc:  # sin inyecciones: lo de producción
+        rag = [p for p in proc.registro._owner_by_tool.values() if isinstance(p, RagToolProvider)][0]
+        assert rag._top_k == settings.retrieval_top_k
+
+
+def test_prompt_inexistente_o_top_k_invalido_aborta_antes_de_preguntar(entorno):
+    with pytest.raises(EntornoInvalido, match="--prompt"):
+        _correr(entorno, prompt=entorno["tmp"] / "no_existe.txt")
+    with pytest.raises(EntornoInvalido, match="--top-k"):
+        _correr(entorno, top_k=0)
+    assert ModeloFalso.vistos == []
+
+
+def test_reanudar_con_otro_prompt_se_rechaza(entorno):
+    prompt = entorno["tmp"] / "p.txt"
+    prompt.write_text("uno", encoding="utf-8")
+    doc = _correr(entorno, prompt=prompt, max_preguntas=1)
+    prompt.write_text("dos", encoding="utf-8")
+    with pytest.raises(EntornoInvalido, match="configuracion.prompt_sha256"):
+        ejecutar(Opciones(reanudar=Path(doc["_carpeta"]), pausa_s=0), dormir=lambda s: None, obtener_indice=_indice)

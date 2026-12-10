@@ -100,8 +100,15 @@ def get_rag_service() -> RagService:
 
 @lru_cache
 def get_tool_registry() -> ToolRegistry:
+    return armar_tool_registry()
+
+
+def armar_tool_registry(top_k: int | None = None, min_score: float | None = None) -> ToolRegistry:
+    """Las herramientas del agente. Sin argumentos: la configuración de producción
+    (RETRIEVAL_TOP_K, RETRIEVAL_MIN_SCORE). La evaluación pasa los suyos por corrida."""
     providers = [
-        RagToolProvider(get_rag_service(), settings.retrieval_top_k, settings.retrieval_min_score,
+        RagToolProvider(get_rag_service(), settings.retrieval_top_k if top_k is None else top_k,
+                        settings.retrieval_min_score if min_score is None else min_score,
                         get_depurador(), get_wiki()),
         ArchivosSubidosToolProvider(PgVectorStore(), get_depurador()),
         MedicionesChatToolProvider(BackendUserDirectory(settings.backend_api_base_url),
@@ -127,11 +134,17 @@ def get_conversation_repository() -> PostgresConversationRepository:
 
 @lru_cache
 def get_orchestrator() -> AgentOrchestrator:
-    return AgentOrchestrator(llm_para("orquestador"), get_tool_registry(),
+    return armar_orquestador()
+
+
+def armar_orquestador(tools: ToolRegistry | None = None, system_prompt: str | None = None) -> AgentOrchestrator:
+    """El orquestador de /chat. Sin argumentos es el de producción; la evaluación inyecta
+    el prompt y las herramientas (con su top_k) de la corrida sin tocar /chat."""
+    return AgentOrchestrator(llm_para("orquestador"), tools or get_tool_registry(),
                              get_conversation_repository(),
                              ToolRouter(get_embedding_provider()),
                              ReglasDiccionario(PgVectorStore()),
-                             get_descargas())
+                             get_descargas(), system_prompt=system_prompt)
 
 
 @lru_cache

@@ -59,7 +59,6 @@ quien usa el chat no ve el consumo.
 
 ## Pendiente
 
-- El ejecutor de la evaluación todavía no marca sus llamadas con origen «evaluacion»: mientras no lo
-  haga, una corrida contra una base que también usa producción suma a la alerta (subtarea siguiente
-  del plan).
+- (Resuelto) El ejecutor de la evaluación marca sus llamadas con origen «evaluacion»
+  (ver `specs/linea-base-ejecutor.md`); no suman a la alerta.
 - `/documentos*` no asigna conversación: el formulario web no envía su `usuario` a esas rutas.

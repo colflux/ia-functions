@@ -31,6 +31,18 @@ restauran al terminar). No cambia código de la app. Guía: `evaluacion/GUIA_COR
 - **SATURADO** no cuenta como incorrecta ni como rechazo; **B36, M08** y las `provisional` van aparte.
 - **Reanudable**: `avance.jsonl` por pregunta; reanudar con otro proveedor, modelo, embeddings, banco o
   copia se rechaza. Las llaves configuradas se quitan de todo lo que se escribe.
+- **Configuración por corrida** (corridas A1–A3): `--prompt <archivo>`, `--top-k N` y `--modelo <nombre>`.
+  Se inyectan por constructor: `AgentOrchestrator(system_prompt=...)` y `RagToolProvider(top_k=...)`,
+  armados con `container.armar_orquestador()` y `container.armar_tool_registry(top_k=...)`; `/chat`
+  y sus esquemas no cambian (`get_orchestrator()` y `get_tool_registry()` llaman a los mismos
+  armadores sin argumentos). El modelo cambia dentro del proveedor de `LLM_PROVIDER` (no el proveedor)
+  y se restaura al salir. Sin las tres opciones corre exactamente la línea base v0.
+  `corrida.json` trae `configuracion` (origen y sha256 del prompt, top_k, modelo; nunca el texto del
+  prompt). Reanudar con otro prompt, top_k o modelo se rechaza.
+- **Consumo con origen `evaluacion`**: cada pregunta corre dentro de
+  `en_conversacion(usuario, usuario, "evaluacion")`, así `consumo_llm` guarda la corrida con ese origen y
+  una conversación por pregunta (`eval-<corrida>-<id>-…`). La alerta diaria solo suma «produccion».
+  Ejemplo A1: `python -m evaluacion.ejecutar --corrida A1 --prompt ~/colflux-eval/prompt_a1.txt --top-k 6`.
 
 ## Pendiente
 
