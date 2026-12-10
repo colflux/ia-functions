@@ -1,15 +1,19 @@
+import json
+import time
+
 import requests
 
 from app.adapters.llm._openai_compat import to_openai_messages, to_openai_tools, to_reply
+from app.adapters.llm.consumo import construir_consumo
 from app.config import settings
 from app.domain.models import Message, ModelReply, ToolCall, ToolSpec
 from app.domain.ports.llm_provider import LLMProvider
 
 
 class OllamaProvider(LLMProvider):
-    def __init__(self) -> None:
+    def __init__(self, modelo: str | None = None) -> None:
         self._base_url = settings.ollama_base_url
-        self._model = settings.ollama_model
+        self._model = modelo or settings.ollama_model
 
     def converse(
         self,
@@ -17,18 +21,21 @@ class OllamaProvider(LLMProvider):
         tools: list[ToolSpec],
         system: str | None = None,
     ) -> ModelReply:
+        inicio = time.monotonic()
+        msgs = to_openai_messages(messages, system)
         response = requests.post(
             f"{self._base_url}/api/chat",
             json={
                 "model": self._model,
-                "messages": to_openai_messages(messages, system),
+                "messages": msgs,
                 "tools": to_openai_tools(tools) if tools else None,
                 "stream": False,
             },
             timeout=120,
         )
         response.raise_for_status()
-        message = response.json().get("message", {})
+        datos = response.json()
+        message = datos.get("message", {})
 
         # A diferencia de OpenAI/Groq, Ollama devuelve los argumentos de cada
         # tool_call ya como dict, no como string JSON.
@@ -36,4 +43,8 @@ class OllamaProvider(LLMProvider):
             ToolCall(name=tc["function"]["name"], arguments=tc["function"].get("arguments") or {})
             for tc in message.get("tool_calls") or []
         ]
-        return to_reply(message.get("content", ""), tool_calls)
+        reply = to_reply(message.get("content", ""), tool_calls)
+        reply.consumo = construir_consumo(
+            "ollama", self._model, inicio, datos.get("prompt_eval_count"), datos.get("eval_count"),
+            len(json.dumps(msgs, ensure_ascii=False)), len(reply.text))
+        return reply

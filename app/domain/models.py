@@ -32,9 +32,24 @@ class ToolSpec:
 
 
 @dataclass
+class Consumo:
+    """Lo que costó una llamada al modelo. Campos opcionales: si el proveedor no
+    informó el uso real, ``estimado`` es True y los tokens son una aproximación."""
+    proveedor: str = ""
+    modelo: str = ""
+    tokens_entrada: int = 0
+    tokens_salida: int = 0
+    latencia_s: float = 0.0
+    costo_usd: float | None = None  # None: no hay precio configurado para ese modelo
+    estimado: bool = False
+
+
+@dataclass
 class ModelReply:
     text: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
+    consumo: Consumo | None = None
+    saturado: bool = False  # True: ningún proveedor pudo atender y ``text`` es el aviso
 
 
 @dataclass

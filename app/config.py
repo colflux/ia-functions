@@ -7,6 +7,9 @@ class Settings(BaseSettings):
     # "groq,gemini"): si el principal no puede atender una llamada, se pasa al
     # siguiente. Los planes gratuitos limitan las peticiones por minuto.
     llm_respaldo: str = ""
+    # Precios en USD por millón de tokens, por nombre de modelo:
+    # {"modelo": [entrada, salida]}. Sin precio, el costo queda en None.
+    precios_llm: dict[str, list[float]] = {}
 
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-120b"

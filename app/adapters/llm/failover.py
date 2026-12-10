@@ -47,4 +47,4 @@ class FailoverProvider(LLMProvider):
                         self._pausa_hasta[self._proveedores.index(proveedor)] = (
                             time.monotonic() + min(exc.espera, MAX_PAUSA))
         logger.warning("LLM ningún proveedor pudo responder")
-        return ModelReply(text=SATURADO)
+        return ModelReply(text=SATURADO, saturado=True)

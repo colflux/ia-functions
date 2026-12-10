@@ -12,5 +12,5 @@ BASE_URL = "https://api.cerebras.ai/v1"
 
 
 class CerebrasProvider(OpenAICompatibleProvider):
-    def __init__(self) -> None:
-        super().__init__(settings.cerebras_api_key, BASE_URL, settings.cerebras_model, "cerebras")
+    def __init__(self, modelo: str | None = None) -> None:
+        super().__init__(settings.cerebras_api_key, BASE_URL, modelo or settings.cerebras_model, "cerebras")
