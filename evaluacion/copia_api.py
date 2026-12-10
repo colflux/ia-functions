@@ -1,0 +1,261 @@
+"""Copia local de los GET de la API pública y referencias del banco a ella.
+
+Los valores que dependen de los datos reales (marcadores de ``parametros`` y
+``valores_esperados`` de las preguntas con ``dato: sí``) no se escriben en el banco: se
+calculan, antes de la primera pregunta, sobre una copia de las respuestas GET de la API
+pública guardada en un archivo local. Nada de esto escribe en el backend.
+
+Formato del archivo (lo produce la captura de la API y lo lee el ejecutor)::
+
+    {"formato": "colflux-copia-api/1", "fecha": "2026-12-10T15:00:00Z",
+     "base_url": "https://…", "sha256": "<sha256 de las respuestas en forma canónica>",
+     "respuestas": {"/api/geo/sitios/": {"estado": 200, "cuerpo": {...}}, ...}}
+
+La clave de ``respuestas`` es la ruta con su consulta, tal cual se pidió. ``sha256`` se
+calcula con ``sha256_respuestas`` y el ejecutor lo verifica (una copia editada a mano se
+rechaza); además registra el sha256 del archivo.
+
+Referencias en el banco (cadenas que empiezan por ``copia:``)::
+
+    copia:<ruta>|<paso>|<paso>...
+
+Cada paso es una operación o un camino. Operaciones: ``contar``, ``unicos``, ``primero``,
+``ultimo``, ``min``, ``max``, ``max_por:<campo>``, ``min_por:<campo>``, ``redondear:<n>``.
+Un camino usa puntos y corchetes: ``features.properties.id`` (un nombre sobre una lista se
+aplica a cada elemento), ``features[0]``, ``features[-1]``, ``features[properties.id=105]``
+(filtra la lista). Ejemplos:
+
+    copia:/api/geo/sitios/|features|contar                          → 113
+    copia:/api/geo/sitios/|features.properties.departamento|unicos   → ["Caldas", ...]
+    copia:/api/geo/sitios/|features[properties.id=105]|primero|properties.vereda
+    copia:/api/geo/series/?gas=CH4&sitio=105|resultados|max_por:fecha|valor
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+FORMATO = "colflux-copia-api/1"
+PREFIJO = "copia:"
+PIEZA = "copia_api"
+
+
+class ErrorCopia(ValueError):
+    """La copia no se puede usar (ilegible, alterada o con otro formato)."""
+
+
+class NoResoluble(ValueError):
+    """La referencia no se puede calcular con esta copia."""
+
+
+def canonico(respuestas: dict[str, Any]) -> bytes:
+    return json.dumps(respuestas, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def sha256_respuestas(respuestas: dict[str, Any]) -> str:
+    return hashlib.sha256(canonico(respuestas)).hexdigest()
+
+
+@dataclass
+class CopiaApi:
+    ruta: str
+    fecha: str
+    base_url: str
+    sha256: str
+    sha256_archivo: str
+    respuestas: dict[str, Any] = field(default_factory=dict)
+
+    def registro(self) -> dict[str, Any]:
+        """Lo que la corrida guarda de la copia (sin las respuestas)."""
+        return {"ruta": self.ruta, "fecha": self.fecha, "base_url": self.base_url, "sha256": self.sha256,
+                "sha256_archivo": self.sha256_archivo, "rutas": sorted(self.respuestas)}
+
+    def cuerpo(self, ruta: str) -> Any:
+        r = self.respuestas.get(ruta)
+        if not isinstance(r, dict) or "cuerpo" not in r:
+            raise NoResoluble(f"la copia no tiene la ruta {ruta}")
+        if r.get("estado") != 200:
+            raise NoResoluble(f"la ruta {ruta} respondió {r.get('estado')} en la copia")
+        return r["cuerpo"]
+
+
+def cargar_copia(ruta: str | Path) -> CopiaApi:
+    ruta = Path(ruta)
+    try:
+        crudo = ruta.read_bytes()
+        datos = json.loads(crudo)
+    except (OSError, ValueError) as exc:
+        raise ErrorCopia(f"no se pudo leer la copia de la API {ruta}: {exc}") from exc
+    if not isinstance(datos, dict) or datos.get("formato") != FORMATO:
+        raise ErrorCopia(f"{ruta}: formato {datos.get('formato') if isinstance(datos, dict) else None!r}, "
+                         f"se esperaba {FORMATO!r}")
+    respuestas = datos.get("respuestas")
+    if not isinstance(respuestas, dict):
+        raise ErrorCopia(f"{ruta}: falta «respuestas»")
+    calculado = sha256_respuestas(respuestas)
+    if datos.get("sha256") != calculado:
+        raise ErrorCopia(f"{ruta}: el sha256 no coincide con las respuestas (¿copia editada?)")
+    return CopiaApi(ruta=str(ruta), fecha=str(datos.get("fecha") or ""), base_url=str(datos.get("base_url") or ""),
+                    sha256=calculado, sha256_archivo=hashlib.sha256(crudo).hexdigest(), respuestas=respuestas)
+
+
+def es_referencia(valor: Any) -> bool:
+    return isinstance(valor, str) and valor.startswith(PREFIJO)
+
+
+def ruta_de(referencia: str) -> str:
+    return referencia[len(PREFIJO):].split("|", 1)[0].strip()
+
+
+_TOKEN = re.compile(r"\[([^\]]*)\]|([^.\[\]]+)|(\.)")
+
+
+def _campo(objeto: Any, camino: str) -> Any:
+    for parte in camino.split("."):
+        if not isinstance(objeto, dict) or parte not in objeto:
+            return None
+        objeto = objeto[parte]
+    return objeto
+
+
+def _camino(valor: Any, camino: str) -> Any:
+    pos = 0
+    while pos < len(camino):
+        m = _TOKEN.match(camino, pos)
+        if not m:
+            raise NoResoluble(f"camino inválido «{camino}»")
+        pos = m.end()
+        corchete, nombre = m.group(1), m.group(2)
+        if m.group(3):
+            continue
+        if nombre is not None:
+            if isinstance(valor, list):
+                valor = [v[nombre] for v in valor if isinstance(v, dict) and nombre in v]
+            elif isinstance(valor, dict) and nombre in valor:
+                valor = valor[nombre]
+            else:
+                raise NoResoluble(f"no existe «{nombre}»")
+        elif corchete == "*":
+            if not isinstance(valor, list):
+                raise NoResoluble("[*] sobre algo que no es una lista")
+        elif re.fullmatch(r"-?\d+", corchete or ""):
+            if not isinstance(valor, list):
+                raise NoResoluble(f"[{corchete}] sobre algo que no es una lista")
+            try:
+                valor = valor[int(corchete)]
+            except IndexError as exc:
+                raise NoResoluble(f"índice {corchete} fuera de la lista") from exc
+        elif corchete and "=" in corchete:
+            campo, buscado = (x.strip() for x in corchete.split("=", 1))
+            if not isinstance(valor, list):
+                raise NoResoluble(f"filtro [{corchete}] sobre algo que no es una lista")
+            valor = [v for v in valor if str(_campo(v, campo)) == buscado]
+        else:
+            raise NoResoluble(f"corchete inválido [{corchete}]")
+    return valor
+
+
+def _lista(valor: Any, op: str) -> list:
+    if not isinstance(valor, list):
+        raise NoResoluble(f"«{op}» necesita una lista")
+    return valor
+
+
+def _paso(valor: Any, paso: str) -> Any:
+    op, _, arg = paso.partition(":")
+    if op == "contar":
+        return len(_lista(valor, op))
+    if op == "unicos":
+        return sorted({str(v).strip() for v in _lista(valor, op) if v not in (None, "") and str(v).strip()})
+    if op in ("primero", "ultimo"):
+        lista = _lista(valor, op)
+        if not lista:
+            raise NoResoluble(f"«{op}» sobre una lista vacía")
+        return lista[0] if op == "primero" else lista[-1]
+    if op in ("min", "max"):
+        numeros = [v for v in _lista(valor, op) if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        if not numeros:
+            raise NoResoluble(f"«{op}» sin números")
+        return min(numeros) if op == "min" else max(numeros)
+    if op in ("max_por", "min_por") and arg:
+        candidatos = [v for v in _lista(valor, op) if _campo(v, arg) is not None]
+        if not candidatos:
+            raise NoResoluble(f"«{op}:{arg}» sin elementos con ese campo")
+        elegir = max if op == "max_por" else min
+        return elegir(candidatos, key=lambda v: _campo(v, arg))
+    if op == "redondear" and re.fullmatch(r"\d+", arg):
+        if not isinstance(valor, (int, float)) or isinstance(valor, bool):
+            raise NoResoluble("«redondear» necesita un número")
+        return round(valor, int(arg))
+    return _camino(valor, paso)
+
+
+def resolver(referencia: str, copia: CopiaApi | None) -> Any:
+    """Valor de una referencia ``copia:…``; ``NoResoluble`` si no se puede calcular."""
+    if copia is None:
+        raise NoResoluble("no hay copia de la API (usa --copia-api)")
+    pasos = [p.strip() for p in referencia[len(PREFIJO):].split("|")]
+    valor = copia.cuerpo(pasos[0])
+    for paso in pasos[1:]:
+        if paso:
+            valor = _paso(valor, paso)
+    if valor is None or valor == [] or valor == "":
+        raise NoResoluble(f"«{referencia}» no da ningún valor")
+    return valor
+
+
+def _escalar(valor: Any) -> bool:
+    return isinstance(valor, (str, int, float)) and not isinstance(valor, bool)
+
+
+@dataclass
+class Relleno:
+    parametros: dict[str, Any] = field(default_factory=dict)
+    valores_esperados: list[Any] = field(default_factory=list)
+    referencias: dict[str, Any] = field(default_factory=dict)  # referencia → valor calculado
+    falta: str | None = None  # motivo si no se pudo llenar
+
+
+def rellenar(parametros: dict[str, Any], valores: list[Any], dato: bool | None, copia: CopiaApi | None) -> Relleno:
+    """Calcula los marcadores y los valores esperados de una pregunta desde la copia."""
+    r = Relleno()
+    if dato and copia is None:
+        r.falta = "la pregunta depende de un dato real y no hay copia de la API"
+        return r
+    try:
+        for nombre, valor in parametros.items():
+            if es_referencia(valor):
+                calculado = resolver(valor, copia)
+                if not _escalar(calculado):
+                    raise NoResoluble(f"el marcador {{{nombre}}} no da un valor simple")
+                r.referencias[valor] = calculado
+                valor = calculado
+            r.parametros[nombre] = valor
+        for valor in valores:
+            if es_referencia(valor):
+                calculado = resolver(valor, copia)
+                r.referencias[valor] = calculado
+                lista = calculado if isinstance(calculado, list) else [calculado]
+                if not all(_escalar(v) for v in lista):
+                    raise NoResoluble(f"«{valor}» no da valores simples")
+                r.valores_esperados.extend(lista)
+            else:
+                r.valores_esperados.append(valor)
+    except NoResoluble as exc:
+        r.falta = str(exc)
+    return r
+
+
+def rutas_requeridas(preguntas) -> list[str]:
+    """Rutas de la API que el banco necesita en la copia (para la captura)."""
+    rutas: set[str] = set()
+    for p in preguntas:
+        for valor in [*p.parametros.values(), *p.valores_esperados]:
+            if es_referencia(valor):
+                rutas.add(ruta_de(valor))
+    return sorted(rutas)

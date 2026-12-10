@@ -314,6 +314,11 @@ def cargar_banco_texto(texto: str) -> Banco:
         datos = yaml.safe_load(texto)
     except yaml.YAMLError as exc:
         raise ErrorBanco([f"YAML ilegible: {exc}"]) from exc
+    return cargar_banco_datos(datos)
+
+
+def cargar_banco_datos(datos: Any) -> Banco:
+    """Valida un banco ya leído del YAML (mapa con «rubrica» y «preguntas»)."""
     if not isinstance(datos, dict):
         raise ErrorBanco(["la raíz debe ser un mapa con «rubrica» y «preguntas»"])
     errores: list[str] = []
@@ -338,5 +343,58 @@ def cargar_banco_texto(texto: str) -> Banco:
     return Banco(rubrica=rubrica, preguntas=preguntas)
 
 
+CARPETA_BANCO = Path(__file__).parent / "banco"
+
+
+def archivos_banco(ruta: str | os.PathLike[str]) -> list[Path]:
+    """El YAML del banco, o todos los ``*.yaml``/``*.yml`` de una carpeta (en orden)."""
+    ruta = Path(ruta)
+    if ruta.is_dir():
+        return sorted(p for p in ruta.iterdir()
+                      if p.is_file() and p.suffix.lower() in (".yaml", ".yml") and not p.name.startswith("."))
+    return [ruta]
+
+
 def cargar_banco(ruta: str | os.PathLike[str]) -> Banco:
-    return cargar_banco_texto(Path(ruta).read_text(encoding="utf-8"))
+    """Carga un archivo YAML o una carpeta (p. ej. ``evaluacion/banco/``, donde va el YAML
+    exportado por colflux-ia). En una carpeta se juntan las preguntas de todos los YAML; las
+    rúbricas se unen por id y un criterio repetido con otra definición es un error."""
+    archivos = archivos_banco(ruta)
+    if not archivos:
+        raise ErrorBanco([f"{ruta}: no hay ningún archivo .yaml del banco (copia allí el YAML exportado)"])
+    if len(archivos) == 1:
+        return cargar_banco_texto(archivos[0].read_text(encoding="utf-8"))
+    rubrica: dict[str, Any] = {}
+    preguntas: list[Any] = []
+    errores: list[str] = []
+    for archivo in archivos:
+        try:
+            datos = yaml.safe_load(archivo.read_text(encoding="utf-8"))
+        except yaml.YAMLError as exc:
+            errores.append(f"{archivo.name}: YAML ilegible: {exc}")
+            continue
+        if not isinstance(datos, dict):
+            errores.append(f"{archivo.name}: la raíz debe ser un mapa con «rubrica» y «preguntas»")
+            continue
+        for criterio in datos.get("rubrica") or []:
+            cid = criterio.get("id") if isinstance(criterio, dict) else None
+            if not isinstance(cid, str):
+                errores.append(f"{archivo.name}: cada criterio de la rubrica necesita un id (texto)")
+            elif cid in rubrica and rubrica[cid] != criterio:
+                errores.append(f"{archivo.name}: rubrica[{cid}] distinta a la de otro archivo")
+            else:
+                rubrica[cid] = criterio
+        preguntas.extend(datos.get("preguntas") or [])
+    if errores:
+        raise ErrorBanco(errores)
+    return cargar_banco_datos({"rubrica": list(rubrica.values()), "preguntas": preguntas})
+
+
+def sha256_banco(ruta: str | os.PathLike[str]) -> str:
+    """Huella del banco usado (de todos sus archivos, en orden)."""
+    import hashlib
+
+    h = hashlib.sha256()
+    for archivo in archivos_banco(ruta):
+        h.update(archivo.name.encode("utf-8") + b"\0" + archivo.read_bytes() + b"\0")
+    return h.hexdigest()

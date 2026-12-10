@@ -1,0 +1,4 @@
+Aquí va el banco de evaluación: el YAML exportado por colflux-ia (uno o varios .yaml; el
+ejecutor los junta). Formato: evaluacion/README.md. Sin nombres de personas: el repositorio es
+público. Los anexos (entrevista_ejemplo.txt) NO van aquí sino en evaluacion/anexos/ (ignorada).
+Guía de la corrida: evaluacion/GUIA_CORRIDA.txt.

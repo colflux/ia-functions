@@ -54,13 +54,49 @@ omite y se anota bajo esa pieza en `omitidas_por_pieza`. Ninguna prueba depende 
 ## Corrida y resultado
 
 `corrida.seleccionar(banco, excluir_sesiones={"reportador"}, piezas_disponibles=...)` devuelve lo que
-se ejecuta, los pendientes, las excluidas por sesión y las omitidas por pieza.
+se ejecuta, los pendientes, las excluidas por sesión y las omitidas por pieza (con su motivo).
 `evaluar_respuesta` produce un `ResultadoPregunta` y `resumen_corrida` el JSON de la corrida.
 
 - **Rechazo falso**: negativa en una pregunta que no es `fuera_de_alcance` ni espera negativa. Un
   SATURADO no cuenta. Tasa = rechazos falsos / ejecutadas que no son `fuera_de_alcance` ni SATURADO.
 - Las negativas se detectan por patrón (heurística): quedan con `negativa_por_patron` y
   `revisar_a_mano` en el resultado y en `negativas_por_patron_a_revisar`.
+- **Precisión de enrutamiento**: aciertos / preguntas con algún chequeo automático. Una pregunta
+  acierta si pasan todos los chequeos que le aplican: herramientas (`herramientas_aceptadas`, sin
+  `herramientas_prohibidas`), negativa (`espera_negativa`), valores (`valores_esperados`) y fuentes
+  (por cada pieza `wiki`, `diccionario` o `anexo:` de `requiere`, una fuente de ese tipo). Las
+  herramientas son las de `tools_used` del orquestador (lo mismo que `/chat` devuelve en
+  `herramientas`), incluidas las que añade el código (diccionario previo y `consultar_tambien`).
+- SATURADO y errores de infraestructura no se califican. B36, M08 y las `provisional` van aparte
+  (`provisionales`), fuera de la precisión global y por categoría.
+
+## Ejecutor de la línea base
+
+Guía paso a paso: [`GUIA_CORRIDA.txt`](GUIA_CORRIDA.txt). En corto:
+
+```bash
+python -m evaluacion.preparar_anexos            # con EVAL_BASE_DESECHABLE=1, una vez
+python -m evaluacion.ejecutar --banco evaluacion/banco/ --copia-api <copia.json> --sesion simulada --pausa 3
+python -m evaluacion.ejecutar --reanudar evaluacion/resultados/<corrida>
+```
+
+| Módulo | Qué hace |
+|---|---|
+| `ejecutar.py` | Arma `container.get_orchestrator()` con el proveedor envuelto por `LLMMedido`, verifica el entorno, llena marcadores, pregunta una por una (usuario distinto por pregunta, pausa `--pausa`/`EVAL_PAUSA_S`) y escribe el resultado tras cada pregunta (reanudable). |
+| `medicion.py` | Decorador del `LLMProvider`: anota solo tokens, proveedor, modelo, latencia y costo por llamada. |
+| `entorno.py` | Verificación previa; aborta con «falta tal fuente». |
+| `copia_api.py` | Copia local de los GET de la API pública (formato y sha256) y referencias `copia:<ruta>\|<pasos>` para marcadores y valores. `rutas_requeridas(banco)` lista lo que hay que capturar. |
+| `guardias.py` | Bloquea escrituras en tablas protegidas y todo lo que no sea GET al backend; detecta «confirmo»; sesión simulada; quita llaves de los resultados. |
+| `preparar_anexos.py` | Indexa `entrevista_ejemplo.txt` como una subida real (solo con `EVAL_BASE_DESECHABLE=1`). |
+| `esquema.py` | Esquema único de `corrida.json`, `preguntas.csv`, `resumen.csv` y `avance.jsonl` (lo lee el juez). |
+
+Variables (solo del ejecutor, no de la app): `EVAL_BASE_DESECHABLE=1` (obligatoria),
+`EVALUACION_ANEXOS`, `EVAL_COPIA_API`, `EVAL_BANCO`, `EVAL_SESION` (`simulada`|`ninguna`),
+`EVAL_PAUSA_S`, `EVAL_WIKI_URL` (por defecto `https://colflux.github.io/context/`).
+
+Las omitidas se marcan en `omitidas_por_pieza` y `motivos_omision`: `copia_api` (marcador o dato sin
+copia), `parametros` (marcador sin valor), `confirmo` (nunca se envía), `telegram_grupo`, `anexo:…` y
+las excluidas por sesión.
 
 ## Pruebas
 
