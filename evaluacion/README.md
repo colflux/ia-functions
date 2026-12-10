@@ -94,6 +94,8 @@ python -m evaluacion.ejecutar --reanudar evaluacion/resultados/<corrida>
 | `guardias.py` | Bloquea escrituras en tablas protegidas y todo lo que no sea GET al backend; detecta «confirmo»; sesión simulada; quita llaves de los resultados. |
 | `preparar_anexos.py` | Indexa `entrevista_ejemplo.txt` como una subida real (solo con `EVAL_BASE_DESECHABLE=1`). |
 | `esquema.py` | Esquema único de `corrida.json`, `preguntas.csv`, `resumen.csv` y `avance.jsonl` (lo lee el juez). |
+| `juez.py` | Juez de consistencia con la `respuesta_esperada` del banco sobre un `corrida.json` ya guardado. **Gasta tokens: solo corre con `--judge`**, nunca solo. Un único proveedor (sin failover), veredicto estricto SI/NO en la última línea (otra cosa: FAILED «formato»), score binario, umbral 0.5, ritmo 1 llamada cada 15 s, reanudable (solo vuelve a juzgar las FAILED y las que faltan). Escribe `<corrida>.juez.json` y `<corrida>.juez.csv` sin tocar la corrida. |
+| `concordancia.py` | Concordancia del juez con una muestra manual (CSV `id,resultado`), meta 85 %; lista los desacuerdos. No llama a ningún modelo. |
 
 Variables (solo del ejecutor, no de la app): `EVAL_BASE_DESECHABLE=1` (obligatoria),
 `EVALUACION_ANEXOS`, `EVAL_COPIA_API`, `EVAL_BANCO`, `EVAL_SESION` (`simulada`|`ninguna`),
@@ -102,6 +104,21 @@ Variables (solo del ejecutor, no de la app): `EVAL_BASE_DESECHABLE=1` (obligator
 Las omitidas se marcan en `omitidas_por_pieza` y `motivos_omision`: `copia_api` (marcador o dato sin
 copia), `parametros` (marcador sin valor), `confirmo` (nunca se envía), `telegram_grupo` (prueba manual: se reportan aparte), `anexo:…` y
 las excluidas por sesión.
+
+### Juez de consistencia
+
+```bash
+python -m evaluacion.juez --judge evaluacion/resultados/<corrida>/corrida.json   # gasta tokens del proveedor
+python -m evaluacion.concordancia --juez <corrida>.juez.json --muestra muestra.csv   # sin modelo
+```
+
+Por defecto usa `LLM_PROVIDER` y su modelo; `JUEZ_PROVEEDOR` y `JUEZ_MODELO` (opcionales) lo cambian.
+Otras variables: `JUEZ_PAUSA_S` (15), `JUEZ_UMBRAL` (0.5), `JUEZ_MAX_CHARS` (2500 por texto). Resultados:
+`SCORED`/`FAILED`; `NOT_ANSWERED` (respuesta vacía o negativa donde se esperaba contenido);
+`NO_REFERENCE`; `SATURADO` (no se juzga); `EXCLUIDA` (`fuera_de_alcance` o `espera_negativa: true`).
+Tasa de aceptación = pasaron / juzgadas (`SCORED` + `NOT_ANSWERED`), aparte de la precisión de enrutamiento.
+En la v0 el juez puede ser el mismo modelo del bot (`juez_igual_al_bot` lo marca): el control es la
+concordancia con la muestra manual (meta 85 %).
 
 ## Pruebas
 
