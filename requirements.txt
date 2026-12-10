@@ -19,3 +19,4 @@ boto3==1.35.36
 Pillow>=10
 # Transcripción local de audios de los grupos de Telegram
 faster-whisper==1.2.1
+PyYAML==6.0.2

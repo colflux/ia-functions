@@ -7,3 +7,8 @@ venv/
 .DS_Store
 .vscode/
 docker-compose.override.yml
+
+# Evaluación del bot: repo público, nada de documentos ni resultados del proyecto
+evaluacion/anexos/
+evaluacion/resultados/
+.pytest_cache/
