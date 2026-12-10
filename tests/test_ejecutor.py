@@ -525,6 +525,27 @@ def test_no_envia_confirmo_ni_escribe_ni_llama_al_backend_salvo_get(entorno):
     assert any(url.endswith("/api/geo/sitios/") for _, url in entorno["backend"].peticiones)
 
 
+def test_preguntas_de_grupos_de_telegram_son_prueba_manual_y_no_tocan_las_tablas_de_grupos(entorno):
+    doc = _correr(entorno)
+    assert doc["omitidas_por_pieza"]["telegram_grupo"] == ["G01"]
+    assert doc["motivos_omision"]["G01"].startswith("prueba manual")
+    assert "G01" not in _por_id(doc) and doc["ejecutadas"] == len(doc["resultados"])
+    # no se le envió nada al bot ni se escribió (ni se leyó) en las tablas de grupos
+    assert not any("grupos" in t for _, rol, t in entorno["base"].mensajes if rol == "user")
+    assert not any(tabla in ("grupos_observacion", "observaciones_grupo")
+                   for _, tabla in entorno["base"].escrituras())
+    assert not any("grupos_observacion" in str(sql) or "observaciones_grupo" in str(sql)
+                   for sql, _ in entorno["base"].sql)
+    assert doc["escrituras_bloqueadas"] == []
+    # la guardia las protege aunque algo lo intentara
+    from evaluacion.guardias import GuardiaBaseDatos, EscrituraBloqueada
+    guardia = GuardiaBaseDatos()
+    for sql in ("INSERT INTO grupos_observacion (a) VALUES (1)", "UPDATE observaciones_grupo SET a = 1",
+                "DELETE FROM observaciones_grupo"):
+        with pytest.raises(EscrituraBloqueada):
+            guardia.revisar(sql)
+
+
 def test_guardias_bloquean_escrituras_y_metodos_no_get(entorno):
     with app_en_proceso(sesion_simulada=False) as proc:
         r = proc.registro.call_tool("guardar_medicion", {
@@ -662,6 +683,7 @@ def test_linea_de_comandos(entorno, monkeypatch, capsys):
     assert modulo.main(args) == 0
     salida = capsys.readouterr().out
     assert "Corrida cli (completa)" in salida and "cerebras" in salida and LLAVE not in salida
+    assert "Pruebas manuales (grupos de Telegram, no se ejecutan): G01" in salida
     monkeypatch.setattr(settings, "wiki_url", WIKI)
     assert modulo.main([*args[:-1], "cli-2"]) == 2
     assert "WIKI_URL debe estar vacía" in capsys.readouterr().err

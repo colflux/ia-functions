@@ -72,9 +72,13 @@ se ejecuta, los pendientes, las excluidas por sesión y las omitidas por pieza (
 
 ## Ejecutor de la línea base
 
-Guía paso a paso: [`GUIA_CORRIDA.txt`](GUIA_CORRIDA.txt). En corto:
+Guía única, paso a paso (compose aparte `docker compose -f ~/colflux-eval/compose.eval.yml -p colflux-eval`,
+entorno con uv, captura de la API): [`GUIA_CORRIDA.txt`](GUIA_CORRIDA.txt). Plantillas sin secretos:
+[`compose.eval.yml.ejemplo`](compose.eval.yml.ejemplo) y [`eval.env.ejemplo`](eval.env.ejemplo) (van a
+`~/colflux-eval/`, fuera del repositorio, con permisos solo de tu usuario). En corto:
 
 ```bash
+python -m evaluacion.capturar_api --salida ~/colflux-eval/datos/copia_api.json --base-url <API> --banco evaluacion/banco/
 python -m evaluacion.preparar_anexos            # con EVAL_BASE_DESECHABLE=1, una vez
 python -m evaluacion.ejecutar --banco evaluacion/banco/ --copia-api <copia.json> --sesion simulada --pausa 3
 python -m evaluacion.ejecutar --reanudar evaluacion/resultados/<corrida>
@@ -86,6 +90,7 @@ python -m evaluacion.ejecutar --reanudar evaluacion/resultados/<corrida>
 | `medicion.py` | Decorador del `LLMProvider`: anota solo tokens, proveedor, modelo, latencia y costo por llamada. |
 | `entorno.py` | Verificación previa; aborta con «falta tal fuente». |
 | `copia_api.py` | Copia local de los GET de la API pública (formato y sha256) y referencias `copia:<ruta>\|<pasos>` para marcadores y valores. `rutas_requeridas(banco)` lista lo que hay que capturar. |
+| `capturar_api.py` | Captura los GET de la lista blanca de la API pública (sin llaves) y guarda `fecha`, `base_url`, `sha256` y, por ruta, su código y cuerpo, en el formato de `copia_api.py`. |
 | `guardias.py` | Bloquea escrituras en tablas protegidas y todo lo que no sea GET al backend; detecta «confirmo»; sesión simulada; quita llaves de los resultados. |
 | `preparar_anexos.py` | Indexa `entrevista_ejemplo.txt` como una subida real (solo con `EVAL_BASE_DESECHABLE=1`). |
 | `esquema.py` | Esquema único de `corrida.json`, `preguntas.csv`, `resumen.csv` y `avance.jsonl` (lo lee el juez). |
@@ -95,10 +100,17 @@ Variables (solo del ejecutor, no de la app): `EVAL_BASE_DESECHABLE=1` (obligator
 `EVAL_PAUSA_S`, `EVAL_WIKI_URL` (por defecto `https://colflux.github.io/context/`).
 
 Las omitidas se marcan en `omitidas_por_pieza` y `motivos_omision`: `copia_api` (marcador o dato sin
-copia), `parametros` (marcador sin valor), `confirmo` (nunca se envía), `telegram_grupo`, `anexo:…` y
+copia), `parametros` (marcador sin valor), `confirmo` (nunca se envía), `telegram_grupo` (prueba manual: se reportan aparte), `anexo:…` y
 las excluidas por sesión.
 
 ## Pruebas
 
-`pip install -r requirements-dev.txt && pytest` (sin red ni base de datos; `conftest.py` pone un
-`sentence_transformers` falso y dobles de los `get_*` de las rutas).
+Sin red, Docker, base de datos ni llaves; no gastan tokens. `conftest.py` pone un `sentence_transformers`
+falso y dobles de los `get_*` de las rutas. Entorno sin torch (`requirements-test.txt`):
+
+```bash
+uv venv .venv --python 3.11 && uv pip install --python .venv -r requirements-test.txt
+.venv/bin/python -m pytest -q tests
+```
+
+El entorno completo con torch (opcional) está en la guía.

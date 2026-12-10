@@ -34,6 +34,12 @@ para el diagrama de componentes y el detalle de cada funcionalidad.
 
 - Docker y Docker Compose
 
+## Evaluación y pruebas
+
+Banco de evaluación y ejecutor de la línea base: [`evaluacion/`](evaluacion/README.md) (guía en
+`evaluacion/GUIA_CORRIDA.txt`). Pruebas sin red ni Docker, con un entorno sin torch:
+`uv venv .venv --python 3.11 && uv pip install --python .venv -r requirements-test.txt && .venv/bin/python -m pytest -q tests`.
+
 ## Uso
 
 ```bash

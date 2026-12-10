@@ -378,6 +378,9 @@ def main(argv: list[str] | None = None) -> int:
           f" · latencia p50 {g['latencia_p50_s']} s, p95 {g['latencia_p95_s']} s")
     print(f"  SATURADO {len(doc['saturados'])} · errores {len(doc['errores'])} · omitidas "
           f"{sum(len(v) for v in doc['omitidas_por_pieza'].values())} · provisionales {doc['provisionales']['ids']}")
+    manuales = doc["omitidas_por_pieza"].get("telegram_grupo", [])
+    if manuales:
+        print(f"  Pruebas manuales (grupos de Telegram, no se ejecutan): {', '.join(manuales)}")
     return 0
 
 

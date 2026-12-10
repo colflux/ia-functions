@@ -9,7 +9,7 @@ global y por categoría. Esquema único del resultado: evaluacion/esquema.py.
 Reglas que no cambian
 ---------------------
 - La base es DESECHABLE y de evaluación: proyecto de compose «colflux-eval»
-  (COMPOSE_PROJECT_NAME=colflux-eval o «-p colflux-eval»). NUNCA la de producción. El
+  (docker compose -f ~/colflux-eval/compose.eval.yml -p colflux-eval). NUNCA la de producción. El
   ejecutor y el paso de anexos exigen EVAL_BASE_DESECHABLE=1.
 - Los datos del backend salen SOLO de la API pública con datos reales:
   BACKEND_API_BASE_URL=https://<api pública>  (sin «/api» y sin barra final).
@@ -18,29 +18,30 @@ Reglas que no cambian
 - Nunca se usa seed_ghg_data ni LOAD_SEED_DATA=1.
 - La corrida solo hace GET al backend, nunca envía «confirmo» y no escribe en
   mediciones_chat, grupos ni document_chunks (lo bloquean las guardias del ejecutor).
-- No se toca docker-compose.yml, ni la imagen, ni los puertos.
+- No se toca docker-compose.yml, ni la imagen, ni los puertos de producción: la evaluación usa
+  su propio compose (plantilla evaluacion/compose.eval.yml.ejemplo).
 - Corre en un horario de poco uso: la API pública usa la base compartida. Las preguntas van
   una tras otra, sin paralelismo, con una pausa (--pausa, por defecto 2 s).
 
 Qué aportas tú (nada de esto va al repositorio, que es público)
 ---------------------------------------------------------------
 1. La llave del proveedor que fijes en LLM_PROVIDER (p. ej. LLM_PROVIDER=cerebras y
-   CEREBRAS_API_KEY=...; el valor por defecto del código es groq). Solo en .env o en una
+   CEREBRAS_API_KEY=...; el valor por defecto del código es groq). Solo en ~/colflux-eval/eval.env o en una
    variable de entorno. LLM_RESPALDO vacío: se mide un único proveedor. La corrida registra
    el proveedor y el modelo efectivos; nunca la llave. Para el costo, PRECIOS_LLM con el
    precio del modelo (USD por millón de tokens); sin precio, el costo queda vacío.
 2. El modelo de embeddings de producción, EXPLÍCITO: EMBEDDING_MODEL y EMBEDDING_DIM
    (p. ej. intfloat/multilingual-e5-base y 768; confírmalos con el servidor). En Docker,
-   ambos en .env. Fuera de Docker, exporta también EMBEDDING_DIM (la base la lee del entorno).
-3. El Excel del diccionario de campo (no está en el repo), p. ej. ~/colflux-eval/datos/diccionario.xlsx.
+   ambos en eval.env. Fuera de Docker, exporta también EMBEDDING_DIM (la base la lee del entorno).
+3. El Excel del diccionario de campo (no está en el repo): ~/colflux-eval/datos/diccionario.xlsx.
 4. entrevista_ejemplo.txt (la entrevista de ejemplo) en evaluacion/anexos/ (ignorada por git)
    o donde diga EVALUACION_ANEXOS.
 5. El banco: copia el YAML exportado por colflux-ia en evaluacion/banco/ (uno o varios .yaml;
    se juntan y se versionan). El YAML NO debe llevar nombres de personas (del equipo, de las
    comunidades ni de quien escribió o revisó cada pregunta): revísalo antes de copiarlo,
    porque el repositorio es público.
-6. La copia de los GET de la API pública (archivo local con su sha256; formato en
-   evaluacion/copia_api.py). De ella salen los marcadores ({sitio}...) y los valores de las
+6. La copia de los GET de la API pública (paso B: python -m evaluacion.capturar_api; archivo
+   local con su sha256; formato en evaluacion/copia_api.py). De ella salen los marcadores ({sitio}...) y los valores de las
    preguntas con «dato: sí». Sin copia, esas preguntas se omiten y se marcan (copia_api).
 
 Fuentes del RAG (todas en document_chunks, por collection)
@@ -59,40 +60,78 @@ Fuentes del RAG (todas en document_chunks, por collection)
 
 Pasos (desde la carpeta del repositorio)
 ----------------------------------------
-0. .env local (cópialo de .env.example) con: LLM_PROVIDER y su llave, LLM_RESPALDO=,
-   EMBEDDING_MODEL y EMBEDDING_DIM de producción, BACKEND_API_BASE_URL de la API pública,
-   MCP_SERVERS=colflux-backend=http://mcp-backend:8000/mcp, BUCKET_NAME= (vacío),
-   WIKI_URL=https://colflux.github.io/context/ (por ahora) y EVAL_BASE_DESECHABLE=1.
-   Levanta la base de evaluación:
-     export COMPOSE_PROJECT_NAME=colflux-eval
-     docker compose -p colflux-eval up -d db api mcp-backend
-1. Fijar embeddings: comprueba que EMBEDDING_MODEL y EMBEDDING_DIM son los de producción
-   ANTES de cargar nada (si cambian después, hay que recargar todo).
-2. Sincronizar la wiki (con WIKI_URL puesta):
-     docker compose -p colflux-eval exec api python -m app.scripts.sincronizar_wiki
+Todo con el compose COMPLETO y aparte (no override; otros puertos, otro volumen), para no chocar
+con producción. Alias para leer los comandos (no hace falta definirlo):
+     C="docker compose -f ~/colflux-eval/compose.eval.yml -p colflux-eval"
+
+A. Preparar ~/colflux-eval/ (una vez; fuera del repositorio, que es público):
+     mkdir -p ~/colflux-eval/datos && chmod 700 ~/colflux-eval ~/colflux-eval/datos
+     cp evaluacion/compose.eval.yml.ejemplo ~/colflux-eval/compose.eval.yml
+     cp evaluacion/eval.env.ejemplo ~/colflux-eval/eval.env
+     chmod 600 ~/colflux-eval/compose.eval.yml ~/colflux-eval/eval.env
+   En compose.eval.yml cambia las rutas «REEMPLAZAR» por rutas absolutas. En eval.env completa
+   los valores «COMPLETAR» (llave, EMBEDDING_MODEL, EMBEDDING_DIM, BACKEND_API_BASE_URL). Deja
+   en ~/colflux-eval/datos/ el diccionario.xlsx. Las plantillas no llevan secretos.
+B. Copia de la API pública (solo GET, sin llaves; horario de poco uso; no necesita Docker):
+     python -m evaluacion.capturar_api --salida ~/colflux-eval/datos/copia_api.json \
+       --base-url https://<api pública> --banco evaluacion/banco/ --datos
+   Guarda fecha, base_url, sha256 y, por ruta, el código y el cuerpo (/api/auth/me/ da 401 sin
+   llaves: es lo esperado). Rutas: /api/geo/sitios|resumen|series/, /api/proyectos/,
+   /api/proyectos/<id>/datos/ (con --datos), /api/auth/me/ y /api/etl/campos-destino/; nada más.
+   Debe quedar fuera del repositorio o en evaluacion/resultados/ (ignorada). El ejecutor la lee
+   con --copia-api.
+0. Levanta la base de evaluación (db en 127.0.0.1:15433, api en :18001, mcp en :18002):
+     $C up -d db api mcp-backend
+1. Fijar embeddings: comprueba que EMBEDDING_MODEL y EMBEDDING_DIM de eval.env son los de
+   producción ANTES de cargar nada (si cambian después, hay que recargar todo).
+2. Sincronizar la wiki (con WIKI_URL puesta; necesita internet):
+     $C exec api python -m app.scripts.sincronizar_wiki
 3. Cargar el diccionario (primero simula, luego aplica):
-     docker compose -p colflux-eval cp ~/colflux-eval/datos/diccionario.xlsx api:/tmp/diccionario.xlsx
-     docker compose -p colflux-eval exec api python -m app.scripts.cargar_diccionario /tmp/diccionario.xlsx
-     docker compose -p colflux-eval exec api python -m app.scripts.cargar_diccionario /tmp/diccionario.xlsx --aplicar
+     $C exec api python -m app.scripts.cargar_diccionario /datos/diccionario.xlsx
+     $C exec api python -m app.scripts.cargar_diccionario /datos/diccionario.xlsx --aplicar
 4. Preparar anexos (solo con EVAL_BASE_DESECHABLE=1; repetirlo reemplaza la fuente):
-     docker compose -p colflux-eval run --rm --no-deps -v "$PWD/evaluacion:/app/evaluacion" \
-       -e EVAL_BASE_DESECHABLE=1 api python -m evaluacion.preparar_anexos
-   Sin el archivo, las preguntas que lo citan (B36, M08) se omiten y se marcan.
-5. Vaciar WIKI_URL para la corrida: WIKI_URL= en .env, o «-e WIKI_URL=» en el comando del
-   paso 6 (si no, el ejecutor se niega a correr).
-6. Correr (en el contenedor api, montando evaluacion/; no publica puertos ni cambia la imagen):
-     docker compose -p colflux-eval run --rm --no-deps \
-       -v "$PWD/evaluacion:/app/evaluacion" -v "$HOME/colflux-eval/datos:/datos:ro" \
-       -e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= \
+     $C run --rm --no-deps -e EVAL_BASE_DESECHABLE=1 api python -m evaluacion.preparar_anexos
+   Lee evaluacion/anexos/entrevista_ejemplo.txt (montada con evaluacion/). Sin el archivo, las
+   preguntas que lo citan (B36, M08) se omiten y se marcan.
+5. Vaciar WIKI_URL para la corrida: «-e WIKI_URL=» en el comando del paso 6 (si no, el
+   ejecutor se niega a correr).
+6. Correr (en el contenedor api; evaluacion/ y ~/colflux-eval/datos ya están montados):
+     $C run --rm --no-deps -e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= \
        api python -m evaluacion.ejecutar --banco evaluacion/banco/ \
          --copia-api /datos/copia_api.json --sesion simulada --pausa 3
    Si la imagen es anterior a PyYAML en requirements.txt, reconstrúyela igual que siempre
-   (docker compose -p colflux-eval build api): el Dockerfile no cambia.
-   En local, fuera de Docker (entorno completo con torch, ver requirements.txt):
-     export EVAL_BASE_DESECHABLE=1 EMBEDDING_DIM=768 WIKI_URL= \
-            DATABASE_URL=postgresql://colflux:colflux@127.0.0.1:5433/colflux_ia \
-            MCP_SERVERS=colflux-backend=http://127.0.0.1:8002/mcp
-     python -m evaluacion.ejecutar --banco evaluacion/banco/ --copia-api ~/colflux-eval/datos/copia_api.json
+   ($C build api): el Dockerfile no cambia. Los resultados quedan en evaluacion/resultados/.
+   Al terminar: $C down (conserva el volumen) o $C down -v (borra la base de evaluación).
+   Fuera de Docker (entorno completo con torch, ver «Entorno de Python»), con la base del
+   compose en 127.0.0.1:15433 y el MCP en :18002:
+     export EVAL_BASE_DESECHABLE=1 EMBEDDING_MODEL=<el de producción> EMBEDDING_DIM=<su dimensión> WIKI_URL= \
+            DATABASE_URL=postgresql://colflux:colflux-eval@127.0.0.1:15433/colflux_ia \
+            MCP_SERVERS=colflux-backend=http://127.0.0.1:18002/mcp
+     .venv/bin/python -m evaluacion.ejecutar --banco evaluacion/banco/ --copia-api ~/colflux-eval/datos/copia_api.json
+
+Preguntas de grupos de Telegram (G01, G02, G04: requiere telegram_grupo): el ejecutor NO las
+corre. Las omite, las marca «prueba manual» en motivos_omision (y en omitidas_por_pieza) y las
+lista aparte al terminar. Nunca escribe en grupos_observacion ni observaciones_grupo. Se
+prueban a mano en un grupo de Telegram real.
+
+Entorno de Python con uv (para pruebas y, opcional, para correr fuera de Docker)
+--------------------------------------------------------------------------------
+Las pruebas no necesitan red, Docker, Postgres, llaves ni torch: conftest.py pone un módulo
+falso sentence_transformers y ninguna prueba importa faster_whisper. Dos caminos:
+
+ 1) Entorno de PRUEBAS, sin torch (el que usa la prueba final): requirements-test.txt = las
+    mismas versiones de requirements.txt, menos sentence-transformers y faster-whisper
+    (traen torch), más PyYAML y pytest.
+      uv venv .venv --python 3.11
+      uv pip install --python .venv -r requirements-test.txt
+      .venv/bin/python -m pytest -q tests
+ 2) Entorno COMPLETO (opcional; para correr el ejecutor fuera de Docker): con torch de CPU.
+      uv venv .venv --python 3.11
+      uv pip install --python .venv torch --index-url https://download.pytorch.org/whl/cpu
+      uv pip install --python .venv -r requirements.txt -r requirements-dev.txt
+      .venv/bin/python -m pytest -q tests
+    (requirements.txt ya incluye PyYAML; requirements-dev.txt añade pytest.)
+.venv/ está en .gitignore. Si uv no puede escribir su caché: UV_CACHE_DIR=<carpeta propia>.
 
 Antes de la primera pregunta, el ejecutor verifica y registra: herramientas MCP en el registro,
 un único proveedor y su modelo, WIKI_URL vacía, filas de la wiki > 0, filas del diccionario > 0
@@ -112,11 +151,11 @@ proveedor, modelo, embeddings, banco o copia se rechaza.
 
 Pruebas de humo (llaman al modelo real: gastan unos pocos tokens)
 -----------------------------------------------------------------
-Con la API arriba (WIKI_URL ya sincronizada):
-     curl -s http://127.0.0.1:${WEB_PORT:-8001}/chat -H 'Content-Type: application/json' \
+Con la API arriba (WIKI_URL ya sincronizada; puerto de evaluación 18001):
+     curl -s http://127.0.0.1:18001/chat -H 'Content-Type: application/json' \
        -d '{"message": "¿qué es COLFLUX?", "usuario": "eval-humo-1"}'
   → en «sources» debe venir una URL de https://colflux.github.io/context/.
-     curl -s http://127.0.0.1:${WEB_PORT:-8001}/chat -H 'Content-Type: application/json' \
+     curl -s http://127.0.0.1:18001/chat -H 'Content-Type: application/json' \
        -d '{"message": "¿qué dice la entrevista de ejemplo?", "usuario": "eval-humo-2"}'
   → en «sources» debe venir documentos/entrevista/…-entrevista_ejemplo.txt.
 

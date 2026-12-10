@@ -1,0 +1,62 @@
+# PLANTILLA (sin secretos) del compose de la evaluación. Es un compose COMPLETO, no un override
+# de docker-compose.yml, para no chocar con producción (otros puertos, otro proyecto, otro volumen).
+#
+# Dónde va: cópiala a ~/colflux-eval/compose.eval.yml (FUERA del repositorio, que es público) y
+#   chmod 700 ~/colflux-eval ~/colflux-eval/datos
+#   chmod 600 ~/colflux-eval/compose.eval.yml ~/colflux-eval/eval.env
+# para que solo tu usuario la lea. Cambia las dos rutas marcadas «REEMPLAZAR» por rutas ABSOLUTAS
+# (compose no expande «~» en env_file ni en context). El env_file es eval.env (ver
+# eval.env.ejemplo): ahí van tus llaves, nunca aquí.
+#
+# Se usa siempre con el proyecto aparte:
+#   docker compose -f ~/colflux-eval/compose.eval.yml -p colflux-eval up -d db api mcp-backend
+# Guía completa: evaluacion/GUIA_CORRIDA.txt.
+
+services:
+  api:
+    build:
+      context: /REEMPLAZAR/ruta/absoluta/a/ia-functions   # el repositorio (usa su Dockerfile)
+    env_file:
+      - /REEMPLAZAR/ruta/absoluta/a/colflux-eval/eval.env
+    ports:
+      - "127.0.0.1:18001:8000"          # solo loopback; producción usa 8001
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - /REEMPLAZAR/ruta/absoluta/a/ia-functions/app:/app/app
+      - /REEMPLAZAR/ruta/absoluta/a/ia-functions/mcp_server:/app/mcp_server
+      - /REEMPLAZAR/ruta/absoluta/a/ia-functions/evaluacion:/app/evaluacion
+      - /REEMPLAZAR/ruta/absoluta/a/colflux-eval/datos:/datos:ro   # diccionario.xlsx, copia_api.json
+
+  mcp-backend:
+    build:
+      context: /REEMPLAZAR/ruta/absoluta/a/ia-functions
+    command: python -m mcp_server
+    env_file:
+      - /REEMPLAZAR/ruta/absoluta/a/colflux-eval/eval.env
+    environment:
+      MCP_PORT: 8000
+    ports:
+      - "127.0.0.1:18002:8000"          # solo loopback; producción usa 8002
+    volumes:
+      - /REEMPLAZAR/ruta/absoluta/a/ia-functions/mcp_server:/app/mcp_server
+
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: colflux
+      POSTGRES_PASSWORD: colflux-eval   # base local desechable, solo en loopback; no es un secreto real
+      POSTGRES_DB: colflux_ia
+    ports:
+      - "127.0.0.1:15433:5432"          # solo loopback; producción usa 5433
+    volumes:
+      - db_eval:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U colflux -d colflux_ia"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  db_eval:   # con «-p colflux-eval» queda como colflux-eval_db_eval: distinto del de producción

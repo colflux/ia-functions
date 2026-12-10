@@ -63,6 +63,11 @@ def es_provisional(pregunta: Pregunta) -> bool:
     return pregunta.provisional or pregunta.id in PROVISIONALES_FIJAS
 
 
+# Las preguntas de grupos de Telegram nunca se corren en la línea base: no escriben en
+# grupos_observacion ni observaciones_grupo; se prueban a mano.
+MOTIVO_MANUAL = "prueba manual: requiere un grupo de Telegram real (telegram_grupo)"
+
+
 @dataclass
 class Seleccion:
     ejecutar: list[Pregunta] = field(default_factory=list)
@@ -71,6 +76,10 @@ class Seleccion:
     omitidas_por_pieza: dict[str, list[str]] = field(default_factory=dict)
     # Motivo de cada omitida (pieza que falta, «confirmo», marcador sin llenar...)
     motivos: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def pruebas_manuales(self) -> list[str]:
+        return list(self.omitidas_por_pieza.get("telegram_grupo", []))
 
     def omitir(self, pregunta: Pregunta, pieza: str, motivo: str) -> None:
         if pregunta in self.ejecutar:
@@ -113,7 +122,7 @@ def seleccionar(banco: Banco, *, excluir_sesiones: Iterable[str] = (),
         if faltan:
             for r in faltan:
                 omitidas[r].append(p.id)
-            sel.motivos[p.id] = "falta " + ", ".join(faltan)
+            sel.motivos[p.id] = ", ".join(MOTIVO_MANUAL if r == "telegram_grupo" else f"falta {r}" for r in faltan)
             continue
         sel.ejecutar.append(p)
     sel.omitidas_por_pieza = dict(omitidas)
