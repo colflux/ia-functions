@@ -40,8 +40,8 @@ restauran al terminar). No cambia código de la app. Guía: `evaluacion/GUIA_COR
   `corrida.json` trae `configuracion` (origen y sha256 del prompt, top_k, modelo; nunca el texto del
   prompt). Reanudar con otro prompt, top_k o modelo se rechaza.
 - **Consumo con origen `evaluacion`**: cada pregunta corre dentro de
-  `en_conversacion(usuario, usuario, "evaluacion")`, así `consumo_llm` guarda la corrida con ese origen y
-  una conversación por pregunta (`eval-<corrida>-<id>-…`). La alerta diaria solo suma «produccion».
+  `en_conversacion(<uuid>, usuario, "evaluacion")`, así `consumo_llm` guarda la corrida con ese origen y
+  una conversación (UUID) por pregunta, con el usuario sintético `eval-<corrida>-<id>-…`. La alerta diaria solo suma «produccion».
   Ejemplo A1: `python -m evaluacion.ejecutar --corrida A1 --prompt ~/colflux-eval/prompt_a1.txt --top-k 6`.
 
 ## Pendiente

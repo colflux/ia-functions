@@ -20,6 +20,7 @@ import json
 import os
 import re
 import secrets
+import uuid
 import sys
 import time
 from contextlib import contextmanager
@@ -169,13 +170,14 @@ def preguntar(prep: Preparada, proc: Proceso, corrida_id: str, pausa_s: float,
               dormir: Callable[[float], None]) -> ResultadoPregunta:
     p = prep.pregunta
     usuario = f"eval-{corrida_id}-{p.id}-{secrets.token_hex(3)}"
+    conversacion = str(uuid.uuid4())
     autorizacion = proc.centinela if p.sesion else None
     bloqueos_antes = (len(proc.guardia_bd.bloqueos), len(proc.guardia_http.bloqueos))
     inicio = datetime.now(timezone.utc).isoformat(timespec="seconds")
     try:
         # Origen «evaluacion»: el consumo de la corrida queda aparte y no dispara la alerta de
-        # producción. Una conversación por pregunta (el usuario sintético es único).
-        with en_conversacion(usuario, usuario, ORIGEN_EVALUACION):
+        # producción. Una conversación por pregunta: consumo_llm.conversacion_id es UUID.
+        with en_conversacion(conversacion, usuario, ORIGEN_EVALUACION):
             for turno in prep.turnos:  # mismo usuario y en orden; no se miden
                 proc.medido.iniciar()
                 proc.orquestador.respond(turno, usuario, autorizacion)

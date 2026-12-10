@@ -715,7 +715,13 @@ def test_configuracion_por_defecto_es_la_linea_base_v0_y_el_consumo_sale_como_ev
     assert filas, "la corrida debe registrar consumo"
     # origen, componente, conversacion_id, usuario son las primeras columnas del INSERT
     assert {f[0] for f in filas} == {"evaluacion"}
-    assert all(f[2] and f[2].startswith("eval-prueba-") and f[3] == f[2] for f in filas)
+    assert all(f[3].startswith("eval-prueba-") for f in filas)  # usuario sintético
+    por_usuario: dict[str, set[str]] = {}
+    for f in filas:
+        assert str(__import__("uuid").UUID(f[2])) == f[2]  # conversacion_id: UUID válido (la columna es UUID)
+        por_usuario.setdefault(f[3], set()).add(f[2])
+    assert all(len(v) == 1 for v in por_usuario.values())  # el mismo UUID en todas las llamadas de una pregunta
+    assert len({next(iter(v)) for v in por_usuario.values()}) == len(por_usuario)  # y distinto entre preguntas
 
 
 def test_las_filas_de_evaluacion_no_entran_en_la_alerta_de_produccion(entorno):
