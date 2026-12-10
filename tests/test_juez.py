@@ -190,6 +190,15 @@ def test_umbral_hash_y_juez_igual_al_bot(corrida):
     assert doc["juez_igual_al_bot"] is True
 
 
+def test_failed_no_altera_juez_igual_al_bot(corrida):
+    igual = ModelReply(text="a\nSI", consumo=Consumo(proveedor="cerebras", modelo="modelo-bot"))
+    doc = _juzgar(corrida, Falso(ProveedorNoDisponible("x"), igual, igual),
+                  juez.Config(pausa_s=0, proveedor="cerebras"))
+    assert _por_id(doc)["J01"]["outcome"] == juez.FAILED
+    assert doc["juez_igual_al_bot"] is True
+    assert doc["juez"] == {"proveedor": "cerebras", "modelo": "modelo-bot"}
+
+
 def test_ritmo_entre_llamadas(corrida):
     esperas, t = [], [0.0]
     juez.juzgar_corrida(corrida, juez.Config(pausa_s=15), proveedor=Falso("a\nSI", "a\nSI", "a\nSI"),

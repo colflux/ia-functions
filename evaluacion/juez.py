@@ -375,10 +375,14 @@ def juzgar_corrida(ruta_corrida: str | os.PathLike[str], cfg: Config | None = No
             if x["outcome"] == SCORED:
                 x["passed"] = (x.get("score") or 0.0) >= cfg.umbral
             filas.append(x)
-        juez_nombres = {(x["proveedor"], x["modelo"]) for x in filas if x["outcome"] in (SCORED, FAILED) and x["proveedor"]}
+        # Los nombres reales (de consumo) solo vienen en las SCORED; las FAILED llevan los configurados.
+        juez_nombres = {(x["proveedor"], x["modelo"]) for x in filas if x["outcome"] == SCORED and x["proveedor"]}
+        if not juez_nombres:
+            juez_nombres = {(x["proveedor"], x["modelo"]) for x in filas if x["outcome"] == FAILED and x["proveedor"]}
         igual = None
         if bot_llm.get("proveedor") and juez_nombres:
-            igual = all(p == bot_llm.get("proveedor") and (not bot_llm.get("modelo") or m == bot_llm["modelo"])
+            # Un modelo vacío (no informado) se compara solo por proveedor.
+            igual = all(p == bot_llm.get("proveedor") and (not m or not bot_llm.get("modelo") or m == bot_llm["modelo"])
                         for p, m in juez_nombres)
         return {
             "esquema": ESQUEMA_JUEZ,
