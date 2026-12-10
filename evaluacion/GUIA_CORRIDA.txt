@@ -108,6 +108,15 @@ B. Copia de la API pública (solo GET, sin llaves; horario de poco uso; no neces
             DATABASE_URL=postgresql://colflux:colflux-eval@127.0.0.1:15433/colflux_ia \
             MCP_SERVERS=colflux-backend=http://127.0.0.1:18002/mcp
      .venv/bin/python -m evaluacion.ejecutar --banco evaluacion/banco/ --copia-api ~/colflux-eval/datos/copia_api.json
+7. Juzgar (fuera de Docker, con el entorno de pruebas; no necesita la base ni MCP; gasta crédito
+   de TypeSafe). Una vez: cp evaluacion/juez.env.ejemplo ~/colflux-eval/juez.env, chmod 600 y
+   completa la llave y el precio; instala la librería del juez:
+     uv pip install --python .venv -r evaluacion/requirements-juez.txt
+   Cada corrida (primero --max 5 para probar):
+     . ~/colflux-eval/juez.env
+     .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/<corrida>/corrida.json --max 5
+     .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/<corrida>/corrida.json
+   Deja <corrida>.juez.json y <corrida>.juez.csv al lado de la corrida, con el consumo y el costo.
 
 Preguntas de grupos de Telegram (G01, G02, G04: requiere telegram_grupo): el ejecutor NO las
 corre. Las omite, las marca «prueba manual» en motivos_omision (y en omitidas_por_pieza) y las

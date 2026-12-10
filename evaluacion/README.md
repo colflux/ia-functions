@@ -107,20 +107,32 @@ Las omitidas se marcan en `omitidas_por_pieza` y `motivos_omision`: `copia_api` 
 copia), `parametros` (marcador sin valor), `confirmo` (nunca se envía), `telegram_grupo` (prueba manual: se reportan aparte), `anexo:…` y
 las excluidas por sesión.
 
-### Juez de consistencia
+### Juez (rúbrica con JEV)
 
 ```bash
-python -m evaluacion.juez --judge evaluacion/resultados/<corrida>/corrida.json   # gasta tokens del proveedor
-python -m evaluacion.concordancia --juez <corrida>.juez.json --muestra muestra.csv   # sin modelo
+uv pip install --python .venv -r evaluacion/requirements-juez.txt        # una vez
+. ~/colflux-eval/juez.env                                                 # plantilla: juez.env.ejemplo
+.venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/<corrida>/corrida.json   # gasta crédito
+.venv/bin/python -m evaluacion.concordancia --juez <corrida>.juez.json --muestra muestra.csv   # sin modelo
 ```
 
-Por defecto usa `LLM_PROVIDER` y su modelo; `JUEZ_PROVEEDOR` y `JUEZ_MODELO` (opcionales) lo cambian.
-Otras variables: `JUEZ_PAUSA_S` (15), `JUEZ_UMBRAL` (0.5), `JUEZ_MAX_CHARS` (2500 por texto). Resultados:
-`SCORED`/`FAILED`; `NOT_ANSWERED` (respuesta vacía o negativa donde se esperaba contenido);
-`NO_REFERENCE`; `SATURADO` (no se juzga); `EXCLUIDA` (`fuera_de_alcance` o `espera_negativa: true`).
-Tasa de aceptación = pasaron / juzgadas (`SCORED` + `NOT_ANSWERED`), aparte de la precisión de enrutamiento.
-En la v0 el juez puede ser el mismo modelo del bot (`juez_igual_al_bot` lo marca): el control es la
-concordancia con la muestra manual (meta 85 %).
+Corre fuera de Docker sobre el JSON ya guardado; no toca el bot, la base ni MCP. Por pregunta, la
+evidencia (pregunta, turnos previos, respuesta esperada con los valores calculados de la copia de la
+API, criterio del revisor y respuesta) va a JEV de TypeSafe como datos, y JEV da la probabilidad de
+«sí» de cada criterio de la rúbrica (`evaluacion/rubrica.py`): exactitud, unidades (solo con datos),
+alcance y claridad. Herramienta sale del chequeo automático de la corrida y el largo (más de 150
+palabras) hace fallar claridad. Resultado: `correcta` (cumple todo lo que aplica), `parcial` (falla
+solo claridad) o `incorrecta`. Un criterio con confianza baja marca la pregunta `dudosa`.
+
+Estados que no entran en las tasas: `FAILED` (el juez falló; se repite al relanzar), `SATURADO`,
+`ERROR_CORRIDA` (falla de infraestructura), `FALTA_INSUMO` (la corrida la marcó) y `NO_REFERENCE`.
+Una respuesta vacía es `incorrecta`. Las negativas esperadas («no existe», «no hay datos») sí se
+juzgan. El costo sale de los tokens que informa JEV y de su precio en `PRECIOS_LLM`. Cambiar la
+rúbrica, el modelo (`JUEZ_MODELO`, fijado en `jev-1.13.0`) o el largo máximo obliga a `--rehacer`.
+`--por-criterio` hace una llamada por criterio (para comparar con la llamada única).
+
+La concordancia compara el juez con una segunda opinión (una persona u otro modelo) sobre una muestra:
+CSV `id,resultado` con `correcta`/`parcial`/`incorrecta`, o `si`/`no` (aceptable o no). Meta: 85 %.
 
 ## Pruebas
 
@@ -128,7 +140,8 @@ Sin red, Docker, base de datos ni llaves; no gastan tokens. `conftest.py` pone u
 falso y dobles de los `get_*` de las rutas. Entorno sin torch (`requirements-test.txt`):
 
 ```bash
-uv venv .venv --python 3.11 && uv pip install --python .venv -r requirements-test.txt
+uv venv .venv --python 3.11 && uv pip install --python .venv -r requirements-test.txt \
+  -r evaluacion/requirements-juez.txt   # sin la del juez, sus pruebas se saltan
 .venv/bin/python -m pytest -q tests
 ```
 

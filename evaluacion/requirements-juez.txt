@@ -1,0 +1,3 @@
+# Solo para el juez de la evaluación (no lo usa la API ni la imagen de producción).
+# Uso, sobre el entorno de pruebas: uv pip install --python .venv -r evaluacion/requirements-juez.txt
+typesafe-sdk==0.7.2
