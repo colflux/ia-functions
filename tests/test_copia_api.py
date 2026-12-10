@@ -103,3 +103,41 @@ def test_cargador_acepta_la_carpeta_del_banco(tmp_path):
 def test_carpeta_sin_yaml_da_error_claro(tmp_path):
     with pytest.raises(ErrorBanco, match="no hay ningún archivo .yaml"):
         cargar_banco(tmp_path)
+
+
+def test_referencia_que_no_resuelve_es_error_del_banco_y_sin_copia_es_pieza_ausente(copia):
+    r = rellenar({}, ["copia:/api/geo/resumen/|features|contar"], True, copia)
+    assert r.falta and r.error_banco
+    r = rellenar({"x": "copia:/api/geo/sitios/|features.properties.id"}, [], False, copia)
+    assert "no da un valor simple" in r.falta and r.error_banco
+    # sin copia no es un defecto del banco: falta la pieza
+    for relleno in (rellenar({}, [], True, None),
+                    rellenar({}, ["copia:/api/geo/sitios/|features|contar"], False, None)):
+        assert relleno.falta and not relleno.error_banco
+
+
+def test_lista_vacia_real_es_un_dato_valido_para_los_valores_esperados(copia):
+    vacia = "copia:/api/geo/sitios/|features[properties.departamento=Boyacá]"
+    r = rellenar({}, [vacia, "metano"], True, copia)
+    assert r.falta is None and not r.error_banco
+    assert r.valores_esperados == ["metano"] and r.vacias == [vacia] and r.referencias[vacia] == []
+    # pero no sirve para llenar un marcador del texto
+    r = rellenar({"sitio": vacia}, [], True, copia)
+    assert r.falta and r.error_banco
+    # y sigue siendo error tomar el primero de una lista vacía
+    assert rellenar({}, [vacia + "|primero"], True, copia).error_banco
+
+
+def test_copia_inexistente_da_mensaje_en_espanol(tmp_path):
+    with pytest.raises(ErrorCopia, match="no existe") as e:
+        cargar_copia(tmp_path / "nada.json")
+    assert "No such file" not in str(e.value)
+
+
+def test_copia_que_no_es_json_da_el_motivo_en_espanol(tmp_path):
+    from evaluacion.copia_api import ErrorCopia, cargar_copia
+    ruta = tmp_path / "copia.json"
+    ruta.write_text('{"formato": ', encoding="utf-8")
+    with pytest.raises(ErrorCopia) as exc:
+        cargar_copia(ruta)
+    assert "no es un JSON válido (línea 1, columna 13)" in str(exc.value) and "Expecting" not in str(exc.value)

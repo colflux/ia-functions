@@ -145,3 +145,16 @@ preguntas:
     monkeypatch.delenv("BACKEND_API_BASE_URL", raising=False)
     assert cap.main(["--salida", str(tmp_path / "otra.json")]) == 2
     assert cap.main(["--salida", str(cap.RAIZ / "copia.json"), "--base-url", BASE]) == 2
+
+
+def test_validar_salida_nombra_lo_que_se_guarda():
+    with pytest.raises(cap.ErrorCaptura, match="la corrida no puede quedar dentro del repositorio"):
+        cap.validar_salida(cap.RAIZ / "evaluacion", que="la corrida")
+    assert cap.validar_salida(cap.RESULTADOS / "x") == (cap.RESULTADOS / "x").resolve()
+
+
+def test_ayuda_sin_marcas(capsys):
+    with pytest.raises(SystemExit):
+        cap.main(["--help"])
+    ayuda = capsys.readouterr().out
+    assert "``" not in ayuda and "::" not in ayuda and "copia_api.json \\\n" in ayuda

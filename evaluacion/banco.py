@@ -28,8 +28,14 @@ PIEZAS = ("wiki", "diccionario", "datos_api", "sesion_reportador", "telegram_gru
 PREFIJO_ANEXO = "anexo:"
 
 # Valores de espera_negativa: True (se espera negativa), False (se espera respuesta)
-# o «indistinto» (se acepta responder o redirigir; p. ej. B44).
+# o «indistinto» (se acepta responder o redirigir; p. ej. B44). En fuera_de_alcance el
+# campo ausente equivale a True y un False explícito es error del banco (el chequeo
+# automático y el juez leen lo mismo: ``rubrica.negativa_esperada``).
 NEGATIVA_INDISTINTA = "indistinto"
+
+# Marcador del texto que se llena con ``parametros`` (el ejecutor usa el mismo patrón).
+_MARCADOR = re.compile(r"\{(\w+)\}")
+_PREFIJO_COPIA = "copia:"
 
 _SI = {"si", "sí", "true", "yes", "1"}
 _NO = {"no", "false", "0"}
@@ -72,6 +78,9 @@ class Pregunta:
     documentos: list[str] = field(default_factory=list)
     provisional: bool = False
     requiere: list[str] = field(default_factory=list)
+    # Motivo por el que la copia local no tiene lo que la pregunta necesita (p. ej. un documento
+    # que no está). La pregunta corre, pero se reporta aparte y no entra en la precisión.
+    falta_insumo: str | None = None
 
     @property
     def pendiente(self) -> bool:
@@ -172,7 +181,7 @@ def _rubrica(valor: Any, errores: list[str]) -> list[CriterioRubrica]:
 _CAMPOS = {
     "id", "tipo", "texto", "respuesta_esperada", "herramientas_aceptadas", "herramientas_prohibidas",
     "espera_negativa", "valores_esperados", "dato", "parametros", "criterio_revisor", "conversacion",
-    "sesion", "intencion", "origen_pregunta", "documentos", "provisional", "requiere",
+    "sesion", "intencion", "origen_pregunta", "documentos", "provisional", "requiere", "falta_insumo",
 }
 
 
@@ -236,7 +245,9 @@ def _pregunta(raw: Any, indice: int, errores: list[str]) -> Pregunta | None:
     if "espera_negativa" in raw:
         en = raw["espera_negativa"]
         b = _como_bool(en)
-        if b is not None:
+        if b is False and tipo == "fuera_de_alcance":
+            err("fuera_de_alcance espera negativa: quita espera_negativa o ponla en true/indistinto")
+        elif b is not None:
             p.espera_negativa = b
         elif isinstance(en, str) and en.strip().lower() == NEGATIVA_INDISTINTA:
             p.espera_negativa = NEGATIVA_INDISTINTA
@@ -286,6 +297,12 @@ def _pregunta(raw: Any, indice: int, errores: list[str]) -> Pregunta | None:
                 setattr(p, campo, v.strip())
             else:
                 err(f"{campo} debe ser texto")
+    if "falta_insumo" in raw:
+        fi = raw["falta_insumo"]
+        if isinstance(fi, str) and fi.strip():
+            p.falta_insumo = fi.strip()
+        else:
+            err("falta_insumo debe ser el motivo (texto no vacío), p. ej. «el documento no está en la copia local»")
     if "documentos" in raw:
         d = _lista_str(raw["documentos"])
         if d is None:
@@ -305,6 +322,14 @@ def _pregunta(raw: Any, indice: int, errores: list[str]) -> Pregunta | None:
                 err(f"requiere con piezas desconocidas {malas}; válidas: {', '.join(PIEZAS)}, anexo:<archivo>")
             else:
                 p.requiere = piezas
+    textos = [p.texto or "", *(t["texto"] for t in p.conversacion if t["rol"] == "usuario")]
+    sueltos = sorted({m for t in textos for m in _MARCADOR.findall(t)} - set(p.parametros))
+    if sueltos:
+        err(f"el texto usa {', '.join('{' + m + '}' for m in sueltos)} y parametros no lo define "
+            "(agrega el marcador a parametros o quita las llaves)")
+    for valor in [*p.parametros.values(), *p.valores_esperados]:
+        if isinstance(valor, str) and valor.startswith(_PREFIJO_COPIA) and not valor[len(_PREFIJO_COPIA):].startswith("/"):
+            err(f"la referencia «{valor}» debe empezar por copia:/<ruta de la API>")
     return p if len(errores) == n0 else None
 
 

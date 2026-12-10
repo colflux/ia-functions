@@ -1,15 +1,69 @@
-# Banco de evaluación del asistente
+# Evaluación del asistente (línea base A0)
 
-Banco de preguntas en YAML, cargador con validación y chequeos automáticos. No llama a ningún modelo:
-solo define qué se pregunta, qué se espera y cómo se mide. El código es el esquema (`banco.py`).
+Banco de preguntas en YAML, ejecutor que corre el banco contra el bot tal como está en producción,
+chequeos automáticos, juez con rúbrica, segunda opinión sobre el juez e informe en HTML. El código
+es el esquema: si este documento y el código no coinciden, manda el código.
 
-> El repositorio es público: aquí solo van preguntas sintéticas (`banco_ejemplo.yaml`). Los
-> anexos (`evaluacion/anexos/`) y los resultados (`evaluacion/resultados/`) están en `.gitignore`.
+> El repositorio es público. El banco (`evaluacion/banco/*.yaml`) sí se versiona: sus preguntas y
+> los nombres de personas que trae son públicos. Nunca van al repositorio las llaves, los anexos
+> (`evaluacion/anexos/`), los resultados (`evaluacion/resultados/`) ni la copia de la API: las dos
+> carpetas están en `.gitignore` y las llaves viven solo en `~/colflux-eval/` (permiso 600).
 
-## Formato
+Paso a paso para correrla cada mes: [`GUIA_CORRIDA.txt`](GUIA_CORRIDA.txt).
+
+## Qué es la línea base A0
+
+**A0** es el bot de hoy sin tocar nada: Cerebras `gpt-oss-120b` sin respaldo, embeddings
+`multilingual-e5-base` (768), 8 fragmentos del RAG con parecido mínimo 0,78, el prompt de
+producción y la copia congelada de la API pública. Esos valores están en el bloque «Configuración
+A0» de [`eval.env.ejemplo`](eval.env.ejemplo).
+
+La línea base son **3 repeticiones del MISMO comando**, sin cambiar nada entre ellas (mismo banco,
+misma copia, mismo `eval.env`). El informe junta esas 3 y se niega a juntar corridas distintas.
+Las variantes (**A1**, **A2**: otro prompt, otro `top_k`, otro modelo, con `--prompt`, `--top-k`,
+`--modelo`) se corren aparte y van en su propio informe, **nunca en el mismo informe que A0**.
+
+## Flujo y módulos
+
+```
+capturar_api → ejecutar (×3, y --repetir-saturadas si hace falta) → verificar_copia
+             → juez (×3) → segunda_opinion (rep. 1) → informe
+```
+
+Si después de juzgar quedan saturadas o fallas técnicas, el orden es: (1) repetirlas con
+`ejecutar --reanudar <carpeta> --repetir-saturadas`, (2) volver a juzgar con el mismo comando del
+juez (solo juzga las filas que cambiaron; las respuestas iguales no se pagan otra vez) y (3)
+rearmar el informe. Si se salta (2), el informe se niega: «el juicio es más viejo que la corrida». Si la repetición
+rejuzgada es la 1 y ya tenía segunda opinión, esta se repite con `--rehacer` antes del informe
+(ver «Segunda opinión»); si no, el informe sale con código 1.
+
+| Módulo | Qué hace | Gasta |
+|---|---|---|
+| `banco.py` | Carga y valida el YAML del banco (uno o varios archivos de una carpeta). | — |
+| `capturar_api.py` | Captura los GET de la lista blanca de la API pública (sin llaves) en un archivo local con fecha, servidor y huella sha256. | — |
+| `copia_api.py` | Lee la copia y resuelve las referencias `copia:/<ruta>\|<pasos>` de marcadores y valores esperados. | — |
+| `ejecutar.py` | Corre el banco dentro del proceso con el mismo orquestador de `/chat`, una pregunta a la vez, con un usuario distinto por pregunta. Reanudable. Escribe la carpeta de la corrida y el libro `consumo_bot.jsonl`. | Cerebras |
+| `entorno.py` | Verificación previa (fuentes, precio, auxiliares, embeddings, corpus, MCP). Si falta algo, aborta antes de la primera pregunta. | — |
+| `medicion.py` | Envuelve el proveedor del modelo: anota tokens, modelo, latencia, costo y la causa de cada rechazo (nunca textos). Decide si un rechazo es SATURADO, «sin respuesta a tiempo» o respuesta fallida del bot. | — |
+| `chequeos.py` | Chequeos automáticos de cada respuesta: herramientas, negativa, valores y fuentes. | — |
+| `corrida.py` | Selección de preguntas, métricas, falta de insumo, errores del banco y totales del bot. | — |
+| `esquema.py` | Formato único de la carpeta de la corrida (lo escribe el ejecutor; lo leen juez, segunda opinión e informe). | — |
+| `guardias.py` | Bloquea escrituras en tablas protegidas y todo lo que no sea GET al backend; detecta «confirmo»; sesión simulada; quita llaves de los resultados. | — |
+| `preparar_anexos.py` | Indexa `entrevista_ejemplo.txt` como una subida real (solo con `EVAL_BASE_DESECHABLE=1`). | — |
+| `verificar_copia.py` | Después de las corridas, vuelve a pedir las mismas rutas de la copia y compara huellas: dice si los datos cambiaron. | — |
+| `rubrica.py` | Los 5 criterios del juez, cuándo aplica cada uno, la evidencia y la regla que da `correcta`/`parcial`/`incorrecta`. | — |
+| `juez_jev.py` | Adaptador de JEV de TypeSafe: una pregunta de sí o no por criterio, la evidencia como datos. | — |
+| `juez.py` | Califica cada respuesta de una corrida guardada con la rúbrica. Solo corre con `--judge`. | TypeSafe |
+| `segunda_opinion.py` | Claude con la suscripción (`claude -p`) califica una muestra con la misma rúbrica, para medir si el juez acierta. | Cuota de la suscripción |
+| `concordancia.py` | Concordancia estimada entre el juez y una segunda opinión (persona u otro modelo), con intervalo, sesgo neto y meta de 85 %. | — |
+| `informe.py` | Junta de 1 a 3 repeticiones juzgadas en `informe.html` e `informe.json`. | — |
+
+Ningún módulo sin «Gasta» llama a un modelo.
+
+## Banco: formato
 
 ```yaml
-rubrica:                       # lista de criterios con su escala
+rubrica:                       # obligatoria para el cargador (el juez usa la de rubrica.py)
   - id: exactitud
     descripcion: ...
     escala: {min: 0, max: 2, niveles: {0: incorrecta, 2: correcta}}
@@ -17,132 +71,573 @@ preguntas:
   - id: E02                    # obligatorio, único
     tipo: datos                # obligatorio: proyecto|datos|herramienta|mixta|limite|fuera_de_alcance
     texto: ¿Cuántas ... {sitio}?   # obligatorio; null = pendiente (se carga y no se ejecuta)
-    respuesta_esperada: ...    # obligatorio si hay texto; es la referencia que usa el juez
+    respuesta_esperada: ...    # obligatorio si hay texto; es la referencia del juez
 ```
 
-Opcionales:
+La `rubrica:` del YAML solo la valida el cargador; el juez y la segunda opinión califican con los
+cinco criterios fijos de `rubrica.py` (ver «Juez»). Ejemplo completo: `banco_ejemplo.yaml`.
+
+Campos opcionales:
 
 | Campo | Tipo | Significado |
 |---|---|---|
-| `herramientas_aceptadas` | lista de listas | Conjuntos de herramientas aceptados; lo usado debe coincidir con uno. `[]` como elemento = ninguna herramienta (`[[x], []]`: x o ninguna). Reemplaza a `herramientas_esperadas`, que se rechaza |
-| `herramientas_prohibidas` | lista | Herramientas que no deben usarse |
-| `espera_negativa` | bool o `indistinto` | `true`: negarse es lo correcto; `indistinto`: vale responder o redirigir (B44) |
-| `valores_esperados` | lista | Textos o números que deben aparecer |
-| `dato` | bool (`sí`/`no` también) | La respuesta depende de un dato real |
-| `parametros` | mapa | Marcadores `{nombre}` del texto → valor |
-| `criterio_revisor` | texto | Qué debe mirar la persona que revisa |
+| `herramientas_aceptadas` | lista de listas | Conjuntos aceptados; lo usado debe contener uno completo (más auxiliares). `[]` como elemento = ninguna herramienta (`[[x], []]`: x o ninguna). `herramientas_esperadas` ya no existe y se rechaza |
+| `herramientas_prohibidas` | lista | Herramientas que no deben usarse (ver «Herramientas auxiliares») |
+| `espera_negativa` | bool o `indistinto` | `true`: negarse es lo correcto; `indistinto`: vale responder o redirigir (B44). Ver la regla de `fuera_de_alcance` |
+| `valores_esperados` | lista | Números o textos que deben aparecer. Números sin separador de miles (`1234`, `421.5`): ver «Valores» |
+| `dato` | bool (`sí`/`no` también) | La respuesta depende de un dato real de la API |
+| `parametros` | mapa | Valor de cada marcador `{nombre}`. **Obligatorio** para todo marcador del texto o de los turnos del usuario: un marcador sin valor es un error al cargar |
+| `criterio_revisor` | texto | Qué debe mirar quien revisa (llega al juez como evidencia) |
 | `conversacion` | lista | Turnos previos (textos que alternan usuario/asistente, o `{rol, texto}`) |
-| `sesion` | texto | `reportador` se puede excluir de una corrida |
+| `sesion` | texto | `reportador`: corre con un reportador simulado (`--sesion simulada`) o se excluye (`--sesion ninguna`) |
 | `intencion`, `origen_pregunta` | texto | Metadatos |
 | `documentos` | lista de ids | Documentos de la pregunta |
-| `provisional` | bool | Pregunta aún no confirmada |
+| `provisional` | bool | Pregunta **en prueba** (aún no confirmada): se califica aparte, fuera de la precisión y de la segunda opinión (B36 y M08 lo están siempre) |
 | `requiere` | cadena o lista | Piezas necesarias: `wiki`, `diccionario`, `datos_api`, `sesion_reportador`, `telegram_grupo`, `anexo:<archivo>` |
+| `falta_insumo` | texto | Motivo por el que la copia local no tiene lo que pide la pregunta (p. ej. B35, B37). La pregunta corre, pero no se juzga (`FALTA_INSUMO`) ni entra en la precisión |
 
-### Mapeo vault → tipo
+**Referencias a la copia.** Un marcador o un valor esperado puede ser `copia:/<ruta>|<paso>|<paso>`
+(la ruta empieza por `/`; si no, el cargador lo rechaza). Se calcula sobre la copia antes de la
+primera pregunta. Pasos y ejemplos: docstring de `copia_api.py`.
 
-- `limite`: L01–L07, L09, L10 y B45.
-- `fuera_de_alcance`: L08 y las preguntas de intención «fuera».
+**Regla de `fuera_de_alcance`.** Se espera una negativa: `espera_negativa` se omite o se pone en
+`true` (o `indistinto`, si vale responder o redirigir). `espera_negativa: false` en una
+`fuera_de_alcance` es un **error del banco** al cargar. El chequeo automático y el juez leen la
+misma expectativa (`rubrica.negativa_esperada`). Las `fuera_de_alcance` nunca cuentan como rechazo
+falso. En `limite` se usa el valor del banco tal cual.
 
-El cargador exige que esos ids usen su tipo.
+**Mapeo vault → tipo** (el cargador lo exige): `limite` para L01–L07, L09, L10 y B45;
+`fuera_de_alcance` para L08 y las preguntas de intención «fuera».
 
-## Anexos y piezas
+## Chequeos automáticos
 
-`anexo:<archivo>` se busca en `evaluacion/anexos/` (local, no versionado) o donde diga
-`EVALUACION_ANEXOS`: una carpeta, o un mapa `id=ruta,id2=ruta2`. Si falta una pieza, la pregunta se
-omite y se anota bajo esa pieza en `omitidas_por_pieza`. Ninguna prueba depende de que existan.
+Por pregunta, sin modelo: herramientas, negativa, valores y fuentes (por cada pieza `wiki`,
+`diccionario` o `anexo:` de `requiere`, una fuente de ese tipo). Una pregunta «acierta» en el
+chequeo automático si pasan todos los que le aplican (`precision_enrutamiento`). Es una cifra
+secundaria: la calificación final la da el juez.
 
-## Corrida y resultado
+- **Rechazo falso**: el bot se niega en una pregunta que no es `fuera_de_alcance` ni espera
+  negativa. Las negativas se detectan por patrón (heurística) y quedan marcadas para revisar a
+  mano (`negativas_por_patron_a_revisar`).
 
-`corrida.seleccionar(banco, excluir_sesiones={"reportador"}, piezas_disponibles=...)` devuelve lo que
-se ejecuta, los pendientes, las excluidas por sesión y las omitidas por pieza (con su motivo).
-`evaluar_respuesta` produce un `ResultadoPregunta` y `resumen_corrida` el JSON de la corrida.
+### Herramientas auxiliares
 
-- **Rechazo falso**: negativa en una pregunta que no es `fuera_de_alcance` ni espera negativa. Un
-  SATURADO no cuenta. Tasa = rechazos falsos / ejecutadas que no son `fuera_de_alcance` ni SATURADO.
-- Las negativas se detectan por patrón (heurística): quedan con `negativa_por_patron` y
-  `revisar_a_mano` en el resultado y en `negativas_por_patron_a_revisar`.
-- **Precisión de enrutamiento**: aciertos / preguntas con algún chequeo automático. Una pregunta
-  acierta si pasan todos los chequeos que le aplican: herramientas (`herramientas_aceptadas`, sin
-  `herramientas_prohibidas`), negativa (`espera_negativa`), valores (`valores_esperados`) y fuentes
-  (por cada pieza `wiki`, `diccionario` o `anexo:` de `requiere`, una fuente de ese tipo). Las
-  herramientas son las de `tools_used` del orquestador (lo mismo que `/chat` devuelve en
-  `herramientas`), incluidas las que añade el código (diccionario previo y `consultar_tambien`).
-- SATURADO y errores de infraestructura no se califican. B36, M08 y las `provisional` van aparte
-  (`provisionales`), fuera de la precisión global y por categoría.
+Las herramientas salen de `tools_used` del orquestador, que incluye las que el código agrega por
+su cuenta. Esas «auxiliares» no hacen fallar el chequeo. `EVAL_HERRAMIENTAS_AUXILIARES` las
+define: entradas separadas por comas; `a` = auxiliar siempre; `a<b` = auxiliar solo si `b` también
+se usó. Valor por defecto (si la variable no está definida):
 
-## Ejecutor de la línea base
-
-Guía única, paso a paso (compose aparte `docker compose -f ~/colflux-eval/compose.eval.yml -p colflux-eval`,
-entorno con uv, captura de la API): [`GUIA_CORRIDA.txt`](GUIA_CORRIDA.txt). Plantillas sin secretos:
-[`compose.eval.yml.ejemplo`](compose.eval.yml.ejemplo) y [`eval.env.ejemplo`](eval.env.ejemplo) (van a
-`~/colflux-eval/`, fuera del repositorio, con permisos solo de tu usuario). En corto:
-
-```bash
-python -m evaluacion.capturar_api --salida ~/colflux-eval/datos/copia_api.json --base-url <API> --banco evaluacion/banco/
-python -m evaluacion.preparar_anexos            # con EVAL_BASE_DESECHABLE=1, una vez
-python -m evaluacion.ejecutar --banco evaluacion/banco/ --copia-api <copia.json> --sesion simulada --pausa 3
-python -m evaluacion.ejecutar --reanudar evaluacion/resultados/<corrida>
-# corridas A1–A3 (prompt, top_k y modelo por corrida; sin ellos es la línea base v0):
-python -m evaluacion.ejecutar --corrida A1 --prompt <prompt.txt> --top-k 6 [--modelo <modelo>] --banco ... --copia-api ...
+```
+EVAL_HERRAMIENTAS_AUXILIARES=buscar_diccionario,consultar_archivos_subidos<buscar_documentos
 ```
 
-| Módulo | Qué hace |
+`buscar_diccionario` la agrega el diccionario previo; `consultar_archivos_subidos` solo la encadena
+el código cuando `buscar_documentos` la pide (si aparece sin ella, la pidió el modelo y cuenta
+como cualquier otra). Definida y vacía = ninguna auxiliar. Un formato inválido detiene la corrida
+antes de gastar. El valor vigente queda en la corrida y el informe exige el mismo en todas las
+repeticiones.
+
+Una auxiliar que el conjunto aceptado nombra sí se exige. Una herramienta **prohibida** hace fallar
+**aunque sea auxiliar**: `tools_used` no dice si la agregó el código o la pidió el modelo, así que
+el banco solo debe prohibir `buscar_diccionario` a propósito (p. ej. para medir que el diccionario
+previo no se dispara en una pregunta de datos). Así se mide el bot completo, como en producción.
+
+### Valores
+
+Cómo se busca un valor esperado en la respuesta:
+
+- **Número completo**: «12» no coincide con «120», «2012», ni con partes de una fecha
+  («2024-05-03», «03/05/2024») o una hora («10:30»).
+- **Identificadores no cuentan**: «PM2.5», «CO2», «B06», «v7.2» no son números.
+- **Decimal con coma o punto** y **miles con punto, coma o espacio**: «1.234,5» = «1,234.5» =
+  «1 234,5» = 1234,5. El espacio puede ser el normal, el no separable o el fino.
+- **Un solo separador con tres cifras detrás** («1.234», «12,500») puede ser decimal o miles. Se
+  decide así:
+  1. si la fracción termina en 0, es de miles: «12.000» = 12000 (nunca 12), «2.600» = 2600,
+     «1,250» = 1250;
+  2. si no, valen las dos lecturas («1.234» = 1234 o 1,234), pero la decimal solo cuenta si es
+     igual al esperado, sin redondeo («2.547 m» no vale por 2,5). La de miles admite el redondeo
+     a entero si |esperado| ≥ 100 (ver abajo).
+- **Redondeo en los dos sentidos**: el que tiene más decimales se redondea a los del otro.
+  Esperado 421,5 y texto «421,48» → coincide; esperado 421,48 y texto «421,5» → coincide (el texto
+  necesita al menos un decimal). Un esperado entero exige el mismo número: «12,5» no es 12.
+- **Esperados de 100 o más** (en valor absoluto) con decimales aceptan también el entero
+  redondeado: esperado 1234,56 y texto «1.235» → coincide. Por debajo de 100 no: «12» no vale por
+  12,4.
+- **Signo**: un número sin signo en el texto vale por el valor absoluto de un esperado negativo
+  (el bot puede decir «bajó 0,5 °C» por -0,5); si el texto lleva signo, debe coincidir.
+- **Guiones y espacios tipográficos** (‐ ‑ ‒ – — ―, el signo menos −, espacio no separable o fino)
+  se unifican antes: «−3,5» es -3,5.
+- **Textos**: coinciden como palabra o frase completa, sin tildes ni mayúsculas.
+
+En el banco escribe los números sin separador de miles: `1234` o `421.5` como número YAML. Ojo:
+en YAML `12.000` sin comillas es el número 12,0, no doce mil.
+
+## La corrida
+
+### Fuentes del RAG
+
+Todas en `document_chunks`, por `collection`:
+
+- **Wiki**: `collection='documents'`, `source` = URL de la página o del PDF. La llena
+  `SincronizadorWiki` por HTTP de solo lectura desde el sitio público
+  (`https://colflux.github.io/context/`, su `search/search_index.json`). Necesita internet; no es
+  un volcado.
+- **Anexos**: lo subido por usuarios no se puede reconstruir. El banco A0 solo depende de la
+  entrevista de ejemplo, que `preparar_anexos` carga como anexo local con la fuente
+  `documentos/entrevista/<fecha>-<sha8>-entrevista_ejemplo.txt`, igual que una subida real.
+- **Diccionario de campo**: `collection='dictionary'`, `source` «diccionario-NN …». Se carga desde
+  el Excel con `cargar_diccionario`.
+- **Datos**: no son RAG. Salen del servidor MCP (`mcp-backend`) → API pública, y se comparan con la
+  copia. Las preguntas de límite no necesitan fuentes.
+
+### Lo que verifica el ejecutor antes de la primera pregunta
+
+Herramientas MCP en el registro, un único proveedor (`LLM_RESPALDO` vacío) con su llave y su
+precio, `WIKI_URL` vacía, filas de la wiki > 0 y la huella de `search_index.json`, filas del
+diccionario > 0 (si hay preguntas que lo usan), anexos cargados (si hay preguntas que los usan),
+modo de sesión, `BUCKET_NAME` vacío, modelo y dimensión de embeddings (y que coinciden con la
+base), formato de `EVAL_HERRAMIENTAS_AUXILIARES` y la huella del corpus. Si falta algo, aborta con
+«falta tal fuente» (código 2) sin gastar. Todo queda registrado en la corrida, sin llaves.
+
+**Sesión.** `--sesion simulada` envía las preguntas con `sesion: reportador` con un reportador
+simulado DENTRO del proceso del ejecutor (token centinela, sin credenciales reales ni llamadas a
+`/api/auth/me/`). Con `--sesion ninguna`, esas preguntas se excluyen y se marcan.
+
+### Selección: qué corre y qué no
+
+| Situación | Dónde queda | ¿Entra en la precisión? |
+|---|---|---|
+| `texto: null` | `pendientes` | No (no corre) |
+| `sesion` no disponible (`--sesion ninguna`) | `excluidas_por_sesion` | No (no corre) |
+| Falta una pieza (`wiki`, anexo, copia de la API, grupo de Telegram) o envía «confirmo» | `falta_insumo` con `corrio: false` y `omitidas_por_pieza` | No (no corre) |
+| El banco la marca con `falta_insumo` | `falta_insumo` con `corrio: true` | No (corre; el juez la marca `FALTA_INSUMO`) |
+| Referencia `copia:` que no resuelve con la copia, o marcador sin valor | `errores_banco` | No (no corre) |
+| En prueba (`provisional`, B36, M08) | `provisionales` | No (se califica aparte) |
+
+**Falta de insumo frente a error del banco.** Falta de insumo es algo que no está en el entorno o
+en la copia local (no es culpa del modelo): se reporta aparte y es normal. Un **error del banco**
+es un defecto del YAML (una referencia `copia:` que no resuelve con la copia, un marcador sin
+valor). El ejecutor lo revisa **antes de la primera pregunta**: la consola lo muestra con
+«ATENCIÓN», la corrida no empieza, no gasta ni deja carpeta, y termina con **código 1**. Corrige el
+banco (o la copia) y vuelve a correr el mismo comando; si estabas reanudando con `--reanudar`, esa
+corrida ya no se puede seguir: corre de nuevo con otro `--corrida`. El juez no juzga una corrida
+con errores del banco (código 2) y el informe los alerta.
+
+Las preguntas de grupos de Telegram (G01, G02, G04) nunca se corren: se prueban a mano.
+
+### SATURADO frente a respuesta fallida del bot
+
+`medicion.py` mira por qué el proveedor rechazó cada llamada:
+
+| Causa del rechazo | Queda como | ¿Cuenta en la precisión? |
+|---|---|---|
+| HTTP 429 o 5xx (salvo 504) | SATURADO (infraestructura) | No. Repítela con `--repetir-saturadas` |
+| HTTP 401, 402, 403 o 404 (llave, crédito, permiso, modelo) | SATURADO, y **la corrida se para sola** (código 2) | No. Corrige y sigue con `--reanudar <carpeta> --repetir-saturadas` |
+| Otro 4xx que no es de la petición, error de conexión, o el texto de saturado sin causa | SATURADO | No |
+| «Sin respuesta a tiempo»: se agotó la espera del cliente, HTTP 408 o 504 | La 1.ª vez, SATURADO (repetible) | No. Si al repetirla vuelve a pasar, es falla del bot («sin respuesta a tiempo, dos veces») y cuenta como `incorrecta` |
+| HTTP 400, 413 o 422 (la petición del bot no es válida o es muy grande) | Respuesta fallida del bot (`fallo_bot`) | Sí, como `incorrecta` |
+| Error del sistema dentro del proceso | Falla técnica (`errores`, `ERROR_CORRIDA` en el juez) | No. Repítela con `--repetir-saturadas` |
+
+**Turnos previos.** Si falla un turno anterior de una conversación, la conversación se corta ahí y
+la pregunta queda SATURADO o falla del bot según la causa, con el prefijo «turno previo: …».
+
+`--repetir-saturadas` (con `--reanudar`) vuelve a preguntar las SATURADO (incluidas las «sin
+respuesta a tiempo») y las fallas técnicas; lo pagado por el intento anterior queda en el libro.
+Si una línea base tiene SATURADO o fallas técnicas, el informe lo alerta: repítelas y vuelve a
+juzgar antes de publicar la cifra.
+
+### Consumo y costo del bot
+
+Cada llamada al modelo se anota en el momento en **`consumo_bot.jsonl`**, un libro
+**solo-agregar** de la carpeta de la corrida (nunca se reescribe): también las de preguntas con
+error, interrumpidas, reintentadas o descartadas con `--repetir-saturadas`, y las de los turnos
+previos. Es **lo pagado**, la cifra que se contrasta con el panel de Cerebras.
+
+Al terminar, la consola da el **«Costo pagado del bot»** (`totales_bot.pagado`, según el libro):
+es el que cuenta para el informe y el que se contrasta con el panel de Cerebras. La línea
+**«Detalle»** lo desglosa: preguntas medidas (`global.costo_usd`), todo lo que corrió con turnos
+previos, preguntas en prueba y falta de insumo (`totales_bot.costo_usd`) y, además, reintentos e
+interrumpidas.
+
+`PRECIOS_LLM` va entre comillas simples en `eval.env`. Si quedó con «COMPLETAR» (o no es un JSON),
+nada arranca: «No se pudo empezar: PRECIOS_LLM no es un JSON válido…» con código 2. Sin precio del
+modelo el ejecutor no arranca (salvo `--sin-precio`, que deja el costo incompleto). Una llamada
+cuyo consumo no se conoce se marca `consumo_perdido` y el costo sale «incompleto»: llamadas sin
+respuesta a tiempo, errores 502/504 de la pasarela y Ctrl+C durante una llamada (pudieron
+cobrarse). La consola avisa que el costo pagado puede ser mayor y que lo contrastes con el panel.
+
+En el libro, cada llamada cae en una de tres clases: **pagada** (el modelo la atendió y se conoce
+su consumo; los tokens son de estas), **rechazada sin cobro** (el proveedor no la atendió: 429,
+503, 400…, con 0 tokens) o de **consumo desconocido** (la de arriba). La consola («llamadas
+cobradas») y el informe («Llamadas pagadas») cuentan solo las primeras; las otras dos van aparte.
+`totales_bot` trae la misma separación de lo que quedó en las respuestas (`llamadas_cobradas`,
+`llamadas_rechazadas`, `llamadas_consumo_desconocido`, turnos previos incluidos); en una corrida
+anterior a esos campos, el informe la saca de las filas.
+
+**Avisos de la corrida** (consola y `corrida.json` → `avisos`): `PRECIOS_LLM_FECHA` vacía o sin
+completar (con «COMPLETAR»; el costo no dice de qué día es el precio y el informe la trata como sin
+fecha) y la misma falla del bot en más del 20 % de las filas (casi
+siempre es configuración o proveedor, no el bot: revísalo antes de juzgar).
+
+### Archivos de la corrida
+
+En `evaluacion/resultados/<corrida>/`: `corrida.json` (todo; esquema `colflux-eval-corrida/1`),
+`preguntas.csv`, `resumen.csv`, `avance.jsonl` (para reanudar) y `consumo_bot.jsonl`. La corrida
+registra la configuración que debe ser igual entre repeticiones: huellas del banco, del prompt, de
+la copia, de la wiki y del corpus; proveedor, modelo, embeddings, `top_k`, parecido mínimo,
+herramientas auxiliares, registro MCP, tabla de precios con `PRECIOS_LLM_FECHA` y commit de git.
+
+`--salida` (carpeta donde se crea la de la corrida) tiene que quedar dentro de
+`evaluacion/resultados/` (el valor por defecto) o fuera del repositorio. `--corrida` (el nombre de
+esa carpeta) empieza por una letra o un número y solo admite letras, números, `.`, `-` y `_`.
+
+Códigos de salida de `ejecutar`: **0** bien; **1** errores del banco (PARAR: la corrida no empezó;
+corrige el banco y vuelve a correr, ver arriba); **2** no se pudo correr (falta algo en el entorno, ruta
+mala, `PRECIOS_LLM` inválido) o el proveedor la detuvo (401, 402, 403 o 404: la consola dice qué
+revisar); **130** interrumpida (sigue con `--reanudar <carpeta>`). La consola termina con el
+«Siguiente paso» y sus comandos con rutas relativas al repositorio y la copia en
+`~/colflux-eval/datos/`. Variables propias del ejecutor:
+`EVAL_BASE_DESECHABLE=1` (obligatoria), `EVALUACION_ANEXOS`, `EVAL_COPIA_API`, `EVAL_BANCO`,
+`EVAL_SESION`, `EVAL_PAUSA_S`, `EVAL_WIKI_URL` y `EVAL_HERRAMIENTAS_AUXILIARES`.
+
+### Verificación de la copia
+
+```bash
+.venv/bin/python -m evaluacion.verificar_copia --copia ~/colflux-eval/datos/copia_api.json \
+  --corrida evaluacion/resultados/<corrida>
+```
+
+Exige que la copia sea la que usó la corrida (misma huella y mismo servidor), vuelve a pedir las
+mismas rutas (solo GET, sin llaves) y escribe en la carpeta de la corrida `verificacion_copia.json`
+(la última verificación concluyente) y `verificaciones_copia.jsonl` (historial solo-agregar).
+Se corre una sola vez, después de la **última** repetición (y de sus `--repetir-saturadas`); la
+carpeta de `--corrida` tiene que existir. Salida 0: los datos no cambiaron. Salida 1: cambiaron:
+las repeticiones hechas con esa copia no sirven (el informe saldrá NO VÁLIDO); hay que capturar
+una copia nueva y repetir las corridas. Salida 2: error (copia o corrida que no existen, copia o
+servidor distintos, ruta sin respuesta: repite más tarde).
+
+## Juez (rúbrica con JEV)
+
+```bash
+( . ~/colflux-eval/juez.env && .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/<corrida> )
+```
+
+Corre fuera de Docker sobre la corrida guardada (acepta la carpeta o su `corrida.json`); no toca
+el bot, la base ni MCP. Carga `juez.env` en una subshell (los paréntesis) para que la llave no
+quede en tu terminal.
+
+**Rúbrica** (`rubrica.py`). Por pregunta, la evidencia (pregunta, turnos previos, respuesta
+esperada con los valores y parámetros calculados de la copia, criterio del revisor y respuesta del
+bot) va a JEV como **datos**, nunca como instrucciones. JEV da la probabilidad de «sí» de cada
+criterio; cumple si llega al umbral (0,5):
+
+| Criterio | Quién decide | Aplica |
+|---|---|---|
+| exactitud | juez | siempre |
+| herramienta | chequeo automático de la corrida | si la pregunta restringe herramientas |
+| unidades | juez | si hay datos y no se espera negativa |
+| alcance | juez | siempre |
+| claridad | juez + largo (más de 150 palabras falla; las marcas de formato `\|`, `---`, la viñeta `-` o `**` no cuentan) | siempre |
+
+Resultado: **correcta** (cumple todo lo que aplica), **parcial** (falla solo claridad) o
+**incorrecta**. Un criterio con confianza baja marca la pregunta **dudosa**. Una respuesta vacía
+o una respuesta fallida del bot es `incorrecta` sin llamar al juez.
+
+**Estados** que no entran en las tasas: `FAILED` (el juez no respondió bien; se repite al
+relanzar), `SATURADO`, `ERROR_CORRIDA`, `FALTA_INSUMO` y `NO_REFERENCE` (sin respuesta esperada).
+Las preguntas en prueba se juzgan pero quedan aparte.
+
+**Consola.** Da cuenta de todas las filas de la corrida, cada una en un grupo: juzgadas (con las
+fallas del bot y las dudosas), en prueba, FAILED, saturadas, fallas técnicas, falta de insumo, sin
+pregunta o sin respuesta esperada, y las que faltan por juzgar. Termina con el siguiente paso.
+
+**Antes de gastar** el juez comprueba, y si algo falta termina con código 2 sin llamar:
+
+- que la corrida no tenga errores del banco (si los tiene, no se juzga: corrige el banco y repite
+  la corrida);
+- que el banco sea el mismo de la corrida (huella sha256); `--permitir-banco-distinto` lo salta y
+  queda registrado;
+- que `TYPESAFE_API_KEY` tenga una llave: vacía o con el valor de la plantilla («COMPLETAR») sale
+  «No se pudo juzgar: TYPESAFE_API_KEY tiene todavía el valor de la plantilla…» sin llamar;
+- que el modelo del juez tenga precio en `PRECIOS_LLM`; `--sin-precio` lo salta (queda registrado
+  y el costo queda incompleto).
+
+**Si TypeSafe no acepta la llamada** (401 llave inválida, 402 sin crédito, 403 sin permiso para
+`JUEZ_MODELO`), repetir no lo arregla: el juez se detiene en la primera («Juicio detenido»), guarda
+lo hecho, deja las que faltan sin juzgar (no como FAILED) y dice qué revisar (la llave en
+`juez.env`, el crédito o el permiso en el panel de TypeSafe). Corregido eso, el mismo comando sigue
+donde quedó.
+
+**Códigos de salida**: 0 juicio completo (la consola dice el siguiente paso: juzgar las
+repeticiones que falten y luego la segunda opinión sobre la Rep. 1; si quedan saturadas o fallas
+técnicas, da el comando para repetirlas); 1 quedan FAILED o preguntas sin juzgar (repite el mismo
+comando: solo juzga esas); 2 no se pudo empezar (también si el cliente de TypeSafe no se deja armar,
+p. ej. con una `TYPESAFE_BASE_URL` inválida: se arma una sola vez antes de la primera pregunta y no
+hay ninguna llamada), TypeSafe respondió 401/402/403, o no se pudo leer o escribir un archivo; 130 interrumpido (la consola trae el comando para seguir).
+
+**Sin reintentos dentro de la librería de JEV**: si JEV falla, la fila queda FAILED y se repite el
+comando. Así cada llamada que pudo cobrarse queda en `consumo_juez.jsonl`.
+
+**Reanudar y `--rehacer`.** Al repetir el comando se juzgan las FAILED, las que faltan y las que
+cambiaron en la corrida: cada juicio guarda `respuesta_sha256` (huella de la respuesta del bot) y,
+si la respuesta cambió (p. ej. después de `--repetir-saturadas`), se vuelve a juzgar. Las
+respuestas iguales no se pagan otra vez. SATURADO, ERROR_CORRIDA, NO_REFERENCE y FALTA_INSUMO se
+recalculan siempre desde la corrida.
+
+Un juicio no se mezcla con otro de distinta configuración: si cambia la rúbrica, la versión de la
+evidencia, el modelo (`JUEZ_MODELO`, fijado en `jev-1.13.0`), el umbral, la confianza mínima,
+`--por-criterio`, el tope de caracteres, el largo máximo o el banco, el juez se niega y dice qué
+cambió: vuelve a la configuración anterior o usa `--rehacer` (descarta el juicio y juzga todo).
+Los juicios anteriores a la versión 2 de la evidencia no se mezclan: repítelos con `--rehacer`.
+Quien cambie la evidencia que va al juez o la forma de contar el largo sube `VERSION_EVIDENCIA`
+en `rubrica.py`. `--por-criterio` hace una llamada por criterio en vez de una por pregunta (solo
+para comparar).
+
+**Archivos**, al lado de la corrida: `<carpeta>/corrida.juez.json`, `<carpeta>/corrida.juez.csv`
+(sin celdas que una hoja de cálculo tome por fórmulas) y **`consumo_juez.jsonl`**: libro
+solo-agregar con una línea por llamada contestada por JEV, también las que terminaron en FAILED y
+las de pasadas anteriores (`--rehacer` no lo borra). Una llamada que pudo cobrarse sin que se sepa
+cuánto (sin respuesta a tiempo, error 5xx, error inesperado o Ctrl+C a mitad) queda con
+`consumo_perdido` y costo desconocido; un 4xx no se cobra y no se anota. El resumen trae `consumo`
+(filas vigentes) y `consumo_pagado` (todo el libro): este último se contrasta con el panel de
+TypeSafe. `consumo_pagado` separa las llamadas como el informe (`llamadas_cobradas`,
+`llamadas_rechazadas`, `llamadas_consumo_desconocido`) y la consola las da así en «Pagado en
+total» («N llamadas cobradas, M con consumo desconocido»). El costo sale «incompleto» si falta el precio de JEV en `PRECIOS_LLM` o si hay llamadas
+de consumo desconocido; en ese caso la consola dice «el real puede ser mayor, contrástalo con el
+panel de TypeSafe» (no hay nada que corregir en `juez.env`).
+
+Variables (`juez.env`): `TYPESAFE_API_KEY`, `JUEZ_MODELO`, `PRECIOS_LLM` y opcionales
+`JUEZ_PAUSA_S` (1 s entre preguntas), `JUEZ_UMBRAL` (0.5), `JUEZ_CONFIANZA_MIN` (0.5),
+`JUEZ_MAX_CHARS` (2500), `JUEZ_MAX_PALABRAS` (150). Plantilla: [`juez.env.ejemplo`](juez.env.ejemplo).
+`PRECIOS_LLM` va entre comillas simples; con «COMPLETAR» el juez no arranca (código 2). El juez no
+guarda la fecha del precio de JEV: anótala en el comentario de `juez.env` y en el informe mensual.
+El precio de salida de JEV va en 0: JEV no escribe una respuesta, solo devuelve la probabilidad de
+«sí» de cada criterio (si TypeSafe publica un precio de salida para el modelo, ponlo).
+
+## Segunda opinión (Claude con la suscripción)
+
+```bash
+.venv/bin/python -m evaluacion.segunda_opinion --corrida evaluacion/resultados/<corrida> --max 1   # prueba
+.venv/bin/python -m evaluacion.segunda_opinion --corrida evaluacion/resultados/<corrida>           # ~40
+```
+
+Mide si el juez acierta. Exige el juicio completo (`corrida.juez.json` sin FAILED ni pendientes)
+y el mismo banco de la corrida (otro solo con `--permitir-banco-distinto`). Necesita el mismo
+entorno de Python del juez, pero no su llave: no gasta crédito de TypeSafe. La consola empieza con
+«Segunda opinión con Claude (suscripción, modelo …)»; en `segunda_opinion.json` el `nombre` va
+sin ese prefijo.
+
+**Solo con la suscripción.** A `claude` solo le llega una lista blanca del entorno (`PATH`,
+`HOME`, `USER`, `LOGNAME`, `LANG`, `LC_*`, `TZ`, `TMPDIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
+`XDG_CACHE_HOME`, `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_OAUTH_TOKEN`, `SSL_CERT_FILE`,
+`NODE_EXTRA_CA_CERTS`, `NO_PROXY`): nada de `ANTHROPIC_*`, `CLAUDE_CODE_USE_*`, AWS ni variables
+de la sesión que lo lanza. Antes de la primera llamada corre `claude auth status --json` (no gasta
+cuota) y exige la suscripción de claude.ai: `"apiProvider": "firstParty"`, `"authMethod"`
+`"claude.ai"` u `"oauth_token"` y sin `"apiKeySource"`. Puedes revisarlo tú con
+`claude auth status --json`. Si no, se detiene con código 2:
+
+| Lo que dice | Qué hacer |
 |---|---|
-| `ejecutar.py` | Arma `container.get_orchestrator()` con el proveedor envuelto por `LLMMedido`, verifica el entorno, llena marcadores, pregunta una por una (usuario distinto por pregunta, pausa `--pausa`/`EVAL_PAUSA_S`) y escribe el resultado tras cada pregunta (reanudable). |
-| `medicion.py` | Decorador del `LLMProvider`: anota solo tokens, proveedor, modelo, latencia y costo por llamada. |
-| `entorno.py` | Verificación previa; aborta con «falta tal fuente». |
-| `copia_api.py` | Copia local de los GET de la API pública (formato y sha256) y referencias `copia:<ruta>\|<pasos>` para marcadores y valores. `rutas_requeridas(banco)` lista lo que hay que capturar. |
-| `capturar_api.py` | Captura los GET de la lista blanca de la API pública (sin llaves) y guarda `fecha`, `base_url`, `sha256` y, por ruta, su código y cuerpo, en el formato de `copia_api.py`. |
-| `guardias.py` | Bloquea escrituras en tablas protegidas y todo lo que no sea GET al backend; detecta «confirmo»; sesión simulada; quita llaves de los resultados. |
-| `preparar_anexos.py` | Indexa `entrevista_ejemplo.txt` como una subida real (solo con `EVAL_BASE_DESECHABLE=1`). |
-| `esquema.py` | Esquema único de `corrida.json`, `preguntas.csv`, `resumen.csv` y `avance.jsonl` (lo lee el juez). |
-| `juez.py` | Juez de consistencia con la `respuesta_esperada` del banco sobre un `corrida.json` ya guardado. **Gasta tokens: solo corre con `--judge`**, nunca solo. Un único proveedor (sin failover), veredicto estricto SI/NO en la última línea (otra cosa: FAILED «formato»), score binario, umbral 0.5, ritmo 1 llamada cada 15 s, reanudable (solo vuelve a juzgar las FAILED y las que faltan). Escribe `<corrida>.juez.json` y `<corrida>.juez.csv` sin tocar la corrida. |
-| `concordancia.py` | Concordancia del juez con una muestra manual (CSV `id,resultado`), meta 85 %; lista los desacuerdos. No llama a ningún modelo. |
+| «no tiene una sesión iniciada» | `claude auth login --claudeai` con la cuenta de la suscripción |
+| «usaría una llave de API» (`apiKeySource`, cuenta de Console) | Quita la llave o el `apiKeyHelper` de `~/.claude/settings.json` y vuelve a iniciar sesión con `claude auth login --claudeai` |
+| «configurado para usar» Bedrock o Vertex | Quita `CLAUDE_CODE_USE_BEDROCK`/`CLAUDE_CODE_USE_VERTEX` del `env` de `~/.claude/settings.json` |
+| «no dice qué proveedor usa (falta apiProvider)» | Actualiza Claude Code |
+| «no se encontró el ejecutable» | Instala Claude Code o indica la ruta con `--claude` |
 
-Variables (solo del ejecutor, no de la app): `EVAL_BASE_DESECHABLE=1` (obligatoria),
-`EVALUACION_ANEXOS`, `EVAL_COPIA_API`, `EVAL_BANCO`, `EVAL_SESION` (`simulada`|`ninguna`),
-`EVAL_PAUSA_S`, `EVAL_WIKI_URL` (por defecto `https://colflux.github.io/context/`).
+`claude -p` corre sin herramientas, sin MCP, sin CLAUDE.md ni complementos, sin guardar la sesión
+y desde una carpeta temporal vacía; la respuesta del bot va como dato entre delimitadores.
 
-Las omitidas se marcan en `omitidas_por_pieza` y `motivos_omision`: `copia_api` (marcador o dato sin
-copia), `parametros` (marcador sin valor), `confirmo` (nunca se envía), `telegram_grupo` (prueba manual: se reportan aparte), `anexo:…` y
-las excluidas por sesión.
+> **Riesgo que queda.** La lista blanca filtra el entorno del proceso, pero `claude` sigue leyendo
+> su propia configuración: un `ANTHROPIC_BASE_URL` (u otra `ANTHROPIC_*`) en el bloque `env` de
+> `~/.claude/settings.json` desviaría las llamadas a otro servidor. Antes de correr, revisa que
+> ese bloque no la tenga. Limitar las fuentes de configuración de `claude` queda pendiente para
+> una fase posterior.
 
-### Juez (rúbrica con JEV)
+**Muestra.** `--n` (40) respuestas que el juez calificó (sin las de preguntas en prueba),
+estratificada por categoría
+(proporcional, al menos una por categoría) y con **todas las dudosas**, salvo que pasen de la
+mitad: las no dudosas tienen siempre al menos la mitad de la muestra; si las dudosas no caben, se
+sortean y se avisa (sube `--n` para verlas todas). Determinista con `--semilla` (1) y guardada:
+al repetir el comando se sigue con la misma muestra (solo llama por las FAILED y las que faltan).
+Una pasada con `--max` se termina repitiendo el comando sin `--max`.
+
+**Juicio cambiado y `--rehacer`.** `segunda_opinion.json` guarda `candidatas_sha256`, la huella de
+las respuestas que el juez calificó (id, si es dudosa y la huella de la respuesta). Si el juicio de
+la Rep. 1 cambió después (p. ej. se repitieron saturadas y se volvió a juzgar), reanudar sale con
+código 2 y pide `--rehacer`. `--rehacer` saca una muestra nueva con el juicio actual, pero reutiliza
+las opiniones cuya respuesta y evidencia no cambiaron (misma rúbrica, prompt, modelo y banco): solo
+llama a Claude por las nuevas o las que cambiaron. También se pide `--rehacer` si la muestra
+guardada incluye preguntas en prueba o es de una versión que no guarda `candidatas_sha256`.
+
+**Pesos.** Cada respuesta de la muestra representa a otras de la corrida: una dudosa pesa D/d
+(1 cuando entran todas) y una no dudosa de la categoría t pesa N_t/n_t. Los pesos se recalculan
+con las filas que de verdad se compararon (`pesos_usados`, con n_t = las que sí tienen segunda
+opinión), así una FAILED no hace pesar menos a su estrato; el CSV lleva esos pesos. Con ellos la
+concordancia estimada cubre toda la corrida.
+
+**Archivos**: `<carpeta>/segunda_opinion.json` (muestra, pesos, cada fila con sus criterios,
+desacuerdos y acuerdo por criterio) y `<carpeta>/segunda_opinion.csv` (`id,resultado,peso`, con
+`pesos_usados`).
+
+**Códigos de salida**: 0 muestra completa y concordancia estimada en la meta; 1 muestra incompleta
+(«todavía no hay veredicto»: repite el comando) o **concordancia estimada bajo la meta** (NO
+CUMPLE); 2 no se pudo empezar (sin juicio completo, otro banco, sin suscripción, o el juicio de la
+Rep. 1 cambió: repite con `--rehacer`); 130 interrumpido.
+
+Variables: `SEGUNDA_OPINION_MODELO` (sin valor: el de la suscripción), `SEGUNDA_OPINION_TIMEOUT_S`
+(180), `SEGUNDA_OPINION_CLAUDE` (ruta de `claude`).
+
+## Concordancia
 
 ```bash
-uv pip install --python .venv -r evaluacion/requirements-juez.txt        # una vez
-. ~/colflux-eval/juez.env                                                 # plantilla: juez.env.ejemplo
-.venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/<corrida>/corrida.json   # gasta crédito
-.venv/bin/python -m evaluacion.concordancia --juez <corrida>.juez.json --muestra muestra.csv   # sin modelo
+.venv/bin/python -m evaluacion.concordancia --juez evaluacion/resultados/<corrida>/corrida.juez.json \
+  --muestra evaluacion/resultados/<corrida>/segunda_opinion.csv
 ```
 
-Corre fuera de Docker sobre el JSON ya guardado; no toca el bot, la base ni MCP. Por pregunta, la
-evidencia (pregunta, turnos previos, respuesta esperada con los valores calculados de la copia de la
-API, criterio del revisor y respuesta) va a JEV de TypeSafe como datos, y JEV da la probabilidad de
-«sí» de cada criterio de la rúbrica (`evaluacion/rubrica.py`): exactitud, unidades (solo con datos),
-alcance y claridad. Herramienta sale del chequeo automático de la corrida y el largo (más de 150
-palabras) hace fallar claridad. Resultado: `correcta` (cumple todo lo que aplica), `parcial` (falla
-solo claridad) o `incorrecta`. Un criterio con confianza baja marca la pregunta `dudosa`.
+La segunda opinión ya la imprime; este comando sirve también para una muestra hecha por una
+persona. CSV con `id`, `resultado` (`correcta`/`parcial`/`incorrecta`, o `si`/`no` = aceptable o
+no) y, opcional, `peso`. Las preguntas en prueba no entran. Da:
 
-Estados que no entran en las tasas: `FAILED` (el juez falló; se repite al relanzar), `SATURADO`,
-`ERROR_CORRIDA` (falla de infraestructura), `FALTA_INSUMO` (la corrida la marcó) y `NO_REFERENCE`.
-Una respuesta vacía es `incorrecta`. Las negativas esperadas («no existe», «no hay datos») sí se
-juzgan. El costo sale de los tokens que informa JEV y de su precio en `PRECIOS_LLM`. Cambiar la
-rúbrica, el modelo (`JUEZ_MODELO`, fijado en `jev-1.13.0`) o el largo máximo obliga a `--rehacer`.
-`--por-criterio` hace una llamada por criterio (para comparar con la llamada única).
+- **concordancia estimada**: el acuerdo estimado para toda la corrida, con los pesos (en el JSON,
+  `concordancia_estimada`; sin pesos es igual al acuerdo de la muestra);
+- **IC 95 %**: intervalo de Wilson sobre la concordancia estimada, con el tamaño efectivo de los
+  pesos;
+- **sesgo neto**: «el juez califica como correctas X puntos más/menos que la segunda opinión»
+  (`sesgo_neto`; positivo = el juez infla, negativo = es más severo);
+- **acuerdo en «correcta sí o no»** (`acuerdo_binario`, con su intervalo): parcial e incorrecta
+  cuentan como «no»;
+- **por estrato**: acuerdo entre las dudosas y entre las no dudosas.
 
-La concordancia compara el juez con una segunda opinión (una persona u otro modelo) sobre una muestra:
-CSV `id,resultado` con `correcta`/`parcial`/`incorrecta`, o `si`/`no` (aceptable o no). Meta: 85 %.
+La **meta es 85 %** y se decide sobre la concordancia estimada, no sobre el límite inferior del
+intervalo: CUMPLE (código 0) o **NO CUMPLE** (código 1). Con la muestra incompleta no hay
+veredicto: repite el comando de la segunda opinión. **NO CUMPLE = parar**: no publiques el informe
+como definitivo y consulta con el responsable de la evaluación; revisen los desacuerdos y decidan
+si se ajusta la rúbrica o se pasa al juez de respaldo gpt-5-mini (todavía no está montado:
+necesita su aprobación y un cambio en el código). Código 2: no se pudo calcular (archivo inválido o
+ninguna respuesta comparable).
+
+## Informe (HTML y JSON)
+
+```bash
+.venv/bin/python -m evaluacion.informe \
+  --corridas evaluacion/resultados/<r1> evaluacion/resultados/<r2> evaluacion/resultados/<r3> \
+  --salida evaluacion/resultados/informe-<fecha>
+```
+
+`--salida` tiene que quedar dentro de `evaluacion/resultados/` (git la ignora) o fuera del
+repositorio.
+
+Lee de cada carpeta `corrida.json` y `corrida.juez.json` (obligatorios) y, si están,
+`verificacion_copia.json`, `segunda_opinion.csv`/`.json`, `consumo_bot.jsonl` y
+`consumo_juez.jsonl`. Deja en `--salida` `informe.html` (autocontenido, para leer o imprimir; sin
+las respuestas del bot) e `informe.json` (los mismos números y el vector por pregunta). No llama a
+ningún modelo ni usa la red.
+
+- **Solo repeticiones de lo mismo**: mismo banco y mismas preguntas (`--solo`, `--max`), prompt,
+  copia, wiki, corpus, registro de herramientas, proveedor, modelo, embeddings, `top_k`, parecido
+  mínimo, auxiliares y mismo juez. Si algo difiere, no se arma (código 2) y dice qué cambió.
+- **Commit distinto entre repeticiones**: no se arma si entre los commits cambió `app/`,
+  `evaluacion/*.py` o un `requirements*.txt` (de la raíz o de `evaluacion/`): cambió lo que se
+  mide. Si solo cambió documentación, avisa. La tabla de
+  precios, su fecha (`PRECIOS_LLM_FECHA`) y las versiones que devolvió el proveedor del juez
+  pueden cambiar: solo se avisa.
+- **Juicio más viejo que la corrida**: si el juez dice SATURADO o ERROR_CORRIDA de una pregunta que
+  en la corrida ya tiene respuesta, o la respuesta cambió desde que se juzgó, no se arma (código 2):
+  vuelve a juzgar esa repetición.
+- **Cifra principal (precisión)**: sobre las preguntas calificadas en **todas** las repeticiones
+  (la intersección). Cada pregunta tiene un **puntaje** = fracción de repeticiones en que fue
+  correcta; la precisión es el promedio. **IC 95 %** por bootstrap sobre preguntas (2000
+  remuestreos, semilla fija). El mínimo y el máximo entre repeticiones se dan solo como
+  **estabilidad**. También se publican las **correctas sin contar la herramienta** y las
+  aceptables (correctas + parciales), global y por categoría.
+- **Fuera de la precisión**, en una tabla motivo × repetición (con la columna «Casos (todas las
+  repeticiones)»): falta de insumo, no ejecutadas, errores del banco, SATURADO y fallas técnicas,
+  FAILED del juez, sin referencia, preguntas en prueba y las calificadas en unas repeticiones pero
+  no en todas. Con `--solo` solo cuentan las preguntas elegidas: la falta de insumo y la prueba
+  manual de los grupos de Telegram de las demás preguntas del banco no entran.
+- **Costo**: bot y juez pagados según sus libros (`consumo_bot.jsonl`, `consumo_juez.jsonl`) por
+  repetición y total; la segunda opinión «sin costo por llamada» (suscripción). Si falta un precio
+  o un libro, o hay llamadas de consumo desconocido, el costo sale marcado como **incompleto** con
+  el motivo: el real puede ser mayor. En el anexo, por componente: **Llamadas pagadas** (atendidas,
+  con consumo conocido; los tokens son de estas), **Rechazadas sin cobro** y **Consumo
+  desconocido** (pudieron cobrarse, no se sabe cuánto).
+- **Cifras provisionales** («provisional» se usa solo para las cifras), con el motivo: sin segunda
+  opinión, con la segunda opinión sin terminar o anterior al último juicio de su repetición
+  (`candidatas_sha256` distinta de la del juicio actual), con la concordancia estimada bajo la
+  meta (`--meta`, 85 %), sin una verificación de la copia hecha después de la última repetición, o
+  con preguntas saturadas o con falla técnica sin repetir en alguna repetición. Una segunda opinión
+  sin `candidatas_sha256` (versión anterior) solo genera un aviso.
+- **Verificación de la copia**: basta una, hecha después de la última repetición sobre la misma
+  copia y guardada en la carpeta de cualquiera de ellas; vale para todas.
+- **NO válido**: si alguna verificación de esa copia dice que los datos de la API cambiaron, el
+  informe se arma pero sale NO válido (código 1).
+- **Incompleto**: con una corrida o un juicio **sin terminar** no se arma, salvo con
+  `--permitir-incompletas` (queda marcado). No tiene que ver con armarlo con menos de 3
+  repeticiones (de 1 a 3 se aceptan).
+- **Qué se pega en el informe mensual**: lo que está antes de «Cómo leer este informe», en lenguaje
+  del lector. Los comandos, las causas técnicas, el git de cada repetición y el costo con sus cifras
+  exactas («Costo en detalle») van en el anexo técnico y en la consola. Las rutas del anexo y de
+  `informe.json` van relativas al repositorio o con `~`.
+- **Términos**: «en prueba» (preguntas del banco aún no confirmadas), «provisional» (solo las
+  cifras), «concordancia estimada» y «sesgo neto» (ver «Concordancia»).
+
+**Códigos de salida**: **0** informe listo (puede tener cifras provisionales por algo que todavía
+falta hacer: la segunda opinión o la verificación de la copia); **1** informe armado pero NO listo
+para publicar, porque hay que repetir algo ya hecho: los datos de la API cambiaron (NO válido),
+quedan saturadas o fallas técnicas sin repetir, o la segunda opinión es anterior al último juicio;
+**2** no se pudo armar (dice por qué).
 
 ## Pruebas
 
-Sin red, Docker, base de datos ni llaves; no gastan tokens. `conftest.py` pone un `sentence_transformers`
-falso y dobles de los `get_*` de las rutas. Entorno sin torch (`requirements-test.txt`):
+Sin red, Docker, base de datos ni llaves; no gastan crédito (los ejecutables de `claude` y JEV se
+reemplazan por dobles). `conftest.py` pone un `sentence_transformers` falso. Entorno (el mismo que
+usan el juez, la segunda opinión y el informe):
 
 ```bash
-uv venv .venv --python 3.11 && uv pip install --python .venv -r requirements-test.txt \
-  -r evaluacion/requirements-juez.txt   # sin la del juez, sus pruebas se saltan
+uv venv .venv --python 3.11
+uv pip install --python .venv -r requirements-test.txt -r evaluacion/requirements-juez.txt
 .venv/bin/python -m pytest -q tests
 ```
 
-El entorno completo con torch (opcional) está en la guía.
+Sin `evaluacion/requirements-juez.txt`, las pruebas del juez y de la segunda opinión se saltan.
+
+## Correr el ejecutor fuera de Docker (opcional)
+
+Entorno completo, con torch de CPU:
+
+```bash
+uv venv .venv --python 3.11
+uv pip install --python .venv torch --index-url https://download.pytorch.org/whl/cpu
+uv pip install --python .venv -r requirements.txt -r requirements-dev.txt -r evaluacion/requirements-juez.txt
+```
+
+Con la base del compose en `127.0.0.1:15433` y el MCP en `:18002`. Carga `eval.env` **dentro de
+los paréntesis** (una subshell), así `CEREBRAS_API_KEY` no queda en tu terminal; después se
+cambian las direcciones de la red de compose por las de tu máquina:
+
+```bash
+( set -a; . ~/colflux-eval/eval.env; set +a
+  export DATABASE_URL=postgresql://colflux:colflux-eval@127.0.0.1:15433/colflux_ia \
+         MCP_SERVERS=colflux-backend=http://127.0.0.1:18002/mcp WIKI_URL=
+  .venv/bin/python -m evaluacion.ejecutar --banco evaluacion/banco/ \
+    --copia-api ~/colflux-eval/datos/copia_api.json --sesion simulada --pausa 3 \
+    --corrida A0-<AAAA-MM>-r1 )
+```
+
+Para que `eval.env` se pueda cargar así, `PRECIOS_LLM` va entre comillas simples (como en la
+plantilla) y, si descomentas `EVAL_HERRAMIENTAS_AUXILIARES`, su valor también (el `<` rompe la
+carga sin comillas).
+
+## Pruebas de humo (llaman al modelo real: gastan unos pocos tokens)
+
+Con la API de evaluación arriba (puerto 18001) y la wiki ya sincronizada:
+
+```bash
+curl -s http://127.0.0.1:18001/chat -H 'Content-Type: application/json' \
+  -d '{"message": "¿qué es COLFLUX?", "usuario": "eval-humo-1"}'
+# → en «sources» debe venir una URL de https://colflux.github.io/context/
+curl -s http://127.0.0.1:18001/chat -H 'Content-Type: application/json' \
+  -d '{"message": "¿qué dice la entrevista de ejemplo?", "usuario": "eval-humo-2"}'
+# → en «sources» debe venir documentos/entrevista/…-entrevista_ejemplo.txt
+```

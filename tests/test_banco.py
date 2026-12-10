@@ -120,3 +120,52 @@ def test_yaml_ilegible_y_raiz_invalida():
         cargar_banco_texto("a: [")
     with pytest.raises(ErrorBanco, match="raíz"):
         cargar_banco_texto("- a")
+
+
+def test_falta_insumo_es_el_motivo_y_la_pregunta_sigue_en_el_banco():
+    b = banco("  - {id: B35, tipo: proyecto, texto: x, respuesta_esperada: y,\n"
+              "     falta_insumo: '  el documento no está en la copia local  '}\n"
+              "  - {id: B36, tipo: proyecto, texto: x, respuesta_esperada: y}\n")
+    assert b.por_id("B35").falta_insumo == "el documento no está en la copia local"
+    assert b.por_id("B36").falta_insumo is None and not b.por_id("B35").pendiente
+
+
+@pytest.mark.parametrize("valor", ["''", "'   '", "true", "3", "[a]", "null"])
+def test_falta_insumo_sin_motivo_se_rechaza(valor):
+    with pytest.raises(ErrorBanco, match="A1: falta_insumo debe ser el motivo"):
+        banco("  - {id: A1, tipo: datos, texto: x, respuesta_esperada: y, falta_insumo: %s}\n" % valor)
+
+
+def test_marcador_sin_parametro_es_error_del_banco_al_cargar():
+    with pytest.raises(ErrorBanco, match=r"A1: el texto usa \{sitio\} y parametros no lo define"):
+        banco("  - {id: A1, tipo: datos, texto: '¿cuántas hay en {sitio}?', respuesta_esperada: y}\n")
+    with pytest.raises(ErrorBanco, match=r"\{gas\}"):
+        banco("  - id: A2\n    tipo: datos\n    texto: ¿y el otro?\n    respuesta_esperada: y\n"
+              "    conversacion: ['dime el {gas}', 'ok']\n")
+    ok = banco("  - {id: A3, tipo: datos, texto: 'sitio {sitio}', respuesta_esperada: y, parametros: {sitio: 5}}\n")
+    assert ok.por_id("A3").texto_resuelto() == "sitio 5"
+
+
+def test_referencia_a_la_copia_sin_ruta_absoluta_se_rechaza():
+    with pytest.raises(ErrorBanco, match="debe empezar por copia:/"):
+        banco("  - {id: A1, tipo: datos, texto: x, respuesta_esperada: y, "
+              "valores_esperados: ['copia:api/geo/sitios/|features|contar']}\n")
+
+
+@pytest.mark.parametrize("valor", ["false", "no", "False"])
+def test_fuera_de_alcance_con_espera_negativa_false_se_rechaza(valor):
+    with pytest.raises(ErrorBanco, match="A1: fuera_de_alcance espera negativa: quita espera_negativa "
+                                         "o ponla en true/indistinto"):
+        banco(f"  - {{id: A1, tipo: fuera_de_alcance, texto: x, respuesta_esperada: y, espera_negativa: {valor}}}\n")
+
+
+@pytest.mark.parametrize("valor,esperado", [("true", True), ("indistinto", "indistinto")])
+def test_fuera_de_alcance_acepta_true_o_indistinto(valor, esperado):
+    b = banco(f"  - {{id: A1, tipo: fuera_de_alcance, texto: x, respuesta_esperada: y, espera_negativa: {valor}}}\n")
+    assert b.por_id("A1").espera_negativa == esperado
+    assert banco("  - {id: A1, tipo: fuera_de_alcance, texto: x, respuesta_esperada: y}\n").preguntas
+
+
+def test_espera_negativa_false_vale_fuera_de_fuera_de_alcance():
+    b = banco("  - {id: A1, tipo: datos, texto: x, respuesta_esperada: y, espera_negativa: false}\n")
+    assert b.por_id("A1").espera_negativa is False

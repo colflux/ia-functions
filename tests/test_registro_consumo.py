@@ -313,9 +313,14 @@ def test_chat_no_exige_ni_emite_campos_nuevos(cliente, contenedor):
 
 # ── decorador de evaluación del ejecutor v0 ─────────────────────────────
 
-def test_el_medidor_del_ejecutor_anota_tokens_una_sola_vez_con_el_registro_de_consumo(contenedor):
+def test_el_medidor_del_ejecutor_anota_tokens_una_sola_vez_con_el_registro_de_consumo(contenedor, monkeypatch):
+    from app.adapters.llm.failover import FailoverProvider
     from evaluacion.ejecutar import app_en_proceso
     from evaluacion.medicion import LLMMedido
+
+    # Como en producción: el proveedor del container es la cadena del FailoverProvider, que el
+    # ejecutor observa para conocer la causa de cada rechazo.
+    monkeypatch.setattr(c, "get_llm_provider", lru_cache(lambda: FailoverProvider([contenedor["llm"]])))
 
     with app_en_proceso(sesion_simulada=False) as proc:
         assert isinstance(proc.medido, LLMMedido)

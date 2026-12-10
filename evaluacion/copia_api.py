@@ -40,6 +40,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from evaluacion.esquema import motivo_error_so
+
 FORMATO = "colflux-copia-api/1"
 PREFIJO = "copia:"
 PIEZA = "copia_api"
@@ -88,9 +90,16 @@ def cargar_copia(ruta: str | Path) -> CopiaApi:
     ruta = Path(ruta)
     try:
         crudo = ruta.read_bytes()
+    except OSError as exc:
+        raise ErrorCopia(f"no se pudo leer la copia de la API {ruta}: {motivo_error_so(exc)}. Revisa la ruta "
+                         "(la deja python -m evaluacion.capturar_api con --salida)") from exc
+    try:
         datos = json.loads(crudo)
-    except (OSError, ValueError) as exc:
-        raise ErrorCopia(f"no se pudo leer la copia de la API {ruta}: {exc}") from exc
+    except ValueError as exc:
+        donde = (f" (línea {exc.lineno}, columna {exc.colno})" if isinstance(exc, json.JSONDecodeError)
+                 else " (no es texto UTF-8)")
+        raise ErrorCopia(f"la copia de la API {ruta} no es un JSON válido{donde}. Vuelve a capturarla con "
+                         "python -m evaluacion.capturar_api") from exc
     if not isinstance(datos, dict) or datos.get("formato") != FORMATO:
         raise ErrorCopia(f"{ruta}: formato {datos.get('formato') if isinstance(datos, dict) else None!r}, "
                          f"se esperaba {FORMATO!r}")
@@ -195,8 +204,12 @@ def _paso(valor: Any, paso: str) -> Any:
     return _camino(valor, paso)
 
 
-def resolver(referencia: str, copia: CopiaApi | None) -> Any:
-    """Valor de una referencia ``copia:…``; ``NoResoluble`` si no se puede calcular."""
+def resolver(referencia: str, copia: CopiaApi | None, *, permitir_vacia: bool = False) -> Any:
+    """Valor de una referencia ``copia:…``; ``NoResoluble`` si no se puede calcular.
+
+    ``permitir_vacia``: una lista vacía al final es un dato válido (la API real no tiene
+    elementos: la respuesta esperada es negativa) y se devuelve ``[]``. Sin ella, o si el valor
+    es None o «», no hay valor que usar."""
     if copia is None:
         raise NoResoluble("no hay copia de la API (usa --copia-api)")
     pasos = [p.strip() for p in referencia[len(PREFIJO):].split("|")]
@@ -204,6 +217,8 @@ def resolver(referencia: str, copia: CopiaApi | None) -> Any:
     for paso in pasos[1:]:
         if paso:
             valor = _paso(valor, paso)
+    if valor == [] and permitir_vacia:
+        return []
     if valor is None or valor == [] or valor == "":
         raise NoResoluble(f"«{referencia}» no da ningún valor")
     return valor
@@ -219,13 +234,29 @@ class Relleno:
     valores_esperados: list[Any] = field(default_factory=list)
     referencias: dict[str, Any] = field(default_factory=dict)  # referencia → valor calculado
     falta: str | None = None  # motivo si no se pudo llenar
+    # La falta es un error del banco (una referencia que no resuelve con la copia), no una pieza
+    # ausente del entorno: se reporta en ``errores_banco``, no como falta de insumo.
+    error_banco: bool = False
+    # Referencias de valores_esperados que dieron una lista vacía (dato real: no hay elementos).
+    vacias: list[str] = field(default_factory=list)
 
 
 def rellenar(parametros: dict[str, Any], valores: list[Any], dato: bool | None, copia: CopiaApi | None) -> Relleno:
-    """Calcula los marcadores y los valores esperados de una pregunta desde la copia."""
+    """Calcula los marcadores y los valores esperados de una pregunta desde la copia.
+
+    - Pregunta con ``dato`` y sin copia: ``falta`` (pieza ausente del entorno; no es del banco).
+    - Referencia que no resuelve (ruta ausente o con error en la copia, camino u operación que
+      no aplica a los datos, marcador que no da un valor simple): ``falta`` con
+      ``error_banco=True``.
+    - Valor esperado que da una lista vacía: es un dato válido (la API real no tiene elementos y
+      la respuesta correcta es negativa); no añade valores y queda en ``vacias``. Un marcador
+      vacío, en cambio, no se puede poner en el texto: error del banco."""
     r = Relleno()
     if dato and copia is None:
         r.falta = "la pregunta depende de un dato real y no hay copia de la API"
+        return r
+    if copia is None and any(es_referencia(v) for v in [*parametros.values(), *valores]):
+        r.falta = "la pregunta usa valores de la copia de la API y no hay copia (usa --copia-api)"
         return r
     try:
         for nombre, valor in parametros.items():
@@ -238,8 +269,10 @@ def rellenar(parametros: dict[str, Any], valores: list[Any], dato: bool | None, 
             r.parametros[nombre] = valor
         for valor in valores:
             if es_referencia(valor):
-                calculado = resolver(valor, copia)
+                calculado = resolver(valor, copia, permitir_vacia=True)
                 r.referencias[valor] = calculado
+                if calculado == []:
+                    r.vacias.append(valor)
                 lista = calculado if isinstance(calculado, list) else [calculado]
                 if not all(_escalar(v) for v in lista):
                     raise NoResoluble(f"«{valor}» no da valores simples")
@@ -248,6 +281,7 @@ def rellenar(parametros: dict[str, Any], valores: list[Any], dato: bool | None, 
                 r.valores_esperados.append(valor)
     except NoResoluble as exc:
         r.falta = str(exc)
+        r.error_banco = True
     return r
 
 

@@ -33,6 +33,22 @@ from urllib.parse import urlsplit
 import httpx
 
 from evaluacion.copia_api import FORMATO, sha256_respuestas
+from evaluacion.esquema import mensaje_error_so
+
+AYUDA = """Guarda una copia local de los GET de la API pública (la que usa el ejecutor con --copia-api).
+
+Solo hace GET, sin llaves ni cabecera de autorización, por esta lista blanca (nada más):
+    /api/geo/sitios/   /api/geo/resumen/   /api/geo/series/   /api/proyectos/
+    /api/proyectos/<id>/datos/   /api/auth/me/   /api/etl/campos-destino/
+/api/auth/me/ sin llaves responde 401: es lo esperado y queda guardado con su código.
+
+    .venv/bin/python -m evaluacion.capturar_api --salida ~/colflux-eval/datos/copia_api.json \\
+        --base-url https://<api pública> --banco evaluacion/banco/ [--datos] [--pausa 1]
+
+La copia debe quedar fuera del repositorio (que es público) o en evaluacion/resultados/.
+La API pública usa la base compartida: captura en un horario de poco uso. Usa la misma copia en
+las 3 repeticiones.
+"""
 
 RAIZ = Path(__file__).resolve().parent.parent
 RESULTADOS = Path(__file__).resolve().parent / "resultados"
@@ -84,8 +100,9 @@ def normalizar_base(url: str) -> str:
     return base
 
 
-def validar_salida(salida: Path) -> Path:
-    """Fuera del repositorio o dentro de evaluacion/resultados/ (ignorada por git)."""
+def validar_salida(salida: Path, que: str = "la copia") -> Path:
+    """Fuera del repositorio o dentro de evaluacion/resultados/ (ignorada por git). ``que``
+    nombra lo que se guarda en el mensaje de error («la copia», «la corrida»...)."""
     destino = Path(salida).expanduser().resolve()
     try:
         destino.relative_to(RAIZ)
@@ -94,8 +111,8 @@ def validar_salida(salida: Path) -> Path:
     try:
         destino.relative_to(RESULTADOS.resolve())
     except ValueError as exc:
-        raise ErrorCaptura(f"la copia no puede quedar dentro del repositorio ({destino}): usa una ruta fuera "
-                           "de él o evaluacion/resultados/") from exc
+        raise ErrorCaptura(f"{que} no puede quedar dentro del repositorio ({destino}), que es público: usa "
+                           "una ruta fuera de él o evaluacion/resultados/") from exc
     return destino
 
 
@@ -170,6 +187,12 @@ def escribir(documento: dict[str, Any], salida: Path) -> Path:
     return destino
 
 
+def describir_peticion(ruta: str, resultado: dict[str, Any]) -> str:
+    """Una línea de avance: «200 /api/geo/sitios/» o «sin respuesta (error de red) /api/...»."""
+    estado = resultado.get("estado")
+    return f"{estado} {ruta}" if estado is not None else f"sin respuesta (error de red) {ruta}"
+
+
 def _rutas_del_banco(carpeta: Path) -> list[str]:
     from evaluacion.banco import cargar_banco
     from evaluacion.copia_api import rutas_requeridas
@@ -178,7 +201,8 @@ def _rutas_del_banco(carpeta: Path) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(prog="python -m evaluacion.capturar_api", description=AYUDA,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--salida", type=Path, required=True,
                         help="archivo de la copia (fuera del repo o en evaluacion/resultados/)")
     parser.add_argument("--base-url", default=os.environ.get("BACKEND_API_BASE_URL", ""),
@@ -193,10 +217,13 @@ def main(argv: list[str] | None = None) -> int:
         validar_salida(a.salida)
         rutas = [*RUTAS_BASE, *(_rutas_del_banco(a.banco) if a.banco else []), *a.ruta]
         doc = capturar(a.base_url, rutas, datos=a.datos, pausa_s=a.pausa,
-                       al_pedir=lambda r, x: print(f"  {x['estado']} {r}", file=sys.stderr))
+                       al_pedir=lambda r, x: print(f"  {describir_peticion(r, x)}", file=sys.stderr))
         destino = escribir(doc, a.salida)
-    except (ErrorCaptura, OSError, ValueError) as exc:
-        print(f"capturar_api: {exc}", file=sys.stderr)
+    except (ErrorCaptura, ValueError) as exc:
+        print(f"No se pudo capturar la copia de la API: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:
+        print(mensaje_error_so(exc, "Revisa la ruta de --salida y que tu usuario pueda escribir allí."), file=sys.stderr)
         return 2
     print(f"Copia de la API: {destino}\n  base_url {doc['base_url']} · {len(doc['respuestas'])} rutas · "
           f"sha256 {doc['sha256']}")

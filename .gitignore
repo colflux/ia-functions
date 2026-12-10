@@ -12,3 +12,6 @@ docker-compose.override.yml
 evaluacion/anexos/
 evaluacion/resultados/
 .pytest_cache/
+
+# Planes de trabajo locales (no se publican)
+.workflow/

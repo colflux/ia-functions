@@ -17,7 +17,7 @@ from evaluacion.chequeos import (
     detectar_negativa, es_rechazo_falso, es_saturado, fuentes_correctas, herramientas_correctas,
     negativa_correcta, valores_encontrados,
 )
-from evaluacion.esquema import METRICAS, ResultadoPregunta
+from evaluacion.esquema import METRICAS, ResultadoPregunta, clases_llamadas, sumar_libro
 
 VAR_ANEXOS = "EVALUACION_ANEXOS"
 ANEXOS_POR_DEFECTO = Path(__file__).parent / "anexos"
@@ -74,8 +74,11 @@ class Seleccion:
     pendientes: list[str] = field(default_factory=list)
     excluidas_por_sesion: list[str] = field(default_factory=list)
     omitidas_por_pieza: dict[str, list[str]] = field(default_factory=dict)
-    # Motivo de cada omitida (pieza que falta, «confirmo», marcador sin llenar...)
+    # Motivo de cada omitida (pieza que falta, «confirmo»...)
     motivos: dict[str, str] = field(default_factory=dict)
+    # Errores del banco: preguntas que no se pudieron preparar por un defecto del banco (una
+    # referencia a la copia que no resuelve, un marcador sin valor). No son falta de insumo.
+    errores_banco: dict[str, dict[str, str]] = field(default_factory=dict)
 
     @property
     def pruebas_manuales(self) -> list[str]:
@@ -86,6 +89,12 @@ class Seleccion:
             self.ejecutar.remove(pregunta)
         self.omitidas_por_pieza.setdefault(pieza, []).append(pregunta.id)
         self.motivos[pregunta.id] = motivo
+
+    def error_banco(self, pregunta: Pregunta, pieza: str, motivo: str) -> None:
+        """La pregunta no corre por un defecto del banco (va a ``errores_banco``, no a falta de insumo)."""
+        if pregunta in self.ejecutar:
+            self.ejecutar.remove(pregunta)
+        self.errores_banco[pregunta.id] = {"pieza": pieza, "motivo": motivo}
 
 
 def seleccionar(banco: Banco, *, excluir_sesiones: Iterable[str] = (),
@@ -144,6 +153,7 @@ def evaluar_respuesta(pregunta: Pregunta, respuesta: str, herramientas_usadas: l
         rechazo_falso=es_rechazo_falso(pregunta, respuesta),
         herramientas_ok=herramientas_correctas(pregunta, usadas),
         valores=encontrados, provisional=es_provisional(pregunta), fuentes=list(fuentes or []),
+        falta_insumo=pregunta.falta_insumo,
     )
     if not saturado:
         r.negativa_ok = negativa_correcta(pregunta, respuesta)
@@ -154,7 +164,8 @@ def evaluar_respuesta(pregunta: Pregunta, respuesta: str, herramientas_usadas: l
 
 
 def marcar_saturado(r: ResultadoPregunta, saturado: bool) -> None:
-    """Fija ``saturado`` y recalcula ``enrutamiento_ok`` (None si está saturada o con error)."""
+    """Fija ``saturado`` y recalcula ``enrutamiento_ok`` (None si está saturada o con error;
+    False si es una respuesta fallida del bot)."""
     r.saturado = saturado
     if saturado:
         r.rechazo_falso = False
@@ -162,6 +173,21 @@ def marcar_saturado(r: ResultadoPregunta, saturado: bool) -> None:
         r.herramientas_ok = None
     chequeos = [c for c in (r.herramientas_ok, r.negativa_ok, r.valores_ok, r.fuentes_ok) if c is not None]
     r.enrutamiento_ok = None if (saturado or r.error or not chequeos) else all(chequeos)
+    if r.fallo_bot and not saturado and not r.error:
+        r.enrutamiento_ok = False
+
+
+def marcar_fallo_bot(r: ResultadoPregunta, causa: str) -> None:
+    """Respuesta fallida por culpa de la petición del bot (HTTP 400, 413, 422, o sin respuesta a
+    tiempo por segunda vez; también en un turno previo, «turno previo: …»): no es
+    SATURADO, entra en el denominador y cuenta como incorrecta. Los chequeos de contenido no
+    aplican (no hubo respuesta que revisar)."""
+    r.fallo_bot = causa
+    r.causa_saturado = None
+    r.rechazo_falso = False
+    r.negativa_ok = r.valores_ok = r.fuentes_ok = None
+    r.herramientas_ok = None
+    marcar_saturado(r, False)
 
 
 def _percentil(valores: list[float], q: float) -> float | None:
@@ -191,6 +217,7 @@ def metricas(resultados: list[dict[str, Any]]) -> dict[str, Any]:
         "precision_enrutamiento": round(aciertos / len(calificables), 4) if calificables else None,
         "saturadas": sum(1 for r in resultados if r.get("saturado")),
         "errores": sum(1 for r in resultados if r.get("error")),
+        "fallos_bot": sum(1 for r in resultados if r.get("fallo_bot")),
         "rechazos_falsos": falsos,
         "base_rechazo": len(base_rechazo),
         "tasa_rechazo_falso": round(falsos / len(base_rechazo), 4) if base_rechazo else None,
@@ -209,18 +236,86 @@ def metricas(resultados: list[dict[str, Any]]) -> dict[str, Any]:
     return m
 
 
+def lista_falta_insumo(banco: Banco, seleccion: Seleccion, filas: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Preguntas con falta de insumo, en el orden del banco: ``{"id", "motivo", "corrio"}``.
+
+    - ``corrio: false``: el ejecutor la omitió por una pieza que falta (``omitidas_por_pieza``:
+      «confirmo», grupo de Telegram, anexo ausente, copia de la API...), con su motivo de
+      ``motivos_omision``.
+    - ``corrio: true``: el banco la marca con ``falta_insumo: <motivo>``; corrió (se ve qué hace
+      el bot) pero no se juzga ni entra en la precisión.
+    No incluye pendientes (texto nulo) ni las excluidas por sesión."""
+    omitidas = {i for ids in seleccion.omitidas_por_pieza.values() for i in ids}
+    corridas = {r["id"]: r for r in filas}
+    lista: list[dict[str, Any]] = []
+    for p in banco.preguntas:
+        if p.id in omitidas:
+            motivo = seleccion.motivos.get(p.id) or "falta una pieza para correrla"
+            if p.falta_insumo:
+                motivo = f"{motivo}; {p.falta_insumo}"
+            lista.append({"id": p.id, "motivo": motivo, "corrio": False})
+        elif p.id in corridas and corridas[p.id].get("falta_insumo"):
+            lista.append({"id": p.id, "motivo": corridas[p.id]["falta_insumo"], "corrio": True})
+    return lista
+
+
+def totales_bot(filas: list[dict[str, Any]], libro: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Consumo total del bot en la corrida: todas las preguntas que corrieron (provisionales y
+    con falta de insumo incluidas) y los turnos previos de las conversaciones, que se pagan
+    aunque no se midan. ``llamadas_llm`` se separa en ``llamadas_cobradas``, ``llamadas_rechazadas``
+    y ``llamadas_consumo_desconocido`` (``esquema.clases_llamadas``); los tokens y el costo son
+    de las cobradas. ``costo_incompleto``: alguna llamada sin precio configurado.
+    ``consumo_perdido``: ids de las preguntas con alguna llamada cuyo consumo no se conoce.
+
+    ``pagado`` (si hay libro): lo sumado desde ``consumo_bot.jsonl``, que además incluye las
+    llamadas de preguntas interrumpidas, reintentadas o descartadas con --repetir-saturadas
+    (SATURADO y fallas técnicas).
+    Es la cifra que se contrasta con el panel del proveedor."""
+    m = metricas(filas)
+    previas = {
+        "llamadas_llm": sum(r.get("llamadas_llm_previas") or 0 for r in filas),
+        "tokens_entrada": sum(r.get("tokens_entrada_previos") or 0 for r in filas),
+        "tokens_salida": sum(r.get("tokens_salida_previos") or 0 for r in filas),
+    }
+    costos_previos = [r.get("costo_previo_usd", 0.0) for r in filas]
+    previas["costo_usd"] = round(sum(c for c in costos_previos if c is not None), 6)
+    entrada = m["tokens_entrada"] + previas["tokens_entrada"]
+    salida = m["tokens_salida"] + previas["tokens_salida"]
+    return {
+        "preguntas": len(filas),
+        "llamadas_llm": m["llamadas_llm"] + previas["llamadas_llm"],
+        # Las mismas llamadas por clase, como en ``pagado``: las rechazadas sin cobro (p. ej. un
+        # HTTP 400) y las de consumo desconocido no son cobradas.
+        **clases_llamadas(filas),
+        "tokens_entrada": entrada,
+        "tokens_salida": salida,
+        "tokens_total": entrada + salida,
+        "costo_usd": round(m["costo_usd"] + previas["costo_usd"], 6),
+        "costo_incompleto": m["costo_incompleto"] or any(c is None for c in costos_previos),
+        "consumo_perdido": [r["id"] for r in filas if r.get("consumo_perdido")],
+        "turnos_previos": previas,
+        "pagado": sumar_libro(libro) if libro is not None else None,
+    }
+
+
+def lista_errores_banco(banco: Banco, seleccion: Seleccion) -> list[dict[str, str]]:
+    """Errores del banco en el orden del banco: ``{"id", "pieza", "motivo"}``."""
+    return [{"id": p.id, **seleccion.errores_banco[p.id]} for p in banco.preguntas if p.id in seleccion.errores_banco]
+
+
 def resumen_corrida(banco: Banco, seleccion: Seleccion, resultados: list[ResultadoPregunta | dict],
-                    **extra: Any) -> dict:
+                    libro: list[dict[str, Any]] | None = None, **extra: Any) -> dict:
     """Resultado de una corrida (serializable a JSON). Las provisionales (B36, M08 y las
-    marcadas ``provisional``) quedan fuera de la precisión global y por categoría."""
+    marcadas ``provisional``) y las que el banco marca con ``falta_insumo`` quedan fuera de la
+    precisión global y por categoría; ``totales_bot`` suma el consumo de todo lo que corrió."""
     filas = [asdict(r) if isinstance(r, ResultadoPregunta) else dict(r) for r in resultados]
-    no_provisionales = [r for r in filas if not r.get("provisional")]
     provisionales = [r for r in filas if r.get("provisional")]
-    elegibles = [r for r in no_provisionales if r["tipo"] != "fuera_de_alcance" and not r.get("saturado")
+    medibles = [r for r in filas if not r.get("provisional") and not r.get("falta_insumo")]
+    elegibles = [r for r in medibles if r["tipo"] != "fuera_de_alcance" and not r.get("saturado")
                  and not r.get("error")]
     falsos = [r["id"] for r in elegibles if r.get("rechazo_falso")]
     por_tipo: dict[str, list[dict]] = defaultdict(list)
-    for r in no_provisionales:
+    for r in medibles:
         por_tipo[r["tipo"]].append(r)
     return {
         **extra,
@@ -230,17 +325,23 @@ def resumen_corrida(banco: Banco, seleccion: Seleccion, resultados: list[Resulta
         "excluidas_por_sesion": list(seleccion.excluidas_por_sesion),
         "omitidas_por_pieza": {k: list(v) for k, v in seleccion.omitidas_por_pieza.items()},
         "motivos_omision": dict(seleccion.motivos),
+        "falta_insumo": lista_falta_insumo(banco, seleccion, filas),
+        "errores_banco": lista_errores_banco(banco, seleccion),
         "saturados": [r["id"] for r in filas if r.get("saturado")],
+        "causas_saturado": {r["id"]: r.get("causa_saturado") for r in filas if r.get("saturado")},
+        "fallos_bot": {r["id"]: r["fallo_bot"] for r in filas if r.get("fallo_bot")},
         "errores": {r["id"]: r["error"] for r in filas if r.get("error")},
         "rechazo_falso": {
             "ids": falsos,
             "cuenta": len(falsos),
-            "base": len(elegibles),  # ejecutadas no provisionales que no son fuera_de_alcance, SATURADO ni error
+            # ejecutadas no provisionales, sin falta de insumo, que no son fuera_de_alcance, SATURADO ni error
+            "base": len(elegibles),
             "tasa": (len(falsos) / len(elegibles)) if elegibles else None,
         },
         "negativas_por_patron_a_revisar": [r["id"] for r in filas if r.get("revisar_a_mano")],
-        "global": metricas(no_provisionales),
+        "global": metricas(medibles),
         "por_categoria": {tipo: metricas(rs) for tipo, rs in sorted(por_tipo.items())},
         "provisionales": {"ids": [r["id"] for r in provisionales], "metricas": metricas(provisionales)},
+        "totales_bot": totales_bot(filas, libro),
         "resultados": filas,
     }

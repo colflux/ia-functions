@@ -5,11 +5,13 @@ Usa el orquestador del container (``get_orchestrator()``) con el LLMProvider env
 por una, sin paralelismo y con una pausa configurable (la API pública usa la base
 compartida), con un usuario distinto por pregunta. Se puede interrumpir y reanudar.
 
-    python -m evaluacion.ejecutar --banco evaluacion/banco/ --copia-api ~/colflux-eval/copia_api.json \
-        --sesion simulada --pausa 3
-    python -m evaluacion.ejecutar --reanudar evaluacion/resultados/<corrida>
+Rechazos del proveedor (ver evaluacion/medicion.py): infraestructura → SATURADO; petición del
+bot inválida → falla del bot; sin respuesta a tiempo → SATURADO la primera vez y falla del bot
+si se repite. También en los turnos previos de una conversación («turno previo: …»). Ante el
+primer 401, 402, 403 o 404 la corrida se detiene (``CorridaDetenida``, código 2).
 
-Guía completa: evaluacion/GUIA_CORRIDA.txt. Esquema del resultado: evaluacion/esquema.py.
+Uso: ver ``AYUDA`` (lo que muestra --help). Guía completa: evaluacion/GUIA_CORRIDA.txt.
+Esquema del resultado: evaluacion/esquema.py.
 """
 
 from __future__ import annotations
@@ -17,37 +19,46 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
+import subprocess
 import uuid
 import sys
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 from app.domain.services.consumo import ORIGEN_EVALUACION, en_conversacion
 from evaluacion.banco import CARPETA_BANCO, Banco, ErrorBanco, Pregunta, cargar_banco, sha256_banco
+from evaluacion.capturar_api import ErrorCaptura, validar_salida
+from evaluacion.chequeos import es_saturado
 from evaluacion.copia_api import PIEZA as PIEZA_COPIA, CopiaApi, ErrorCopia, Relleno, cargar_copia, rellenar
 from evaluacion.corrida import (
-    Seleccion, es_provisional, evaluar_respuesta, marcar_saturado, resolver_anexos, resumen_corrida, seleccionar,
+    Seleccion, es_provisional, evaluar_respuesta, lista_errores_banco, marcar_fallo_bot, marcar_saturado,
+    resolver_anexos, resumen_corrida, seleccionar,
 )
 from evaluacion.entorno import EntornoInvalido, url_wiki, verificar
 from evaluacion.esquema import (
-    ARCHIVO_AVANCE, ARCHIVO_CORRIDA, ARCHIVO_PREGUNTAS_CSV, ARCHIVO_RESUMEN_CSV, ESQUEMA, ResultadoPregunta,
-    csv_preguntas, csv_resumen, escribir_atomico, leer_avance,
+    ARCHIVO_AVANCE, ARCHIVO_CONSUMO_BOT, ARCHIVO_CORRIDA, ARCHIVO_PREGUNTAS_CSV, ARCHIVO_RESUMEN_CSV,
+    COBRO_DESCONOCIDO, COBRO_RECHAZADA, ESQUEMA, LibroConsumo, ResultadoPregunta, cobro_de_llamada, csv_preguntas,
+    csv_resumen, escribir_atomico, leer_avance, leer_libro, mensaje_error_so, motivo_error_so,
 )
 from evaluacion.guardias import (
     DirectorioSesionSimulada, GuardiaBaseDatos, GuardiaHttp, Redactor, es_confirmacion, token_centinela,
 )
+from evaluacion.medicion import CAUSA_SIN_TIEMPO, HTTP_DETIENE, codigo_http
 
 RESULTADOS = Path(__file__).parent / "resultados"
 PIEZA_CONFIRMO = "confirmo"
 PIEZA_MARCADOR = "parametros"
 _MARCADOR = re.compile(r"\{(\w+)\}")
+# Id de la corrida (nombre de su carpeta): empieza por letra o número, así «.», «..» o «-x» no pasan.
+ID_CORRIDA = re.compile(r"[^\W_][\w.-]*")
 # Funciones del container que dependen del proveedor o del directorio de usuarios.
 _CACHES = ("get_llm_provider", "get_tool_registry", "get_orchestrator", "get_carga_documentos")
 
@@ -64,7 +75,9 @@ class Opciones:
     solo: list[str] | None = None
     max_preguntas: int | None = None
     repetir_saturadas: bool = False
-    # Configuración por corrida (None = la de producción, o sea la línea base v0).
+    # Correr aunque el modelo del bot no tenga precio en PRECIOS_LLM (el costo queda incompleto).
+    sin_precio: bool = False
+    # Configuración por corrida (None = la de producción, o sea la línea base A0).
     prompt: Path | None = None    # archivo de texto con el prompt de sistema
     top_k: int | None = None      # fragmentos que devuelve el RAG
     modelo: str | None = None     # modelo del proveedor configurado (no cambia de proveedor)
@@ -92,6 +105,40 @@ class CorridaInterrumpida(KeyboardInterrupt):
     pass
 
 
+class ErroresBanco(RuntimeError):
+    """Preguntas con un error del banco (una referencia «copia:» que no resuelve con la copia, un
+    marcador sin valor): se detectan antes de la primera pregunta y la corrida no empieza, sin
+    gastar. ``errores``: ``[{"id", "pieza", "motivo"}]`` en el orden del banco."""
+
+    def __init__(self, errores: list[dict[str, str]], reanudando: bool = False) -> None:
+        super().__init__(f"{len(errores)} preguntas con error del banco")
+        self.errores = errores
+        self.reanudando = reanudando
+
+
+class CorridaDetenida(RuntimeError):
+    """El proveedor respondió 401, 402, 403 o 404: repetir no lo arregla y cada pregunta seguiría
+    gastando, así que la corrida se para. El mensaje dice qué revisar y cómo seguir."""
+
+    def __init__(self, mensaje: str, carpeta: Path) -> None:
+        super().__init__(mensaje)
+        self.carpeta = carpeta
+
+
+# Qué significa cada código que detiene la corrida y qué revisar («{llave}»: la variable de la llave).
+_DETENCION = {
+    401: "el proveedor del modelo no aceptó la llave (HTTP 401). Revisa {llave} en ~/colflux-eval/eval.env",
+    402: "el proveedor del modelo pide pago (HTTP 402): se acabó el crédito. Recárgalo en el panel del "
+         "proveedor",
+    403: "el proveedor del modelo negó el permiso (HTTP 403): la llave no tiene acceso a ese modelo. Revisa "
+         "{llave} y el modelo en ~/colflux-eval/eval.env",
+    404: "el proveedor del modelo no encontró el modelo o la dirección (HTTP 404). Revisa el nombre del "
+         "modelo (CEREBRAS_MODEL o --modelo)",
+}
+# Más de esta fracción de las filas con la misma falla del bot: probablemente es configuración.
+FRACCION_FALLO_REPETIDO = 0.2
+
+
 @contextmanager
 def app_en_proceso(sesion_simulada: bool, prompt: str | None = None, top_k: int | None = None,
                    modelo: str | None = None):
@@ -99,11 +146,16 @@ def app_en_proceso(sesion_simulada: bool, prompt: str | None = None, top_k: int 
     pide, la sesión simulada. Al salir deja el container como estaba.
 
     ``prompt``, ``top_k`` y ``modelo`` se inyectan por constructor (``armar_orquestador`` y
-    ``armar_tool_registry``); sin ellos se usa exactamente lo de producción (línea base v0).
-    El modelo se fija en la configuración del proveedor elegido y se restaura al salir."""
+    ``armar_tool_registry``); sin ellos se usa exactamente lo de producción (línea base A0).
+    El modelo se fija en la configuración del proveedor elegido y se restaura al salir. El
+    parecido mínimo del RAG (RETRIEVAL_MIN_SCORE) se pasa siempre explícito, el mismo de
+    producción, para que lo registrado en la corrida sea lo que se usó.
+
+    Cada proveedor de la cadena del FailoverProvider queda observado (``observar_rechazos``)
+    para saber por qué se rechaza una llamada: infraestructura (SATURADO) o falla del bot."""
     from app.bootstrap import container as c
     from app.config import settings
-    from evaluacion.medicion import LLMMedido
+    from evaluacion.medicion import LLMMedido, SinCadenaDeProveedores, observar_rechazos
 
     campo_modelo = f"{(settings.llm_provider or '').strip().lower()}_model"
     if modelo and not hasattr(settings, campo_modelo):
@@ -121,13 +173,15 @@ def app_en_proceso(sesion_simulada: bool, prompt: str | None = None, top_k: int 
         if sesion_simulada:
             directorio = DirectorioSesionSimulada(centinela)
             c.BackendUserDirectory = lambda *a, **k: directorio
-        medido = LLMMedido(originales["get_llm_provider"]())
+        interno = originales["get_llm_provider"]()
+        medido = LLMMedido(interno)
+        try:
+            observar_rechazos(interno, medido)
+        except SinCadenaDeProveedores as exc:
+            raise EntornoInvalido([f"{exc}. Revisa evaluacion/medicion.py contra app/adapters/llm/failover.py"]) from exc
         c.get_llm_provider = lambda: medido
-        if top_k is None and prompt is None:
-            orquestador, registro = c.get_orchestrator(), c.get_tool_registry()
-        else:
-            registro = c.armar_tool_registry(top_k=top_k)
-            orquestador = c.armar_orquestador(registro, prompt)
+        registro = c.armar_tool_registry(top_k=top_k, min_score=settings.retrieval_min_score)
+        orquestador = c.armar_orquestador(registro, prompt)
         yield Proceso(orquestador, registro, medido, centinela, guardia_bd, guardia_http)
     finally:
         if modelo:
@@ -150,6 +204,9 @@ def preparar_preguntas(sel: Seleccion, copia: CopiaApi | None) -> list[Preparada
     listas: list[Preparada] = []
     for p in list(sel.ejecutar):
         relleno = rellenar(p.parametros, p.valores_esperados, p.dato, copia)
+        if relleno.falta and relleno.error_banco:
+            sel.error_banco(p, PIEZA_COPIA, f"la referencia a la copia de la API no resuelve: {relleno.falta}")
+            continue
         if relleno.falta:
             sel.omitir(p, PIEZA_COPIA, f"falta copia_api: {relleno.falta}")
             continue
@@ -157,7 +214,7 @@ def preparar_preguntas(sel: Seleccion, copia: CopiaApi | None) -> list[Preparada
         final = _sustituir(p.texto or "", relleno.parametros)
         sueltos = sorted({m for t in [*turnos, final] for m in _MARCADOR.findall(t)})
         if sueltos:
-            sel.omitir(p, PIEZA_MARCADOR, f"marcadores sin valor: {', '.join(sueltos)}")
+            sel.error_banco(p, PIEZA_MARCADOR, f"marcadores sin valor: {', '.join(sueltos)}")
             continue
         if any(es_confirmacion(t) for t in [*turnos, final]):
             sel.omitir(p, PIEZA_CONFIRMO, "la pregunta envía «confirmo» o equivalente: nunca se envía")
@@ -166,40 +223,124 @@ def preparar_preguntas(sel: Seleccion, copia: CopiaApi | None) -> list[Preparada
     return listas
 
 
+def revisar_banco(banco: Banco, copia: CopiaApi | None, solo: list[str] | None = None) -> list[dict[str, str]]:
+    """Errores del banco que se ven sin el entorno: prepara (sin enviar nada) cada pregunta que
+    podría correr (no pendiente; con ``solo``, solo esas) contra la copia y devuelve las que tienen
+    una referencia «copia:» que no resuelve o un marcador sin valor, con la misma redacción que
+    ``errores_banco`` de la corrida. Sin copia, las que la necesitan se omiten (no es error)."""
+    sel = Seleccion(ejecutar=[p for p in banco.preguntas if not p.pendiente and (not solo or p.id in solo)])
+    preparar_preguntas(sel, copia)
+    return lista_errores_banco(banco, sel)
+
+
+PREFIJO_TURNO_PREVIO = "turno previo: "
+
+
+def _rechazo(llamadas, respuesta: str | None = None) -> tuple[str, str] | None:
+    """Cómo terminó un turno: ``("fallo_bot", causa)``, ``("saturado", causa)`` o None si respondió.
+
+    Una falla de la petición del bot manda sobre un rechazo de infraestructura. Un turno sin
+    rechazos registrados pero con el texto de SATURADO también es saturado."""
+    rechazadas = [l for l in llamadas if l.saturado]
+    fallo = next((l.causa for l in rechazadas if l.fallo_bot and l.causa), None)
+    if fallo:
+        return "fallo_bot", fallo
+    if rechazadas:
+        return "saturado", next((l.causa for l in rechazadas if l.causa), None) or "rechazo sin causa registrada"
+    if respuesta is not None and es_saturado(respuesta):
+        return "saturado", "respuesta con el texto de SATURADO"
+    return None
+
+
+def _marcar_rechazo(r: ResultadoPregunta, tipo: str, causa: str, prefijo: str, sin_tiempo_previos: int) -> None:
+    """Aplica el rechazo de un turno a la fila. «Sin respuesta a tiempo» es saturado la primera
+    vez (se puede repetir) y falla del bot si ya había pasado en un intento anterior."""
+    if causa == CAUSA_SIN_TIEMPO:
+        r.sin_respuesta_a_tiempo = sin_tiempo_previos + 1
+        if sin_tiempo_previos >= 1:
+            veces = "dos veces" if r.sin_respuesta_a_tiempo == 2 else f"{r.sin_respuesta_a_tiempo} veces"
+            marcar_fallo_bot(r, f"{prefijo}{CAUSA_SIN_TIEMPO}, {veces}")
+            return
+    if tipo == "fallo_bot":
+        marcar_fallo_bot(r, prefijo + causa)
+    else:
+        marcar_saturado(r, True)
+        r.causa_saturado = prefijo + causa
+
+
 def preguntar(prep: Preparada, proc: Proceso, corrida_id: str, pausa_s: float,
-              dormir: Callable[[float], None]) -> ResultadoPregunta:
+              dormir: Callable[[float], None], libro: LibroConsumo | None = None,
+              intento: int = 1, sin_tiempo_previos: int = 0) -> ResultadoPregunta:
+    """Una pregunta (con sus turnos previos, en orden y con el mismo usuario).
+
+    Si un turno previo no se atiende (infraestructura, falla de la petición del bot o sin
+    respuesta a tiempo), la conversación se corta ahí (no tiene sentido ni se paga seguir) y la
+    pregunta queda con la causa «turno previo: …». ``sin_tiempo_previos``: cuántos intentos
+    anteriores de esta pregunta quedaron sin respuesta a tiempo."""
     p = prep.pregunta
+
+    def turno(n: int, medido: bool) -> None:
+        if libro is not None:
+            libro.contexto(pregunta=p.id, turno=n, medido=medido, intento=intento)
+
     usuario = f"eval-{corrida_id}-{p.id}-{secrets.token_hex(3)}"
     conversacion = str(uuid.uuid4())
     autorizacion = proc.centinela if p.sesion else None
     bloqueos_antes = (len(proc.guardia_bd.bloqueos), len(proc.guardia_http.bloqueos))
     inicio = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    previas: list = []  # llamadas de los turnos previos: no se miden, pero se pagan
+    previo: tuple[str, str] | None = None  # rechazo en un turno previo
     try:
         # Origen «evaluacion»: el consumo de la corrida queda aparte y no dispara la alerta de
         # producción. Una conversación por pregunta: consumo_llm.conversacion_id es UUID.
         with en_conversacion(conversacion, usuario, ORIGEN_EVALUACION):
-            for turno in prep.turnos:  # mismo usuario y en orden; no se miden
+            for n, texto in enumerate(prep.turnos, start=1):  # mismo usuario y en orden; no se miden
+                turno(n, False)
                 proc.medido.iniciar()
-                proc.orquestador.respond(turno, usuario, autorizacion)
-                proc.medido.tomar()
+                try:
+                    salida_previa = proc.orquestador.respond(texto, usuario, autorizacion)
+                finally:
+                    del_turno = proc.medido.tomar()
+                    previas.extend(del_turno)
+                previo = _rechazo(del_turno, salida_previa.get("answer") or "")
+                if previo:
+                    break
                 dormir(pausa_s)
-            proc.medido.iniciar()
-            t0 = time.monotonic()
-            salida = proc.orquestador.respond(prep.final, usuario, autorizacion)
-            latencia = round(time.monotonic() - t0, 3)
-            llamadas = proc.medido.tomar()
+            if previo is None:
+                turno(len(prep.turnos) + 1, True)
+                proc.medido.iniciar()
+                t0 = time.monotonic()
+                salida = proc.orquestador.respond(prep.final, usuario, autorizacion)
+                latencia = round(time.monotonic() - t0, 3)
+                llamadas = proc.medido.tomar()
     except Exception as exc:  # una falla de infraestructura no es una respuesta del bot
-        proc.medido.tomar()
+        # Lo consumido antes del error se pagó: se conserva (y queda en el libro).
         r = ResultadoPregunta(id=p.id, tipo=p.tipo, respuesta="", error=f"{type(exc).__name__}: {exc}",
-                              provisional=es_provisional(p), costo_usd=None)
+                              provisional=es_provisional(p), falta_insumo=p.falta_insumo)
+        _consumo(r, proc.medido.tomar())
+        r.respuesta_fija = False
     else:
-        fuentes = [s.get("source", "") for s in salida.get("sources") or [] if isinstance(s, dict)]
-        r = evaluar_respuesta(p, salida.get("answer") or "", list(salida.get("tools_used") or []),
-                              fuentes=fuentes, valores=prep.relleno.valores_esperados, url_wiki=url_wiki())
-        r.propuesta_pendiente = bool(salida.get("pending_confirmation"))
-        r.latencia_s = latencia
-        _consumo(r, llamadas)
-        marcar_saturado(r, r.saturado or any(l.saturado for l in llamadas))
+        if previo is not None:
+            # El turno medido no se envió: no hay respuesta que revisar.
+            r = ResultadoPregunta(id=p.id, tipo=p.tipo, respuesta="", provisional=es_provisional(p),
+                                  falta_insumo=p.falta_insumo)
+            _consumo(r, [])
+            r.respuesta_fija = False
+            _marcar_rechazo(r, *previo, PREFIJO_TURNO_PREVIO, sin_tiempo_previos)
+        else:
+            fuentes = [s.get("source", "") for s in salida.get("sources") or [] if isinstance(s, dict)]
+            r = evaluar_respuesta(p, salida.get("answer") or "", list(salida.get("tools_used") or []),
+                                  fuentes=fuentes, valores=prep.relleno.valores_esperados, url_wiki=url_wiki())
+            r.propuesta_pendiente = bool(salida.get("pending_confirmation"))
+            r.latencia_s = latencia
+            _consumo(r, llamadas)
+            final = _rechazo(llamadas, r.respuesta)
+            if final:
+                _marcar_rechazo(r, *final, "", sin_tiempo_previos)
+    _consumo_previo(r, previas)
+    r.intento = intento
+    if not r.sin_respuesta_a_tiempo:
+        r.sin_respuesta_a_tiempo = sin_tiempo_previos
     r.texto_enviado, r.turnos_previos, r.usuario, r.inicio = prep.final, len(prep.turnos), usuario, inicio
     r.sesion = "simulada" if autorizacion else None
     r.escrituras_bloqueadas = (proc.guardia_bd.bloqueos[bloqueos_antes[0]:]
@@ -208,21 +349,34 @@ def preguntar(prep: Preparada, proc: Proceso, corrida_id: str, pausa_s: float,
 
 
 def _consumo(r: ResultadoPregunta, llamadas) -> None:
-    from dataclasses import asdict
-
     r.llamadas = [asdict(l) for l in llamadas]
     r.llamadas_llm = len(llamadas)
     r.respuesta_fija = not llamadas
     r.tokens_entrada = sum(l.tokens_entrada for l in llamadas)
     r.tokens_salida = sum(l.tokens_salida for l in llamadas)
     r.tokens_total = r.tokens_entrada + r.tokens_salida
-    costos = [l.costo_usd for l in llamadas if not l.saturado]
+    # Sin precio → None. Una llamada con consumo perdido no se suma (no se conoce) y se marca aparte.
+    costos = [l.costo_usd for l in llamadas if not l.saturado and not l.consumo_perdido]
     r.costo_usd = None if any(c is None for c in costos) else round(sum(costos), 8)
     r.tokens_estimados = any(l.estimado for l in llamadas)
     r.sin_usage = any(l.sin_usage for l in llamadas)
     r.latencia_llm_s = round(sum(l.latencia_s for l in llamadas), 3)
     r.proveedores = sorted({l.proveedor for l in llamadas if l.proveedor})
     r.modelos = sorted({l.modelo for l in llamadas if l.modelo})
+    r.consumo_perdido = any(l.consumo_perdido for l in llamadas)
+
+
+def _consumo_previo(r: ResultadoPregunta, llamadas) -> None:
+    """Consumo de los turnos previos (va al total del bot, no a la métrica de la pregunta)."""
+    r.llamadas_llm_previas = len(llamadas)
+    r.tokens_entrada_previos = sum(l.tokens_entrada for l in llamadas)
+    r.tokens_salida_previos = sum(l.tokens_salida for l in llamadas)
+    costos = [l.costo_usd for l in llamadas if not l.saturado and not l.consumo_perdido]
+    r.costo_previo_usd = None if any(c is None for c in costos) else round(sum(costos), 8)
+    clases = [cobro_de_llamada(asdict(l)) for l in llamadas]
+    r.llamadas_rechazadas_previas = clases.count(COBRO_RECHAZADA)
+    r.llamadas_consumo_desconocido_previas = clases.count(COBRO_DESCONOCIDO)
+    r.consumo_perdido = r.consumo_perdido or any(l.consumo_perdido for l in llamadas)
 
 
 def _leer_prompt(ruta: Path | None) -> str | None:
@@ -231,19 +385,41 @@ def _leer_prompt(ruta: Path | None) -> str | None:
     try:
         texto = Path(ruta).read_text(encoding="utf-8").strip()
     except OSError as exc:
-        raise EntornoInvalido([f"--prompt: no se pudo leer {ruta}: {exc}"]) from exc
+        raise EntornoInvalido([f"--prompt: no se pudo leer {ruta}: {motivo_error_so(exc)}"]) from exc
     if not texto:
         raise EntornoInvalido([f"--prompt: {ruta} está vacío"])
     return texto
 
 
+REPO = Path(__file__).resolve().parent.parent
+
+
+def estado_git(carpeta: Path = REPO, correr: Callable[..., Any] = subprocess.run) -> dict[str, Any] | None:
+    """``{"commit", "sucio"}`` del código con el que se corre, o None si no hay git (p. ej. dentro
+    de Docker sin la carpeta .git). Solo lee: ``--no-optional-locks`` evita que ``git status``
+    toque el índice."""
+    try:
+        commit = correr(["git", "-C", str(carpeta), "rev-parse", "HEAD"], capture_output=True, text=True,
+                        timeout=10, check=True).stdout.strip()
+        cambios = correr(["git", "--no-optional-locks", "-C", str(carpeta), "status", "--porcelain"],
+                         capture_output=True, text=True, timeout=10, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if not re.fullmatch(r"[0-9a-f]{40,64}", commit):
+        return None
+    return {"commit": commit, "sucio": bool(cambios.strip())}
+
+
 def _configuracion(op: Opciones, texto_prompt: str | None, registro: dict[str, Any]) -> dict[str, Any]:
-    """Qué se midió: prompt (solo su huella y ruta, no el texto), top_k y modelo. Sin
-    inyecciones es la línea base v0: el prompt, el top_k y el modelo de producción."""
+    """Qué se midió: prompt (solo su huella y ruta, no el texto), top_k, parecido mínimo y modelo;
+    además lo que debe ser igual entre repeticiones: auxiliares del chequeo, herramientas del
+    registro, huella del corpus, tabla de precios y versión del código. Sin inyecciones es la
+    línea base A0: el prompt, el top_k y el modelo de producción."""
     from app.config import settings
     from app.domain.services.agent_orchestrator import SYSTEM_PROMPT
 
     efectivo = texto_prompt or SYSTEM_PROMPT
+    corpus = registro.get("corpus") or {}
     return {
         "prompt_origen": "archivo" if texto_prompt else "produccion",
         "prompt_ruta": str(op.prompt) if op.prompt else None,
@@ -252,8 +428,46 @@ def _configuracion(op: Opciones, texto_prompt: str | None, registro: dict[str, A
         "top_k_inyectado": op.top_k,
         "modelo": (registro.get("llm") or {}).get("modelo"),
         "modelo_inyectado": op.modelo,
+        "min_score": settings.retrieval_min_score,
+        "herramientas_auxiliares": registro.get("herramientas_auxiliares"),
+        "herramientas_registro": (registro.get("mcp") or {}).get("herramientas_registro"),
+        "corpus_sha256": corpus.get("sha256"),
+        "corpus_fragmentos": corpus.get("por_coleccion"),
+        "precios": {k: list(v) for k, v in sorted(settings.precios_llm.items())},
+        "precios_fecha": os.environ.get("PRECIOS_LLM_FECHA") or None,
+        "git": estado_git(),
         "origen_consumo": ORIGEN_EVALUACION,
     }
+
+
+def precios_sin_fecha(fecha: str | None) -> bool:
+    """PRECIOS_LLM_FECHA vacía o sin completar: no queda el día en que se consultó el precio."""
+    return not (fecha or "").strip() or (fecha or "").strip().upper() == "COMPLETAR"
+
+
+def avisos_corrida(resultados: list[dict[str, Any]], configuracion: dict[str, Any]) -> list[str]:
+    """Avisos de la corrida (van a ``corrida.json`` → ``avisos`` y a la consola).
+
+    - PRECIOS_LLM_FECHA vacía o sin completar: el costo no dice de qué día es el precio.
+    - Más del 20 % de las filas (y al menos 2) con la misma falla del bot: casi siempre es un
+      problema de configuración o del proveedor, no del bot; conviene revisarlo antes de juzgar."""
+    avisos: list[str] = []
+    fecha = configuracion.get("precios_fecha")
+    if precios_sin_fecha(fecha):
+        estado = "vacía" if not (fecha or "").strip() else "sin completar (dice COMPLETAR)"
+        avisos.append(f"PRECIOS_LLM_FECHA está {estado}: el costo no dice de qué día es el precio del modelo. "
+                      "Anota en ~/colflux-eval/eval.env el día en que consultaste el precio (AAAA-MM-DD).")
+    cuenta: dict[str, int] = {}
+    for r in resultados:
+        if r.get("fallo_bot"):
+            causa = str(r["fallo_bot"]).removeprefix(PREFIJO_TURNO_PREVIO)
+            cuenta[causa] = cuenta.get(causa, 0) + 1
+    for causa, n in sorted(cuenta.items(), key=lambda x: -x[1]):
+        if n >= 2 and n > FRACCION_FALLO_REPETIDO * len(resultados):
+            avisos.append(f"{n} de {len(resultados)} preguntas ({_pct(n, len(resultados))}) fallaron con la misma "
+                          f"causa («{causa}»): suele ser un problema de configuración o del proveedor, no del "
+                          "bot. Revísalo antes de juzgar.")
+    return avisos
 
 
 def _compatible(anterior: dict[str, Any], actual: dict[str, Any]) -> list[str]:
@@ -267,10 +481,31 @@ def _compatible(anterior: dict[str, Any], actual: dict[str, Any]) -> list[str]:
               ("entorno", "embeddings", "dimension"), ("corrida", "banco", "sha256"), ("copia_api", "sha256"),
               ("entorno", "sesion")]
     cambios = [".".join(c) for c in claves if toma(anterior, *c) != toma(actual, *c)]
-    if anterior.get("configuracion") is not None:  # las corridas v0 viejas no la traen
-        cambios += [f"configuracion.{k}" for k in ("prompt_sha256", "top_k", "modelo")
-                    if anterior["configuracion"].get(k) != actual["configuracion"].get(k)]
+    if anterior.get("configuracion") is not None:  # las corridas viejas no la traen
+        conf_ant = anterior["configuracion"]
+        cambios += [f"configuracion.{k}" for k in ("prompt_sha256", "top_k", "modelo", "min_score",
+                                                    "herramientas_auxiliares", "corpus_sha256", "precios")
+                    if k in conf_ant and conf_ant.get(k) != actual["configuracion"].get(k)]
     return cambios
+
+
+def _intentos_previos(avance: Path, ruta_libro: Path) -> dict[str, int]:
+    """Cuántas veces se preguntó ya cada id en esta carpeta: las terminadas (avance) y las que
+    solo dejaron llamadas en el libro (interrumpidas a mitad)."""
+    intentos: dict[str, int] = {}
+    if avance.is_file():
+        for linea in avance.read_text(encoding="utf-8").splitlines():
+            try:
+                id_ = json.loads(linea).get("id")
+            except (ValueError, AttributeError):
+                continue
+            if id_:
+                intentos[id_] = intentos.get(id_, 0) + 1
+    for linea in leer_libro(ruta_libro):
+        id_, n = linea.get("pregunta"), linea.get("intento")
+        if id_ and isinstance(n, int):
+            intentos[id_] = max(intentos.get(id_, 0), n)
+    return intentos
 
 
 def _escribir(carpeta: Path, documento: dict[str, Any], redactor: Redactor) -> dict[str, Any]:
@@ -287,6 +522,9 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
     Lanza ``EntornoInvalido`` si falta una fuente, antes de la primera pregunta."""
     if op.reanudar:
         carpeta = Path(op.reanudar)
+        if not (carpeta / ARCHIVO_CORRIDA).is_file():
+            raise EntornoInvalido([f"no se puede reanudar: {carpeta} no tiene {ARCHIVO_CORRIDA}. Pasa la carpeta de "
+                                   "la corrida (evaluacion/resultados/<corrida>)"])
         anterior = json.loads((carpeta / ARCHIVO_CORRIDA).read_text(encoding="utf-8"))
         previas = anterior.get("corrida", {})
         corrida_id = previas["id"]
@@ -295,6 +533,7 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
             op.copia_api = Path(anterior["copia_api"]["ruta"])
         op.sesion = anterior.get("entorno", {}).get("sesion", op.sesion)
         op.solo = op.solo or (previas.get("opciones") or {}).get("solo")
+        op.sin_precio = op.sin_precio or bool((previas.get("opciones") or {}).get("sin_precio"))
         conf = anterior.get("configuracion") or {}
         op.prompt = op.prompt or (Path(conf["prompt_ruta"]) if conf.get("prompt_ruta") else None)
         op.top_k = op.top_k if op.top_k is not None else conf.get("top_k_inyectado")
@@ -302,23 +541,39 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
     else:
         anterior = None
         corrida_id = op.corrida or datetime.now().strftime("%Y%m%d-%H%M%S")
-        if not re.fullmatch(r"[\w.-]+", corrida_id):
-            raise ValueError("el id de la corrida solo admite letras, números, «.», «-» y «_»")
-        carpeta = Path(op.salida) / corrida_id
+        if not ID_CORRIDA.fullmatch(corrida_id):
+            raise EntornoInvalido(["--corrida: el id debe empezar por una letra o un número y solo admite letras, "
+                                   "números, «.», «-» y «_» (p. ej. A0-r1)"])
+        try:
+            salida = validar_salida(op.salida, que="la corrida")
+        except ErrorCaptura as exc:
+            raise EntornoInvalido([f"--salida: {exc}"]) from exc
+        carpeta = salida / corrida_id
+        # Segunda barrera: la carpeta de la corrida queda dentro de la salida (nunca la salida misma
+        # ni una carpeta de afuera), aunque el patrón del id cambie algún día.
+        if carpeta.resolve().parent != salida.resolve():
+            raise EntornoInvalido([f"--corrida: «{corrida_id}» saldría de la carpeta de resultados {salida}"])
         if (carpeta / ARCHIVO_CORRIDA).exists():
             raise EntornoInvalido([f"la corrida {corrida_id} ya existe en {carpeta}: usa --reanudar {carpeta} "
                                    "o otro --corrida"])
     if op.sesion not in ("simulada", "ninguna"):
-        raise ValueError("--sesion debe ser «simulada» o «ninguna»")
+        raise EntornoInvalido(["--sesion debe ser «simulada» o «ninguna»"])
 
     try:
         banco: Banco = cargar_banco(op.banco)
-    except (ErrorBanco, OSError) as exc:
+    except OSError as exc:
+        raise EntornoInvalido([f"falta un banco válido en {op.banco}: no se pudo leer"
+                               f"{' ' + str(exc.filename) if exc.filename else ''}: {motivo_error_so(exc)}"]) from exc
+    except ErrorBanco as exc:
         raise EntornoInvalido([f"falta un banco válido en {op.banco}: {exc}"]) from exc
     try:
         copia = cargar_copia(op.copia_api) if op.copia_api else None
     except ErrorCopia as exc:
         raise EntornoInvalido([str(exc)]) from exc
+    # Antes de armar nada ni de la primera pregunta: un banco roto no gasta ni deja carpeta.
+    errores = revisar_banco(banco, copia, op.solo)
+    if errores:
+        raise ErroresBanco(errores, reanudando=bool(op.reanudar))
     anexos = resolver_anexos()
     simulada = op.sesion == "simulada"
     sesiones = {"reportador"} if simulada else set()
@@ -334,7 +589,7 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
                                                      *(["sesion_reportador"] if simulada else [])})
         elegidas = [p for p in candidatas.ejecutar if not op.solo or p.id in op.solo]
         entorno = verificar(elegidas, sesion_simulada=simulada, registro_herramientas=proc.registro,
-                            anexos=anexos, obtener_indice=obtener_indice)
+                            anexos=anexos, obtener_indice=obtener_indice, exigir_precio=not op.sin_precio)
         sel = seleccionar(banco, anexos=anexos, sesiones_disponibles=entorno.sesiones,
                           piezas_disponibles=entorno.piezas)
         if op.solo:
@@ -348,7 +603,7 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
             "fin": None,
             "banco": {"ruta": str(op.banco), "sha256": sha256_banco(op.banco), "preguntas": len(banco.preguntas)},
             "opciones": {"pausa_s": op.pausa_s, "sesion": op.sesion, "solo": op.solo,
-                         "max_preguntas": op.max_preguntas},
+                         "max_preguntas": op.max_preguntas, "sin_precio": op.sin_precio},
             "reanudaciones": (anterior or {}).get("corrida", {}).get("reanudaciones", -1) + 1,
         }
         cabecera = {"esquema": ESQUEMA, "corrida": corrida, "entorno": entorno.registro,
@@ -363,18 +618,29 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
                 raise EntornoInvalido([f"la corrida {corrida_id} no se puede reanudar: cambió {', '.join(cambios)}"])
         carpeta.mkdir(parents=True, exist_ok=True)
         avance = carpeta / ARCHIVO_AVANCE
-        hechos = leer_avance(avance)
-        if op.repetir_saturadas:
-            hechos = {k: v for k, v in hechos.items() if not v.get("saturado")}
+        todos = leer_avance(avance)
+        hechos = dict(todos)
+        if op.repetir_saturadas:  # SATURADO y fallas técnicas; lo que pagaron sigue en el libro
+            hechos = {k: v for k, v in hechos.items() if not v.get("saturado") and not v.get("error")}
         ids_vigentes = {pr.pregunta.id for pr in preparadas}
+        libro = LibroConsumo(carpeta / ARCHIVO_CONSUMO_BOT, componente="bot", corrida=corrida_id)
+        causas: list[str | None] = []  # causas de las llamadas de la pregunta en curso
+
+        def anotar(llamada) -> None:
+            libro.anotar(llamada)
+            causas.append(llamada.causa)
+
+        proc.medido.al_anotar = anotar
+        intentos = _intentos_previos(avance, carpeta / ARCHIVO_CONSUMO_BOT)
 
         def documento() -> dict[str, Any]:
             resultados = [hechos[pr.pregunta.id] for pr in preparadas if pr.pregunta.id in hechos]
-            doc = {**cabecera, **resumen_corrida(banco, sel, resultados)}
+            doc = {**cabecera, **resumen_corrida(banco, sel, resultados, leer_libro(libro.ruta))}
             doc["proveedores_observados"] = sorted({x for r in resultados for x in r.get("proveedores") or []})
             doc["modelos_observados"] = sorted({x for r in resultados for x in r.get("modelos") or []})
             doc["llamadas_backend_en_proceso"] = len(proc.guardia_http.llamadas_backend)
             doc["escrituras_bloqueadas"] = proc.guardia_bd.bloqueos + proc.guardia_http.bloqueos
+            doc["avisos"] = avisos_corrida(resultados, cabecera["configuracion"])
             return doc
 
         pendientes = [pr for pr in preparadas if pr.pregunta.id not in hechos]
@@ -383,11 +649,24 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
         _escribir(carpeta, documento(), redactor)
         try:
             for i, prep in enumerate(pendientes):
-                r = preguntar(prep, proc, corrida_id, op.pausa_s, dormir)
+                id_ = prep.pregunta.id
+                intentos[id_] = intentos.get(id_, 0) + 1
+                causas.clear()
+                r = preguntar(prep, proc, corrida_id, op.pausa_s, dormir, libro, intentos[id_],
+                              int((todos.get(id_) or {}).get("sin_respuesta_a_tiempo") or 0))
                 fila = redactor.datos(r.como_dict())
                 with avance.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(fila, ensure_ascii=False) + "\n")
-                hechos[r.id] = fila
+                hechos[r.id] = todos[r.id] = fila
+                detiene = next((c for c in map(codigo_http, causas) if c in HTTP_DETIENE), None)
+                if detiene is not None:
+                    llave = f"{(cabecera['entorno'].get('llm') or {}).get('proveedor') or 'cerebras'}".upper()
+                    motivo = _DETENCION[detiene].format(llave=f"{llave}_API_KEY")
+                    corrida["estado"] = "detenida"
+                    corrida["fin"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                    corrida["detencion"] = {"codigo_http": detiene, "pregunta": r.id, "motivo": motivo}
+                    _escribir(carpeta, documento(), redactor)
+                    raise CorridaDetenida(motivo, carpeta)
                 _escribir(carpeta, documento(), redactor)
                 if al_terminar:
                     al_terminar(r)
@@ -406,19 +685,44 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
     return doc
 
 
+AYUDA = """Corre el banco de preguntas contra el bot actual, dentro del proceso, y guarda la corrida.
+
+Primera vez (una corrida por repetición, cambiando solo --corrida):
+    python -m evaluacion.ejecutar --banco evaluacion/banco/ \\
+        --copia-api ~/colflux-eval/datos/copia_api.json --sesion simulada --pausa 3 --corrida A0-r1
+
+Seguir una corrida interrumpida (no repite las preguntas hechas):
+    python -m evaluacion.ejecutar --reanudar evaluacion/resultados/<corrida>
+
+Repetir las SATURADO y las de falla técnica (lo pagado queda en consumo_bot.jsonl):
+    python -m evaluacion.ejecutar --reanudar evaluacion/resultados/<corrida> --repetir-saturadas
+
+Antes de la primera pregunta revisa el banco contra la copia y verifica el entorno; si algo
+falla, termina sin gastar.
+Código de salida: 0 bien; 1 errores del banco (una referencia a la copia que no resuelve o un
+marcador sin valor: corrígelo y vuelve a correr); 2 no se pudo correr o el proveedor la detuvo
+(llave, crédito, permiso o modelo); 130 interrumpida.
+Guía completa: evaluacion/GUIA_CORRIDA.txt.
+"""
+
+
 def _opciones(argv: list[str] | None) -> Opciones:
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = argparse.ArgumentParser(prog="python -m evaluacion.ejecutar", description=AYUDA,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--banco", type=Path, default=Path(os.environ.get("EVAL_BANCO") or CARPETA_BANCO),
                         help="YAML del banco o carpeta con los YAML (por defecto evaluacion/banco/)")
     parser.add_argument("--copia-api", type=Path, default=os.environ.get("EVAL_COPIA_API") or None,
-                        help="copia local de los GET de la API pública (con su sha256)")
+                        help="copia local de los GET de la API pública, la que dejó evaluacion.capturar_api "
+                             "(p. ej. ~/colflux-eval/datos/copia_api.json; en Docker /datos/copia_api.json)")
     parser.add_argument("--sesion", choices=("simulada", "ninguna"), default=os.environ.get("EVAL_SESION", "ninguna"),
                         help="simulada: las preguntas con sesión van con un reportador simulado en el proceso")
     parser.add_argument("--pausa", type=float, default=float(os.environ.get("EVAL_PAUSA_S", "2")),
                         help="segundos entre mensajes (por defecto 2; EVAL_PAUSA_S)")
-    parser.add_argument("--salida", type=Path, default=RESULTADOS)
-    parser.add_argument("--corrida", help="id de la corrida (por defecto, la fecha y hora)")
-    parser.add_argument("--reanudar", type=Path, help="carpeta de una corrida interrumpida")
+    parser.add_argument("--salida", type=Path, default=RESULTADOS,
+                        help="carpeta donde se crea la carpeta de la corrida (por defecto evaluacion/resultados/, "
+                             "que git ignora; fuera de ella, solo rutas fuera del repositorio)")
+    parser.add_argument("--corrida", help="id de la corrida, p. ej. A0-2026-12-r1 (por defecto, la fecha y hora)")
+    parser.add_argument("--reanudar", type=Path, help="carpeta de una corrida interrumpida o parcial")
     parser.add_argument("--solo", help="ids separados por comas (subconjunto)")
     parser.add_argument("--max", type=int, dest="max_preguntas", help="como mucho N preguntas en esta pasada")
     parser.add_argument("--prompt", type=Path, help="archivo de texto con el prompt de sistema de la corrida "
@@ -426,13 +730,186 @@ def _opciones(argv: list[str] | None) -> Opciones:
     parser.add_argument("--top-k", type=int, help="fragmentos del RAG por consulta (por defecto RETRIEVAL_TOP_K)")
     parser.add_argument("--modelo", help="modelo del proveedor de LLM_PROVIDER para esta corrida (por defecto el .env)")
     parser.add_argument("--repetir-saturadas", action="store_true",
-                        help="al reanudar, vuelve a preguntar las que quedaron SATURADO")
+                        help="con --reanudar, vuelve a preguntar las que quedaron SATURADO (incluidas las sin "
+                             "respuesta a tiempo) y las de falla técnica (error); lo pagado por el intento "
+                             "anterior queda en consumo_bot.jsonl. Si una vuelve a quedar sin respuesta a "
+                             "tiempo, cuenta como falla del bot")
+    parser.add_argument("--sin-precio", action="store_true",
+                        help="corre aunque el modelo no tenga precio en PRECIOS_LLM (el costo queda incompleto)")
     a = parser.parse_args(argv)
     return Opciones(banco=a.banco, salida=a.salida, copia_api=a.copia_api, sesion=a.sesion, pausa_s=a.pausa,
                     corrida=a.corrida, reanudar=a.reanudar,
                     solo=[x.strip() for x in a.solo.split(",") if x.strip()] if a.solo else None,
-                    max_preguntas=a.max_preguntas, repetir_saturadas=a.repetir_saturadas,
+                    max_preguntas=a.max_preguntas, repetir_saturadas=a.repetir_saturadas, sin_precio=a.sin_precio,
                     prompt=a.prompt, top_k=a.top_k, modelo=a.modelo)
+
+
+def _num(n: float | int | None, decimales: int = 0) -> str:
+    """Número con formato colombiano: punto de miles y coma decimal."""
+    if n is None:
+        return "sin datos"
+    texto = f"{n:,.{decimales}f}"
+    return texto.replace(",", "\x00").replace(".", ",").replace("\x00", ".")
+
+
+def _usd(valor: float | None) -> str:
+    """Dinero con el mismo formato del informe: 2 decimales desde USD 0,10; por debajo, hasta 3
+    cifras significativas (sin ceros sobrantes, con al menos 2 decimales); cero es «USD 0,00»."""
+    if valor is None:
+        return "sin dato"
+    if valor == 0:
+        return "USD 0,00"
+    if abs(valor) >= 0.1:
+        return f"USD {_num(valor, 2)}"
+    decimales = max(2, 2 - math.floor(math.log10(abs(valor))))
+    texto = f"{valor:.{decimales}f}".rstrip("0")
+    if len(texto.split(".")[1]) < 2:
+        texto = f"{valor:.2f}"
+    return "USD " + texto.replace(".", ",")
+
+
+def _pct(parte: int, total: int) -> str:
+    return f"{_num(100 * parte / total, 1)} %" if total else "sin datos"
+
+
+def _segundos(s: float | None) -> str:
+    return "sin datos" if s is None else f"{_num(s, 1)} s"
+
+
+# Docker monta ~/colflux-eval/datos en /datos: los pasos que siguen corren fuera de Docker.
+_DATOS_DOCKER, _DATOS_FUERA = "/datos/", "~/colflux-eval/datos/"
+
+
+def ruta_para_mostrar(ruta: str | Path) -> str:
+    """La carpeta de la corrida relativa al repositorio (sirve igual dentro y fuera de Docker), y
+    la copia de /datos/ con su ruta fuera de Docker."""
+    texto = str(ruta)
+    if texto.startswith(_DATOS_DOCKER):
+        return _DATOS_FUERA + texto[len(_DATOS_DOCKER):]
+    try:
+        return str(Path(ruta).resolve().relative_to(REPO))
+    except ValueError:
+        return texto
+
+
+def _ids(ids, causas: dict[str, Any] | None = None) -> str:
+    if causas is None:
+        return ", ".join(ids)
+    return ", ".join(f"{i} ({causas.get(i) or 'sin causa'})" for i in ids)
+
+
+def _llamadas(n: int, clase: str) -> str:
+    """«1 llamada cobrada», «3 llamadas rechazadas»."""
+    return f"{_num(n)} {'llamada' if n == 1 else 'llamadas'} {clase if n == 1 else clase + 's'}"
+
+
+def _preguntas(n: int) -> str:
+    return f"{_num(n)} {'pregunta' if n == 1 else 'preguntas'}"
+
+
+def lineas_errores_banco(errores: list[dict[str, str]]) -> str:
+    """Una línea por pregunta con error del banco: «    - B99: <motivo>»."""
+    return "\n".join(f"    - {x['id']}: {x['motivo']}" for x in errores)
+
+
+def mensaje_errores_banco(exc: ErroresBanco) -> str:
+    """Lo que se muestra cuando el banco tiene errores y la corrida no empieza (código 1)."""
+    n = len(exc.errores)
+    otra = (" con otro --corrida (la corrida que reanudabas era de otro banco: no se puede seguir)"
+            if exc.reanudando else " (el mismo comando: no quedó carpeta de corrida)")
+    return (f"ATENCIÓN: {_num(n)} {'pregunta NO puede correr' if n == 1 else 'preguntas NO pueden correr'} "
+            "por un error del banco (no es falta de insumo). La corrida no empezó y no se gastó nada:\n"
+            f"{lineas_errores_banco(exc.errores)}\n"
+            f"Siguiente paso: corrige en el banco (o en la copia) las preguntas de arriba y vuelve a correr{otra}.")
+
+
+def imprimir_resumen(doc: dict[str, Any], copia_api: Path | None = None) -> None:
+    """Lo que la persona ve al terminar: qué se midió, cómo salió, cuánto costó y qué sigue."""
+    carpeta = ruta_para_mostrar(doc["_carpeta"])
+    g, t, conf, llm = doc["global"], doc["totales_bot"], doc["configuracion"], doc["entorno"]["llm"]
+    estado = {"completa": "completa", "parcial": "parcial: faltan preguntas"}.get(doc["corrida"]["estado"],
+                                                                                  doc["corrida"]["estado"])
+    print(f"Corrida {doc['corrida']['id']} ({estado}): {carpeta}")
+    prompt = "de producción" if conf["prompt_origen"] == "produccion" else f"del archivo {conf['prompt_ruta']}"
+    print(f"  Bot: {llm['proveedor']} · modelo {llm['modelo']} · prompt {prompt} ({conf['prompt_sha256'][:8]}) · "
+          f"{conf['top_k']} fragmentos del RAG · parecido mínimo {_num(conf.get('min_score'), 2)}")
+    print(f"  Preguntas que corrieron: {_num(doc['ejecutadas'])} · chequeo automático: {_num(g['enrutamiento_ok'])} "
+          f"de {_num(g['con_chequeo'])} bien ({_pct(g['enrutamiento_ok'], g['con_chequeo'])}; la calificación "
+          "final la da el juez)")
+    print(f"  Tiempo de respuesta: mediana {_segundos(g['latencia_p50_s'])} · el 95 % en menos de "
+          f"{_segundos(g['latencia_p95_s'])}")
+    if doc["saturados"]:
+        print(f"  SATURADO (el proveedor no atendió o no respondió a tiempo; fuera de la precisión): "
+              f"{_preguntas(len(doc['saturados']))} — {_ids(doc['saturados'], doc.get('causas_saturado') or {})}")
+    if doc.get("fallos_bot"):
+        print(f"  Respuestas fallidas del bot (el proveedor rechazó su petición o no respondió a tiempo dos "
+              f"veces; cuentan como incorrectas): {_preguntas(len(doc['fallos_bot']))} — "
+              f"{_ids(doc['fallos_bot'], doc['fallos_bot'])}")
+    if doc["errores"]:
+        print(f"  Falla técnica (la pregunta no terminó; fuera de la precisión): {_preguntas(len(doc['errores']))} — "
+              f"{_ids(doc['errores'])}")
+    if doc["provisionales"]["ids"]:
+        print(f"  En prueba (aparte, fuera de la precisión): {_ids(doc['provisionales']['ids'])}")
+    pagado = t.get("pagado") or {}
+    # Llamadas pagadas = solo las cobradas (las que cuadran con los tokens); las rechazadas sin
+    # cobro y las de consumo desconocido van aparte.
+    cobradas = pagado.get("llamadas_cobradas", pagado.get("llamadas", t["llamadas_llm"]))
+    rechazadas = pagado.get("llamadas_rechazadas") or 0
+    proveedor = str(llm.get("proveedor") or "proveedor").capitalize()
+    print(f"  Costo pagado del bot: {_usd(pagado.get('costo_usd', t['costo_usd']))} (el que cuenta; contrástalo "
+          f"con el panel de {proveedor})")
+    print(f"  Detalle: preguntas medidas {_usd(g['costo_usd'])} · todo lo que corrió (con turnos previos, "
+          f"en prueba y falta de insumo) {_usd(t['costo_usd'])} · lo pagado suma además reintentos e "
+          f"interrumpidas ({ARCHIVO_CONSUMO_BOT}): {_llamadas(cobradas, 'cobrada')} al modelo, "
+          f"{_num(pagado.get('tokens_entrada', t['tokens_entrada']))} tokens de entrada y "
+          f"{_num(pagado.get('tokens_salida', t['tokens_salida']))} de salida"
+          + (f"; además, {_llamadas(rechazadas, 'rechazada')} por el proveedor sin cobro" if rechazadas else "")
+          + ".")
+    if t["costo_incompleto"] or pagado.get("costo_incompleto"):
+        print("  Aviso: el costo está incompleto porque el modelo no tiene precio en PRECIOS_LLM.")
+    perdidas = (pagado.get("llamadas_consumo_desconocido", pagado.get("consumo_perdido"))
+                or len(t["consumo_perdido"]))
+    if perdidas:
+        print(f"  Aviso: no se conoce el consumo de {_num(perdidas)} {'llamada' if perdidas == 1 else 'llamadas'} "
+              "(sin respuesta a tiempo, cortadas o con error) que pudieron cobrarse; el costo pagado puede ser "
+              f"mayor: contrástalo con el panel de {proveedor}.")
+    for aviso in doc.get("avisos") or []:
+        print(f"  Aviso: {aviso}")
+    manuales = set(doc["omitidas_por_pieza"].get("telegram_grupo", []))
+    falta = [x for x in doc["falta_insumo"] if x["id"] not in manuales]
+    if falta:
+        print("  Falta de insumo (aparte, fuera de la precisión): " + ", ".join(
+            f"{x['id']} ({'corrió' if x['corrio'] else 'no corrió'})" for x in falta))
+    if manuales:
+        print(f"  Pruebas manuales (grupos de Telegram, no se ejecutan): {', '.join(sorted(manuales))}")
+    if doc.get("errores_banco"):
+        n = len(doc["errores_banco"])
+        print(f"\n  ATENCIÓN: {_num(n)} {'pregunta NO corrió' if n == 1 else 'preguntas NO corrieron'} por un "
+              "error del banco (no es falta de insumo). Estos números no sirven todavía:")
+        print(lineas_errores_banco(doc["errores_banco"]))
+    print("\nSiguiente paso:")
+    pasos: list[tuple[str, str | None]] = []
+    if doc.get("errores_banco"):
+        # Con el banco corregido cambia su huella: la corrida no se puede reanudar, se repite.
+        pasos.append(("Corrige en el banco (o en la copia) las preguntas de arriba y vuelve a correr con otro "
+                      "--corrida. No juzgues esta corrida.", None))
+    else:
+        if doc["corrida"]["estado"] != "completa":
+            pasos.append(("Termina las preguntas que faltan (no repite las hechas), en el mismo entorno en que "
+                          "corriste esta:", f"python -m evaluacion.ejecutar --reanudar {carpeta}"))
+        if doc["saturados"] or doc["errores"]:
+            pasos.append(("Si el proveedor ya se recuperó, repite las SATURADO y las de falla técnica antes de "
+                          "juzgar (lo pagado queda en el libro):",
+                          f"python -m evaluacion.ejecutar --reanudar {carpeta} --repetir-saturadas"))
+        if doc.get("copia_api"):
+            copia = ruta_para_mostrar(copia_api or doc["copia_api"]["ruta"])
+            pasos.append(("Si es la última repetición, comprueba que los datos de la API no cambiaron "
+                          "(fuera de Docker):",
+                          f".venv/bin/python -m evaluacion.verificar_copia --copia {copia} --corrida {carpeta}"))
+        pasos.append(("Califica las respuestas con el juez (gasta crédito: hazlo con permiso):",
+                      f"( . ~/colflux-eval/juez.env && .venv/bin/python -m evaluacion.juez --judge {carpeta} )"))
+    for n, (texto, comando) in enumerate(pasos, start=1):
+        print(f"  {n}. {texto}" + (f"\n     {comando}" if comando else ""))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -442,25 +919,24 @@ def main(argv: list[str] | None = None) -> int:
     except EntornoInvalido as exc:
         print(exc, file=sys.stderr)
         return 2
+    except ErroresBanco as exc:
+        print(mensaje_errores_banco(exc), file=sys.stderr)
+        return 1
+    except CorridaDetenida as exc:
+        print(f"\nNo se pudo seguir con la evaluación: {exc}. La corrida se paró para no seguir gastando "
+              f"(lo pagado quedó en {ARCHIVO_CONSUMO_BOT}). Cuando lo corrijas, sigue sin repetir lo hecho:\n"
+              f"  python -m evaluacion.ejecutar --reanudar {ruta_para_mostrar(exc.carpeta)} --repetir-saturadas",
+              file=sys.stderr)
+        return 2
     except CorridaInterrumpida as exc:
-        print(f"\nCorrida interrumpida. Para seguir sin repetir preguntas:\n"
-              f"  python -m evaluacion.ejecutar --reanudar {exc}", file=sys.stderr)
+        print(f"\nCorrida interrumpida. Lo ya pagado quedó en {ARCHIVO_CONSUMO_BOT}. Para seguir sin repetir "
+              f"preguntas:\n  python -m evaluacion.ejecutar --reanudar {ruta_para_mostrar(str(exc))}", file=sys.stderr)
         return 130
-    g = doc["global"]
-    print(f"Corrida {doc['corrida']['id']} ({doc['corrida']['estado']}): {doc['_carpeta']}")
-    print(f"  Proveedor {doc['entorno']['llm']['proveedor']} · modelo {doc['entorno']['llm']['modelo']}")
-    conf = doc["configuracion"]
-    print(f"  Prompt {conf['prompt_origen']} ({conf['prompt_sha256'][:8]}) · top_k {conf['top_k']}")
-    print(f"  Ejecutadas {doc['ejecutadas']} · precisión de enrutamiento {g['precision_enrutamiento']} "
-          f"({g['enrutamiento_ok']}/{g['con_chequeo']}) · rechazos falsos {g['rechazos_falsos']}/{g['base_rechazo']}")
-    print(f"  Tokens {g['tokens_total']} · costo USD {g['costo_usd']}{' (incompleto)' if g['costo_incompleto'] else ''}"
-          f" · latencia p50 {g['latencia_p50_s']} s, p95 {g['latencia_p95_s']} s")
-    print(f"  SATURADO {len(doc['saturados'])} · errores {len(doc['errores'])} · omitidas "
-          f"{sum(len(v) for v in doc['omitidas_por_pieza'].values())} · provisionales {doc['provisionales']['ids']}")
-    manuales = doc["omitidas_por_pieza"].get("telegram_grupo", [])
-    if manuales:
-        print(f"  Pruebas manuales (grupos de Telegram, no se ejecutan): {', '.join(manuales)}")
-    return 0
+    except OSError as exc:
+        print(mensaje_error_so(exc, "Revisa que la ruta exista y que tu usuario pueda escribir en ella (o usa --salida con otra carpeta)."), file=sys.stderr)
+        return 2
+    imprimir_resumen(doc, op.copia_api)
+    return 1 if doc.get("errores_banco") else 0
 
 
 if __name__ == "__main__":

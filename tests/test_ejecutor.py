@@ -59,6 +59,16 @@ SITIOS = {"type": "FeatureCollection", "features": [
                     "departamento": "Caldas"}},
 ]}
 
+# Una pregunta con una referencia que no resuelve con la copia de prueba (error del banco).
+B99 = """
+  - id: B99
+    tipo: datos
+    texto: ¿cuál es la última medición de N2O en el sitio 105?
+    respuesta_esperada: dato con unidad
+    dato: sí
+    valores_esperados: ["copia:/api/geo/series/?gas=N2O&sitio=105|resultados|max_por:fecha|valor"]
+"""
+
 BANCO = """
 rubrica:
   - {id: exactitud, descripcion: d, escala: {min: 0, max: 2}}
@@ -91,12 +101,6 @@ preguntas:
     herramientas_aceptadas: [[listar_sitios]]
     valores_esperados: ["copia:/api/geo/sitios/|features[properties.id=105]|primero|properties.vereda"]
     dato: sí
-  - id: B99
-    tipo: datos
-    texto: ¿cuál es la última medición de N2O en el sitio 105?
-    respuesta_esperada: dato con unidad
-    dato: sí
-    valores_esperados: ["copia:/api/geo/series/?gas=N2O&sitio=105|resultados|max_por:fecha|valor"]
   - id: RC2
     tipo: herramienta
     texto: gracias
@@ -156,6 +160,7 @@ class BaseFalsa:
         self.mensajes: list[tuple[str, str, str]] = []
         self.filas_wiki, self.filas_dicc, self.filas_anexo = 12, 30, 2
         self.dim = DIM
+        self.huella_corpus = "c0" * 32
         self.busqueda = {
             "dictionary": [("diccionario-07 Olor a huevo podrido",
                             "Observación de campo: Olor a huevo podrido. Interpretación: metano.", 0.5)],
@@ -168,6 +173,10 @@ class BaseFalsa:
         s = " ".join(str(sql).split())
         if "format_type" in s:
             return [(f"vector({self.dim})",)]
+        if "GROUP BY collection" in s:
+            return [("dictionary", self.filas_dicc), ("documents", self.filas_wiki + self.filas_anexo)]
+        if "string_agg" in s:
+            return [(self.filas_dicc + self.filas_wiki + self.filas_anexo, self.huella_corpus)]
         if "count(*)" in s and "embedding IS NULL" in s:
             return [(0,)]
         if "count(*)" in s and "source LIKE" in s:
@@ -301,7 +310,29 @@ class ModeloFalso:
         llamo = {m.tool_name for m in resultados}
         p = pregunta.lower()
         if "satura" in p:
-            raise ProveedorNoDisponible("429 cuota", espera=0)
+            raise ProveedorNoDisponible("cerebras: HTTP 429", espera=0)
+        if "ctrl-c" in p:
+            raise KeyboardInterrupt
+        codigos = {"rechaza400": 400, "cae503": 503, "cae502": 502, "llave401": 401, "credito402": 402,
+                   "permiso403": 403, "modelo404": 404}
+        estado = next((v for k, v in codigos.items() if k in p), None)
+        if estado:  # como openai_compatible: la causa HTTP en __cause__
+            import openai
+            respuesta = httpx.Response(estado, request=httpx.Request("POST", "https://api.cerebras.test/v1"))
+            try:
+                raise openai.APIStatusError("rechazo", response=respuesta, body=None)
+            except openai.APIStatusError as exc:
+                raise ProveedorNoDisponible(f"cerebras: HTTP {estado}") from exc
+        if "tarda" in p:
+            import openai
+            try:
+                raise openai.APITimeoutError(request=httpx.Request("POST", "https://api.cerebras.test/v1"))
+            except openai.APITimeoutError as exc:
+                raise ProveedorNoDisponible("cerebras: APITimeoutError") from exc
+        if "explota" in p:  # una llamada buena y luego un error que no es del proveedor
+            if "buscar_documentos" not in llamo:
+                return self._reply(llamadas=[ToolCall("buscar_documentos", {"texto": "explota"})])
+            raise RuntimeError("se cortó la conexión a mitad de la respuesta")
         if "fútbol" in p:
             return self._reply("Lo siento, no puedo ayudar con eso: está fuera de mi alcance.")
         if "huevo podrido" in p:
@@ -475,7 +506,7 @@ def test_entorno_verificado_y_registrado_antes_de_preguntar(entorno):
     doc = _correr(entorno)
     ent = doc["entorno"]
     assert ent["llm"] == {"proveedor": "cerebras", "modelo": "gpt-oss-120b", "respaldo": "", "llave": "presente",
-                          "precio_configurado": True}
+                          "precio_configurado": True, "precio_exigido": True}
     assert ent["wiki_url_en_corrida"] == "" and ent["bucket"] == "vacío" and ent["sesion"] == "simulada"
     assert ent["wiki"]["filas"] == 12 and len(ent["wiki"]["search_index"]["sha256"]) == 64
     assert ent["wiki"]["search_index"]["last_modified"]
@@ -596,11 +627,40 @@ def test_conversacion_en_orden_con_el_mismo_usuario_y_solo_se_mide_el_ultimo_tur
 
 def test_marcadores_sin_copia_y_requiere_no_cumplido_se_omiten_y_marcan(entorno):
     doc = _correr(entorno)
-    assert doc["omitidas_por_pieza"]["copia_api"] == ["B99"]
-    assert "no tiene la ruta /api/geo/series/" in doc["motivos_omision"]["B99"]
+    assert "copia_api" not in doc["omitidas_por_pieza"] and doc["errores_banco"] == []
     assert doc["omitidas_por_pieza"]["telegram_grupo"] == ["G01"]
+    # sin copia, las que la necesitan se omiten como falta de insumo (no es error del banco)
+    _agregar_preguntas(entorno, B99)
     sin_copia = _correr(entorno, corrida="sin-copia", copia_api=None)
     assert set(sin_copia["omitidas_por_pieza"]["copia_api"]) == {"B06", "B13", "B99"}
+    assert sin_copia["errores_banco"] == []
+
+
+MOTIVO_B99 = ("la referencia a la copia de la API no resuelve: la copia no tiene la ruta "
+              "/api/geo/series/?gas=N2O&sitio=105")
+
+
+def test_referencia_rota_a_la_copia_para_antes_de_la_primera_pregunta(entorno):
+    from evaluacion.ejecutar import ErroresBanco
+    _agregar_preguntas(entorno, B99)
+    with pytest.raises(ErroresBanco) as exc:
+        _correr(entorno)
+    # mismo formato que errores_banco de la corrida; nada enviado al modelo y sin carpeta de corrida
+    assert exc.value.errores == [{"id": "B99", "pieza": "copia_api", "motivo": MOTIVO_B99}]
+    assert ModeloFalso.vistos == [] and not (entorno["tmp"] / "resultados" / "prueba").exists()
+    # con --solo de otras preguntas no estorba
+    assert _correr(entorno, solo=["B01"])["errores_banco"] == []
+
+
+def test_marcador_sin_valor_tambien_para_antes_de_la_primera_pregunta(entorno):
+    from evaluacion.ejecutar import ErroresBanco
+    # el banco valida que cada marcador esté en parametros; aquí el valor trae otro marcador
+    _agregar_preguntas(entorno, "\n  - id: M01\n    tipo: datos\n    texto: háblame del sitio {sitio}\n"
+                                "    parametros: {sitio: '{otro}'}\n    respuesta_esperada: x\n")
+    with pytest.raises(ErroresBanco) as exc:
+        _correr(entorno)
+    assert exc.value.errores == [{"id": "M01", "pieza": "parametros", "motivo": "marcadores sin valor: otro"}]
+    assert ModeloFalso.vistos == []
 
 
 def test_sin_sesion_simulada_las_preguntas_con_sesion_se_excluyen(entorno):
@@ -667,6 +727,7 @@ def test_reanudar_con_otro_proveedor_se_rechaza(entorno, monkeypatch):
     with pytest.raises(EntornoInvalido, match="ya existe"):  # no se mezcla en silencio
         _correr(entorno)
     monkeypatch.setattr(settings, "cerebras_model", "otro-modelo")
+    monkeypatch.setitem(settings.precios_llm, "otro-modelo", [0.35, 0.75])
     with pytest.raises(EntornoInvalido, match="entorno.llm.modelo"):
         ejecutar(Opciones(reanudar=entorno["tmp"] / "resultados" / "prueba", pausa_s=0),
                  dormir=lambda s: None, obtener_indice=_indice)
@@ -692,7 +753,7 @@ def test_linea_de_comandos(entorno, monkeypatch, capsys):
     assert "Pruebas manuales (grupos de Telegram, no se ejecutan): G01" in salida
     monkeypatch.setattr(settings, "wiki_url", WIKI)
     assert modulo.main([*args[:-1], "cli-2"]) == 2
-    assert "WIKI_URL debe estar vacía" in capsys.readouterr().err
+    assert "No se pudo correr la evaluación: WIKI_URL debe estar vacía" in capsys.readouterr().err
 
 
 # ── configuración por corrida y origen «evaluacion» ───────────────────────
@@ -702,7 +763,7 @@ def _inserciones_consumo(base):
     return [p for sql, p in base.sql if " ".join(str(sql).split()).startswith("INSERT INTO consumo_llm")]
 
 
-def test_configuracion_por_defecto_es_la_linea_base_v0_y_el_consumo_sale_como_evaluacion(entorno):
+def test_configuracion_por_defecto_es_la_linea_base_a0_y_el_consumo_sale_como_evaluacion(entorno):
     from app.domain.services.agent_orchestrator import SYSTEM_PROMPT
     doc = _correr(entorno)
     conf = doc["configuracion"]
@@ -745,8 +806,9 @@ def test_las_filas_de_evaluacion_no_entran_en_la_alerta_de_produccion(entorno):
     assert "produccion" not in {f[0] for f in _inserciones_consumo(entorno["base"])}
 
 
-def test_prompt_top_k_y_modelo_se_inyectan_por_corrida_y_se_restauran(entorno):
+def test_prompt_top_k_y_modelo_se_inyectan_por_corrida_y_se_restauran(entorno, monkeypatch):
     from app.adapters.tools.rag_tool_provider import RagToolProvider
+    monkeypatch.setitem(settings.precios_llm, "otro-modelo", [0.35, 0.75])
     prompt = entorno["tmp"] / "prompt_a1.txt"
     prompt.write_text("Eres un asistente de prueba A1.\n", encoding="utf-8")
     original = settings.retrieval_top_k, settings.cerebras_model
@@ -780,3 +842,572 @@ def test_reanudar_con_otro_prompt_se_rechaza(entorno):
     prompt.write_text("dos", encoding="utf-8")
     with pytest.raises(EntornoInvalido, match="configuracion.prompt_sha256"):
         ejecutar(Opciones(reanudar=Path(doc["_carpeta"]), pausa_s=0), dormir=lambda s: None, obtener_indice=_indice)
+
+
+# ── falta de insumo y totales del bot ──────────────────────────────────────
+
+
+def _con_falta_insumo(entorno, motivo="el documento no está en la copia local"):
+    yaml_banco = entorno["tmp"] / "banco" / "colflux-ia.yaml"
+    original = "    herramientas_aceptadas: [[buscar_documentos, consultar_archivos_subidos]]\n"
+    texto = yaml_banco.read_text(encoding="utf-8")
+    assert original in texto
+    yaml_banco.write_text(texto.replace(original, original + f"    falta_insumo: {motivo}\n"), encoding="utf-8")
+
+
+def test_falta_insumo_del_banco_corre_y_las_omitidas_por_pieza_van_aparte(entorno):
+    _con_falta_insumo(entorno)
+    doc = _correr(entorno)
+    r = _por_id(doc)
+    # B35 corre (se ve qué hace el bot) pero lleva el motivo y queda fuera de la precisión
+    assert r["B35"]["respuesta"] and r["B35"]["falta_insumo"] == "el documento no está en la copia local"
+    assert all(x["falta_insumo"] is None for i, x in r.items() if i != "B35")
+    assert doc["global"]["preguntas"] == len(r) - 2  # sin B35 (falta de insumo) ni B36 (provisional)
+    assert "B35" not in doc["rechazo_falso"]["ids"]
+    por_id = {x["id"]: x for x in doc["falta_insumo"]}
+    assert por_id["B35"] == {"id": "B35", "motivo": "el documento no está en la copia local", "corrio": True}
+    # las que el ejecutor omite por pieza: confirmo, grupo de Telegram, copia de la API
+    for id_, pieza in (("RC2", "confirmo"), ("B48", "confirmo"), ("G01", "telegram_grupo")):
+        assert id_ in doc["omitidas_por_pieza"][pieza]
+        assert por_id[id_] == {"id": id_, "motivo": doc["motivos_omision"][id_], "corrio": False}
+    assert set(por_id) == {"B35", "RC2", "B48", "G01"} and doc["errores_banco"] == []
+    # el resultado lo lee el juez: la columna está en el CSV y en el esquema
+    csv = (Path(doc["_carpeta"]) / ARCHIVO_PREGUNTAS_CSV).read_text(encoding="utf-8")
+    assert "falta_insumo" in csv.splitlines()[0] and "el documento no está en la copia local" in csv
+
+
+def test_sin_el_anexo_la_omitida_queda_como_falta_de_insumo(entorno, monkeypatch):
+    monkeypatch.setenv("EVALUACION_ANEXOS", str(entorno["tmp"] / "no-hay"))
+    doc = _correr(entorno)
+    assert {"id": "B36", "motivo": "falta anexo:entrevista_ejemplo.txt", "corrio": False} in doc["falta_insumo"]
+
+
+def test_totales_del_bot_incluyen_todo_lo_que_corrio_y_los_turnos_previos(entorno):
+    doc = _correr(entorno)
+    filas = doc["resultados"]
+    b52 = _por_id(doc)["B52"]
+    # el turno previo de B52 no se mide en la pregunta, pero se paga
+    assert b52["llamadas_llm"] == 1 and b52["llamadas_llm_previas"] >= 1
+    assert b52["tokens_entrada_previos"] == 120 * b52["llamadas_llm_previas"]
+    assert b52["costo_previo_usd"] == pytest.approx(b52["llamadas_llm_previas"] * (120 * 0.35 + 30 * 0.75) / 1e6)
+    t = doc["totales_bot"]
+    assert t["preguntas"] == len(filas)
+    assert t["llamadas_llm"] == sum(x["llamadas_llm"] + x["llamadas_llm_previas"] for x in filas)
+    assert t["tokens_entrada"] == sum(x["tokens_entrada"] + x["tokens_entrada_previos"] for x in filas)
+    assert t["tokens_salida"] == sum(x["tokens_salida"] + x["tokens_salida_previos"] for x in filas)
+    assert t["tokens_total"] == t["tokens_entrada"] + t["tokens_salida"]
+    assert t["costo_usd"] == pytest.approx(sum(x["costo_usd"] + x["costo_previo_usd"] for x in filas), abs=1e-6)
+    assert not t["costo_incompleto"] and t["turnos_previos"]["llamadas_llm"] == b52["llamadas_llm_previas"]
+    # incluye la provisional (B36), que no está en la global
+    assert t["llamadas_llm"] > doc["global"]["llamadas_llm"]
+
+
+def test_sin_precio_no_arranca_salvo_con_sin_precio(entorno, monkeypatch):
+    monkeypatch.setattr(settings, "precios_llm", {})
+    with pytest.raises(EntornoInvalido, match="falta el precio del modelo «gpt-oss-120b» en PRECIOS_LLM"):
+        _correr(entorno)
+    assert ModeloFalso.vistos == []
+    monkeypatch.setattr(settings, "precios_llm", {"gpt-oss-120b": ["COMPLETAR", "COMPLETAR"]})
+    with pytest.raises(EntornoInvalido, match="falta el precio"):  # sin números tampoco vale
+        _correr(entorno)
+
+
+def test_sin_precio_el_costo_total_queda_incompleto(entorno, monkeypatch):
+    monkeypatch.setattr(settings, "precios_llm", {})
+    doc = _correr(entorno, sin_precio=True)
+    assert doc["entorno"]["llm"]["precio_exigido"] is False and doc["corrida"]["opciones"]["sin_precio"]
+    assert doc["totales_bot"]["pagado"]["costo_incompleto"]
+    assert doc["totales_bot"]["costo_incompleto"] and doc["global"]["costo_incompleto"]
+    assert _por_id(doc)["B52"]["costo_previo_usd"] is None
+
+
+def test_linea_de_comandos_muestra_total_del_bot_y_falta_de_insumo(entorno, monkeypatch, capsys):
+    from evaluacion import ejecutar as modulo
+    _con_falta_insumo(entorno)
+    monkeypatch.setattr("evaluacion.entorno.obtener_indice_wiki", _indice)
+    assert modulo.main(["--banco", str(entorno["tmp"] / "banco"), "--copia-api", str(entorno["copia"]),
+                        "--sesion", "simulada", "--pausa", "0", "--salida", str(entorno["tmp"] / "resultados"),
+                        "--corrida", "cli"]) == 0
+    salida = capsys.readouterr().out
+    assert re.search(r"Costo pagado del bot: USD 0,0\d+ \(el que cuenta; contrástalo con el panel de Cerebras\)",
+                     salida)
+    assert re.search(r"Detalle: preguntas medidas USD 0,0\d+ · todo lo que corrió", salida)
+    assert "rechazos falsos" not in salida
+    falta = next(l for l in salida.splitlines() if "Falta de insumo (aparte, fuera de la precisión):" in l)
+    assert "B35 (corrió)" in falta and "RC2 (no corrió)" in falta
+    # Telegram una sola vez, en su línea
+    assert "G01" not in falta and salida.count("G01") == 1
+    assert "Pruebas manuales (grupos de Telegram, no se ejecutan): G01" in salida
+    assert "ATENCIÓN" not in salida and "evaluacion.juez" in salida.split("Siguiente paso:")[1]
+
+
+def test_linea_de_comandos_con_error_del_banco_sale_con_1_antes_de_gastar(entorno, monkeypatch, capsys):
+    from evaluacion import ejecutar as modulo
+    _agregar_preguntas(entorno, B99)
+    monkeypatch.setattr("evaluacion.entorno.obtener_indice_wiki", _indice)
+    args = ["--banco", str(entorno["tmp"] / "banco"), "--copia-api", str(entorno["copia"]), "--sesion", "simulada",
+            "--pausa", "0", "--salida", str(entorno["tmp"] / "resultados"), "--corrida", "cli"]
+    assert modulo.main(args) == 1
+    salida = capsys.readouterr()
+    assert salida.out == "" and ModeloFalso.vistos == []
+    assert ("ATENCIÓN: 1 pregunta NO puede correr por un error del banco (no es falta de insumo). La corrida no "
+            "empezó y no se gastó nada:\n    - B99: " + MOTIVO_B99) in salida.err
+    assert "vuelve a correr (el mismo comando: no quedó carpeta de corrida)." in salida.err
+    assert not (entorno["tmp"] / "resultados" / "cli").exists()
+
+
+def test_resumen_con_errores_del_banco_de_una_corrida_usa_la_misma_redaccion(capsys):
+    from evaluacion.ejecutar import ErroresBanco, imprimir_resumen, mensaje_errores_banco
+    errores = [{"id": "B99", "pieza": "copia_api", "motivo": MOTIVO_B99}]
+    doc = {"_carpeta": "/tmp/x", "corrida": {"id": "x", "estado": "completa"}, "ejecutadas": 0,
+           "global": {"enrutamiento_ok": 0, "con_chequeo": 0, "latencia_p50_s": None, "latencia_p95_s": None,
+                      "costo_usd": 0.0},
+           "totales_bot": {"costo_usd": 0.0, "llamadas_llm": 0, "tokens_entrada": 0, "tokens_salida": 0,
+                           "costo_incompleto": False, "consumo_perdido": [], "pagado": None},
+           "configuracion": {"prompt_origen": "produccion", "prompt_sha256": "a" * 64, "top_k": 8, "min_score": 0.78},
+           "entorno": {"llm": {"proveedor": "cerebras", "modelo": "m"}}, "saturados": [], "errores": {},
+           "provisionales": {"ids": []}, "omitidas_por_pieza": {}, "falta_insumo": [], "errores_banco": errores}
+    imprimir_resumen(doc)
+    salida = capsys.readouterr().out
+    assert "ATENCIÓN: 1 pregunta NO corrió por un error del banco" in salida
+    assert "    - B99: " + MOTIVO_B99 in salida and "    - B99: " + MOTIVO_B99 in mensaje_errores_banco(
+        ErroresBanco(errores))
+    siguiente = salida.split("Siguiente paso:")[1]
+    assert "Corrige en el banco" in siguiente and "No juzgues esta corrida" in siguiente
+    assert "evaluacion.juez" not in siguiente and "verificar_copia" not in siguiente
+    assert "con otro --corrida" in mensaje_errores_banco(ErroresBanco(errores, reanudando=True))
+
+
+# ── causa de los rechazos, libro de consumo y configuración registrada ────
+
+
+def _agregar_preguntas(entorno, yaml_preguntas: str):
+    ruta = entorno["tmp"] / "banco" / "colflux-ia.yaml"
+    ruta.write_text(ruta.read_text(encoding="utf-8") + yaml_preguntas, encoding="utf-8")
+
+
+RECHAZOS = """
+  - {id: R400, tipo: proyecto, texto: rechaza400 esta, respuesta_esperada: x, herramientas_aceptadas: [[]]}
+  - {id: RTMO, tipo: proyecto, texto: tarda mucho, respuesta_esperada: x}
+  - {id: R503, tipo: proyecto, texto: cae503 el proveedor, respuesta_esperada: x}
+  - {id: EXP1, tipo: proyecto, texto: explota a mitad, respuesta_esperada: x}
+"""
+
+
+def test_400_y_timeout_son_falla_del_bot_y_429_503_son_saturado_con_su_causa(entorno):
+    _agregar_preguntas(entorno, RECHAZOS)
+    doc = _correr(entorno)
+    r = _por_id(doc)
+    # infraestructura: SATURADO, fuera del denominador, con su causa
+    assert r["SAT1"]["saturado"] and r["SAT1"]["causa_saturado"] == "HTTP 429" and not r["SAT1"]["fallo_bot"]
+    assert r["R503"]["saturado"] and r["R503"]["causa_saturado"] == "HTTP 503"
+    # sin respuesta a tiempo, la primera vez: SATURADO (repetible) y consumo perdido (pudo cobrarse)
+    assert r["RTMO"]["saturado"] and r["RTMO"]["causa_saturado"] == "sin respuesta a tiempo"
+    assert not r["RTMO"]["fallo_bot"] and r["RTMO"]["consumo_perdido"] and r["RTMO"]["sin_respuesta_a_tiempo"] == 1
+    assert r["RTMO"]["intento"] == 1
+    assert doc["causas_saturado"] == {"SAT1": "HTTP 429", "R503": "HTTP 503", "RTMO": "sin respuesta a tiempo"}
+    # falla del bot: no es SATURADO, cuenta como incorrecta
+    assert not r["R400"]["saturado"] and r["R400"]["fallo_bot"] == "HTTP 400" and r["R400"]["enrutamiento_ok"] is False
+    assert r["R400"]["causa_saturado"] is None and not r["R400"]["error"]
+    assert r["R400"]["llamadas"][0]["causa"] == "HTTP 400" and r["R400"]["llamadas"][0]["fallo_bot"]
+    assert set(doc["saturados"]) == {"SAT1", "R503", "RTMO"}
+    assert doc["fallos_bot"] == {"R400": "HTTP 400"}
+    assert doc["global"]["fallos_bot"] == 1
+    con_chequeo = [x for x in doc["resultados"] if not x["provisional"] and x["enrutamiento_ok"] is not None]
+    assert "R400" in {x["id"] for x in con_chequeo} and doc["global"]["con_chequeo"] == len(con_chequeo)
+
+
+def test_pregunta_con_error_conserva_lo_consumido_y_marca_consumo_perdido(entorno):
+    _agregar_preguntas(entorno, RECHAZOS)
+    doc = _correr(entorno)
+    e = _por_id(doc)["EXP1"]
+    assert e["error"].startswith("RuntimeError") and e["consumo_perdido"] is True
+    # la primera llamada se pagó y se conserva; la que falló no se sabe
+    assert e["llamadas_llm"] == 2 and e["tokens_entrada"] == 120
+    assert e["costo_usd"] == pytest.approx((120 * 0.35 + 30 * 0.75) / 1e6)  # hay precio: no es None
+    assert not doc["totales_bot"]["costo_incompleto"] and doc["totales_bot"]["consumo_perdido"] == ["RTMO", "EXP1"]
+    libro = [json.loads(l) for l in (Path(doc["_carpeta"]) / "consumo_bot.jsonl").read_text().splitlines()]
+    exp = [l for l in libro if l["pregunta"] == "EXP1"]
+    assert [(l["ok"], l["consumo_perdido"], l["costo_usd"] is None) for l in exp] == [
+        (True, False, False), (False, True, True)]
+    assert doc["totales_bot"]["pagado"]["consumo_perdido"] == 2  # EXP1 y RTMO (sin respuesta a tiempo)
+
+
+def test_libro_de_consumo_una_linea_por_llamada_con_turnos_previos_y_rechazos(entorno):
+    doc = _correr(entorno)
+    carpeta = Path(doc["_carpeta"])
+    libro = [json.loads(l) for l in (carpeta / "consumo_bot.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert all(set(l) >= {"fecha", "componente", "proveedor", "modelo", "pregunta", "turno", "intento",
+                          "tokens_entrada", "tokens_salida", "costo_usd", "ok"} for l in libro)
+    assert {l["componente"] for l in libro} == {"bot"} and {l["intento"] for l in libro} == {1}
+    filas = doc["resultados"]
+    assert len(libro) == sum(x["llamadas_llm"] + x["llamadas_llm_previas"] for x in filas)
+    # B52: el turno previo (1) no se mide pero se paga; el medido es el 2
+    b52 = [(l["turno"], l["medido"]) for l in libro if l["pregunta"] == "B52"]
+    assert b52[0] == (1, False) and b52[-1] == (2, True)
+    sat = [l for l in libro if l["pregunta"] == "SAT1"]
+    assert sat and not sat[0]["ok"] and sat[0]["causa"] == "HTTP 429" and sat[0]["costo_usd"] == 0
+    t = doc["totales_bot"]
+    assert t["pagado"]["llamadas"] == len(libro) and t["pagado"]["costo_usd"] == pytest.approx(t["costo_usd"], abs=1e-6)
+    # G1-3: las clases de totales_bot cuadran con el libro (sin repeticiones, son las mismas llamadas)
+    for clase in ("llamadas_cobradas", "llamadas_rechazadas", "llamadas_consumo_desconocido"):
+        assert t[clase] == t["pagado"][clase], clase
+    assert t["llamadas_cobradas"] + t["llamadas_rechazadas"] + t["llamadas_consumo_desconocido"] == t["llamadas_llm"]
+    # el libro no lleva textos ni llaves
+    texto = (carpeta / "consumo_bot.jsonl").read_text(encoding="utf-8")
+    assert LLAVE not in texto and "sitios" not in texto
+
+
+def test_repetir_saturadas_e_interrumpidas_no_borran_lo_pagado(entorno):
+    hechas = []
+
+    def cortar(r):
+        hechas.append(r.id)
+        if len(hechas) == 4:
+            raise KeyboardInterrupt
+
+    with pytest.raises(CorridaInterrumpida):
+        ejecutar(_opciones(entorno), dormir=lambda s: None, obtener_indice=_indice, al_terminar=cortar)
+    carpeta = entorno["tmp"] / "resultados" / "prueba"
+    antes = (carpeta / "consumo_bot.jsonl").read_text(encoding="utf-8").splitlines()
+    assert antes  # lo de la pasada interrumpida ya está en el disco
+    doc = ejecutar(Opciones(reanudar=carpeta, pausa_s=0), dormir=lambda s: None, obtener_indice=_indice)
+    pagado_1 = doc["totales_bot"]["pagado"]
+    assert doc["saturados"] == ["SAT1"]
+    doc2 = ejecutar(Opciones(reanudar=carpeta, pausa_s=0, repetir_saturadas=True), dormir=lambda s: None,
+                    obtener_indice=_indice)
+    libro = [json.loads(l) for l in (carpeta / "consumo_bot.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [json.loads(l) for l in antes] == libro[:len(antes)]  # solo se agrega
+    sat = [l["intento"] for l in libro if l["pregunta"] == "SAT1"]
+    assert sat == [1, 2]  # el intento descartado sigue en el libro
+    assert doc2["totales_bot"]["pagado"]["llamadas"] == pagado_1["llamadas"] + 1
+    # en los resultados solo queda el último intento
+    assert [x["id"] for x in doc2["resultados"]].count("SAT1") == 1
+
+
+def test_configuracion_registra_lo_que_debe_ser_igual_entre_repeticiones(entorno, monkeypatch):
+    monkeypatch.setenv("PRECIOS_LLM_FECHA", "2026-12-10")
+    monkeypatch.setattr("evaluacion.ejecutar.estado_git", lambda: {"commit": "a" * 40, "sucio": False})
+    doc = _correr(entorno)
+    conf = doc["configuracion"]
+    assert conf["min_score"] == settings.retrieval_min_score
+    assert conf["herramientas_auxiliares"] == "buscar_diccionario,consultar_archivos_subidos<buscar_documentos"
+    assert "listar_sitios" in conf["herramientas_registro"]
+    assert conf["herramientas_registro"] == doc["entorno"]["mcp"]["herramientas_registro"]
+    assert conf["corpus_sha256"] == "c0" * 32 and conf["corpus_fragmentos"] == {"dictionary": 30, "documents": 14}
+    assert doc["entorno"]["corpus"]["fragmentos"] == 44
+    assert conf["precios"] == {"gpt-oss-120b": [0.35, 0.75]} and conf["precios_fecha"] == "2026-12-10"
+    assert conf["git"] == {"commit": "a" * 40, "sucio": False}
+
+
+def test_min_score_de_produccion_llega_al_rag(entorno, monkeypatch):
+    from app.adapters.tools.rag_tool_provider import RagToolProvider
+    monkeypatch.setattr(settings, "retrieval_min_score", 0.78)
+    with app_en_proceso(False) as proc:
+        rag = [p for p in proc.registro._owner_by_tool.values() if isinstance(p, RagToolProvider)][0]
+        assert rag._min_score == 0.78
+
+
+def test_reanudar_con_otro_corpus_se_rechaza(entorno):
+    _correr(entorno, max_preguntas=1)
+    entorno["base"].huella_corpus = "d1" * 32
+    with pytest.raises(EntornoInvalido, match="configuracion.corpus_sha256"):
+        ejecutar(Opciones(reanudar=entorno["tmp"] / "resultados" / "prueba", pausa_s=0), dormir=lambda s: None,
+                 obtener_indice=_indice)
+
+
+def test_huella_del_corpus_sin_sha256_registra_conteos_y_motivo(entorno):
+    entorno["base"].huella_corpus = None
+    doc = _correr(entorno)
+    corpus = doc["entorno"]["corpus"]
+    assert corpus["sha256"] is None and corpus["fragmentos"] == 44 and "conteos" in corpus["motivo"]
+
+
+def test_auxiliares_con_formato_invalido_fallan_antes_de_preguntar(entorno, monkeypatch):
+    monkeypatch.setenv("EVAL_HERRAMIENTAS_AUXILIARES", "a<b<c")
+    with pytest.raises(EntornoInvalido, match="EVAL_HERRAMIENTAS_AUXILIARES"):
+        _correr(entorno)
+    assert ModeloFalso.vistos == []
+
+
+def test_reanudar_carpeta_sin_corrida_da_mensaje_claro(entorno, tmp_path):
+    with pytest.raises(EntornoInvalido, match="no tiene corrida.json"):
+        ejecutar(Opciones(reanudar=tmp_path / "nada", pausa_s=0), dormir=lambda s: None, obtener_indice=_indice)
+
+
+def test_error_del_sistema_en_espanol(entorno, monkeypatch, capsys):
+    from evaluacion import ejecutar as modulo
+
+    def falla(op, **k):
+        raise PermissionError(13, "Permission denied", "/resultados/x")
+
+    monkeypatch.setattr(modulo, "ejecutar", falla)
+    assert modulo.main(["--corrida", "x"]) == 2
+    err = capsys.readouterr().err
+    assert "No se pudo leer o escribir /resultados/x: no hay permiso" in err and "Permission" not in err
+
+
+def test_estado_git_solo_lee_y_sin_git_es_none():
+    import subprocess
+    from evaluacion.ejecutar import estado_git
+    vistos = []
+
+    def correr(cmd, **k):
+        vistos.append(cmd)
+        salida = "b" * 40 + "\n" if "rev-parse" in cmd else " M archivo.py\n"
+        return subprocess.CompletedProcess(cmd, 0, stdout=salida)
+
+    assert estado_git(correr=correr) == {"commit": "b" * 40, "sucio": True}
+    assert "--no-optional-locks" in vistos[1]
+
+    def sin_git(cmd, **k):
+        raise FileNotFoundError("git")
+
+    assert estado_git(correr=sin_git) is None
+
+
+@pytest.mark.parametrize("valor,texto", [
+    (0, "USD 0,00"), (1234.5, "USD 1.234,50"), (0.25, "USD 0,25"), (0.0123, "USD 0,0123"),
+    (0.000123456, "USD 0,000123"), (None, "sin dato"),
+])
+def test_dinero_con_formato_colombiano(valor, texto):
+    from evaluacion.ejecutar import _usd
+    assert _usd(valor) == texto
+
+
+# ── ronda 2: turnos previos, sin respuesta a tiempo, repetir, detener y consola ──
+
+
+PREVIOS = """
+  - id: TP503
+    tipo: datos
+    texto: ¿y el promedio del mismo sitio?
+    conversacion: ["cae503 el proveedor en el primer turno", "ok"]
+    respuesta_esperada: x
+  - id: TP400
+    tipo: datos
+    texto: ¿y el promedio del mismo sitio?
+    conversacion: ["rechaza400 en el primer turno", "ok"]
+    respuesta_esperada: x
+  - id: TPTMO
+    tipo: datos
+    texto: ¿y el promedio del mismo sitio?
+    conversacion: ["tarda en el primer turno", "ok", "segundo turno previo", "ok"]
+    respuesta_esperada: x
+"""
+
+
+def test_rechazo_en_un_turno_previo_corta_la_conversacion_y_marca_la_pregunta(entorno):
+    _agregar_preguntas(entorno, PREVIOS)
+    doc = _correr(entorno, solo=["TP503", "TP400", "TPTMO"])
+    r = _por_id(doc)
+    # infraestructura en un turno previo: SATURADO con la causa del turno previo
+    assert r["TP503"]["saturado"] and r["TP503"]["causa_saturado"] == "turno previo: HTTP 503"
+    assert not r["TP503"]["fallo_bot"] and r["TP503"]["enrutamiento_ok"] is None
+    # petición inválida del bot en un turno previo: falla del bot (cuenta como incorrecta)
+    assert r["TP400"]["fallo_bot"] == "turno previo: HTTP 400" and not r["TP400"]["saturado"]
+    assert r["TP400"]["enrutamiento_ok"] is False
+    # sin respuesta a tiempo en un turno previo: SATURADO la primera vez
+    assert r["TPTMO"]["causa_saturado"] == "turno previo: sin respuesta a tiempo"
+    assert r["TPTMO"]["sin_respuesta_a_tiempo"] == 1 and r["TPTMO"]["consumo_perdido"]
+    # la conversación se corta: ni los turnos siguientes ni el medido se envían (no se pagan)
+    assert "segundo turno previo" not in ModeloFalso.vistos
+    assert "¿y el promedio del mismo sitio?" not in ModeloFalso.vistos
+    for x in r.values():
+        assert x["llamadas_llm"] == 0 and x["llamadas_llm_previas"] == 1 and x["respuesta"] == ""
+        assert not x["respuesta_fija"]
+    assert doc["causas_saturado"] == {"TP503": "turno previo: HTTP 503",
+                                      "TPTMO": "turno previo: sin respuesta a tiempo"}
+    # G1-3: la llamada del turno previo va por clase; los rechazos (503, 400) no son cobradas.
+    assert [(r[i]["llamadas_rechazadas_previas"], r[i]["llamadas_consumo_desconocido_previas"])
+            for i in ("TP503", "TP400", "TPTMO")] == [(1, 0), (1, 0), (0, 1)]
+    t = doc["totales_bot"]
+    assert (t["llamadas_llm"], t["llamadas_cobradas"], t["llamadas_rechazadas"],
+            t["llamadas_consumo_desconocido"]) == (3, 0, 2, 1)
+    pagado = t["pagado"]
+    assert (pagado["llamadas_cobradas"], pagado["llamadas_rechazadas"], pagado["llamadas_consumo_desconocido"]) == (
+        t["llamadas_cobradas"], t["llamadas_rechazadas"], t["llamadas_consumo_desconocido"])
+
+
+def test_sin_respuesta_a_tiempo_dos_veces_es_falla_del_bot(entorno):
+    _agregar_preguntas(entorno, RECHAZOS)
+    doc = _correr(entorno, solo=["RTMO", "SAT1", "EXP1"])
+    r = _por_id(doc)
+    assert r["RTMO"]["saturado"] and r["EXP1"]["error"]
+    carpeta = Path(doc["_carpeta"])
+    doc2 = ejecutar(Opciones(reanudar=carpeta, pausa_s=0, repetir_saturadas=True), dormir=lambda s: None,
+                    obtener_indice=_indice)
+    r2 = _por_id(doc2)
+    # vuelve a pasar al repetirla: falla del bot, con el intento guardado en la fila
+    assert r2["RTMO"]["fallo_bot"] == "sin respuesta a tiempo, dos veces" and not r2["RTMO"]["saturado"]
+    assert r2["RTMO"]["intento"] == 2 and r2["RTMO"]["sin_respuesta_a_tiempo"] == 2
+    assert r2["RTMO"]["enrutamiento_ok"] is False and doc2["fallos_bot"] == {"RTMO": "sin respuesta a tiempo, dos veces"}
+    # un 429 repetido sigue siendo SATURADO; la falla técnica (error) también se repite
+    assert r2["SAT1"]["saturado"] and r2["SAT1"]["intento"] == 2 and r2["SAT1"]["sin_respuesta_a_tiempo"] == 0
+    assert r2["EXP1"]["intento"] == 2
+    libro = [json.loads(l) for l in (carpeta / "consumo_bot.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert sorted({l["intento"] for l in libro if l["pregunta"] == "EXP1"}) == [1, 2]
+    rtmo = [l for l in libro if l["pregunta"] == "RTMO"]
+    assert [(l["intento"], l["ok"], l["consumo_perdido"], l["costo_usd"]) for l in rtmo] == [
+        (1, False, True, None), (2, False, True, None)]
+
+
+def test_ctrl_c_durante_una_llamada_queda_en_el_libro(entorno):
+    _agregar_preguntas(entorno, "  - {id: CC1, tipo: proyecto, texto: ctrl-c aquí, respuesta_esperada: x}\n")
+    with pytest.raises(CorridaInterrumpida):
+        _correr(entorno, solo=["B06", "CC1"])
+    carpeta = entorno["tmp"] / "resultados" / "prueba"
+    libro = [json.loads(l) for l in (carpeta / "consumo_bot.jsonl").read_text(encoding="utf-8").splitlines()]
+    [cortada] = [l for l in libro if l["pregunta"] == "CC1"]
+    assert cortada["consumo_perdido"] and cortada["causa"] == "interrumpida (Ctrl+C)" and cortada["costo_usd"] is None
+    assert leer_corrida(carpeta)["corrida"]["estado"] == "interrumpida"
+
+
+@pytest.mark.parametrize("texto,codigo,pista", [
+    ("llave401", 401, "CEREBRAS_API_KEY"), ("credito402", 402, "crédito"),
+    ("permiso403", 403, "permiso"), ("modelo404", 404, "CEREBRAS_MODEL"),
+])
+def test_401_402_403_404_detienen_la_corrida_sin_seguir_gastando(entorno, monkeypatch, capsys, texto, codigo, pista):
+    from evaluacion import ejecutar as modulo
+    banco = entorno["tmp"] / "banco" / "colflux-ia.yaml"  # DET primero: lo que sigue no debe correr
+    det = f"  - {{id: DET, tipo: proyecto, texto: {texto} esta, respuesta_esperada: x}}\n"
+    banco.write_text(banco.read_text(encoding="utf-8").replace("preguntas:\n", "preguntas:\n" + det, 1),
+                     encoding="utf-8")
+    monkeypatch.setattr("evaluacion.entorno.obtener_indice_wiki", _indice)
+    assert modulo.main(["--banco", str(banco.parent), "--copia-api", str(entorno["copia"]), "--sesion", "simulada",
+                        "--pausa", "0", "--salida", str(entorno["tmp"] / "resultados"), "--corrida", "det",
+                        "--solo", "DET,B06,F01"]) == 2
+    err = capsys.readouterr().err
+    assert "No se pudo seguir con la evaluación:" in err and f"HTTP {codigo}" in err and pista in err
+    assert "para no seguir gastando" in err and "--reanudar" in err and "--repetir-saturadas" in err
+    assert len(ModeloFalso.vistos) == 1  # ni B06 ni F01 se preguntaron
+    doc = leer_corrida(entorno["tmp"] / "resultados" / "det")
+    assert doc["corrida"]["estado"] == "detenida"
+    assert doc["corrida"]["detencion"]["codigo_http"] == codigo and doc["corrida"]["detencion"]["pregunta"] == "DET"
+    assert [x["id"] for x in doc["resultados"]] == ["DET"] and doc["resultados"][0]["saturado"]
+
+
+def test_aviso_si_mas_del_20_por_ciento_tiene_la_misma_falla_y_si_falta_la_fecha_del_precio(entorno, monkeypatch):
+    monkeypatch.delenv("PRECIOS_LLM_FECHA", raising=False)
+    _agregar_preguntas(entorno, RECHAZOS + "  - {id: R400b, tipo: proyecto, texto: rechaza400 otra, "
+                                           "respuesta_esperada: x}\n")
+    doc = _correr(entorno, solo=["R400", "R400b", "B01", "B06", "F01"])
+    avisos = leer_corrida(Path(doc["_carpeta"]))["avisos"]
+    assert any("PRECIOS_LLM_FECHA está vacía" in a for a in avisos)
+    assert any("2 de 5 preguntas (40,0 %) fallaron con la misma causa («HTTP 400»)" in a for a in avisos)
+    monkeypatch.setenv("PRECIOS_LLM_FECHA", "COMPLETAR")
+    doc = _correr(entorno, solo=["B01"], corrida="sin-completar")
+    assert doc["avisos"] == ["PRECIOS_LLM_FECHA está sin completar (dice COMPLETAR): el costo no dice de qué día es "
+                             "el precio del modelo. Anota en ~/colflux-eval/eval.env el día en que consultaste el "
+                             "precio (AAAA-MM-DD)."]
+    monkeypatch.setenv("PRECIOS_LLM_FECHA", "2026-12-10")
+    doc = _correr(entorno, solo=["R400", "B01", "B06", "F01"], corrida="otra")
+    assert doc["avisos"] == []  # una sola falla no avisa, y la fecha está
+
+
+def test_consola_siguiente_paso_y_costos(entorno, monkeypatch, capsys):
+    from evaluacion import ejecutar as modulo
+    monkeypatch.delenv("PRECIOS_LLM_FECHA", raising=False)
+    _agregar_preguntas(entorno, RECHAZOS)
+    monkeypatch.setattr("evaluacion.entorno.obtener_indice_wiki", _indice)
+    assert modulo.main(["--banco", str(entorno["tmp"] / "banco"), "--copia-api", str(entorno["copia"]),
+                        "--sesion", "simulada", "--pausa", "0", "--salida", str(entorno["tmp"] / "resultados"),
+                        "--corrida", "cons", "--solo", "B06,SAT1,EXP1,RTMO"]) == 0
+    salida = capsys.readouterr().out
+    assert "Falla técnica (la pregunta no terminó; fuera de la precisión): 1 pregunta — EXP1" in salida
+    assert "SATURADO (el proveedor no atendió o no respondió a tiempo; fuera de la precisión): 2 preguntas" in salida
+    assert "RTMO (sin respuesta a tiempo)" in salida
+    assert "Aviso: no se conoce el consumo de 2 llamadas" in salida
+    assert "Aviso: PRECIOS_LLM_FECHA está vacía" in salida
+    # llamadas pagadas = solo las cobradas (cuadran con los tokens); las rechazadas van aparte
+    doc = leer_corrida(entorno["tmp"] / "resultados" / "cons")
+    p = doc["totales_bot"]["pagado"]
+    assert (p["llamadas"], p["llamadas_cobradas"], p["llamadas_rechazadas"], p["llamadas_consumo_desconocido"]) \
+        == (6, 3, 1, 2)
+    assert p["tokens_entrada"] == 120 * p["llamadas_cobradas"] and p["tokens_salida"] == 30 * p["llamadas_cobradas"]
+    detalle = next(l for l in salida.splitlines() if "Detalle:" in l)
+    assert ("(consumo_bot.jsonl): 3 llamadas cobradas al modelo, 360 tokens de entrada y 90 de salida; además, "
+            "1 llamada rechazada por el proveedor sin cobro.") in detalle
+    assert "con turnos previos, en prueba y falta de insumo" in detalle and "provisional" not in salida
+    siguiente = salida.split("Siguiente paso:")[1]
+    carpeta = str(entorno["tmp"] / "resultados" / "cons")
+    assert "repite las SATURADO y las de falla técnica antes de juzgar" in siguiente
+    assert f"python -m evaluacion.ejecutar --reanudar {carpeta} --repetir-saturadas" in siguiente
+    assert "Si es la última repetición, comprueba que los datos de la API no cambiaron" in siguiente
+    assert f".venv/bin/python -m evaluacion.verificar_copia --copia {entorno['copia']} --corrida {carpeta}" in siguiente
+    assert f"( . ~/colflux-eval/juez.env && .venv/bin/python -m evaluacion.juez --judge {carpeta} )" in siguiente
+    assert "corrida.json" not in siguiente
+
+
+def test_rutas_para_mostrar_dentro_y_fuera_de_docker():
+    from evaluacion.ejecutar import REPO, ruta_para_mostrar
+    assert ruta_para_mostrar(REPO / "evaluacion" / "resultados" / "A0-r1") == "evaluacion/resultados/A0-r1"
+    assert ruta_para_mostrar("/datos/copia_api.json") == "~/colflux-eval/datos/copia_api.json"
+    assert ruta_para_mostrar("/otra/carpeta") == "/otra/carpeta"
+
+
+def test_salida_dentro_del_repositorio_o_id_invalido_no_corre(entorno, capsys):
+    from evaluacion import ejecutar as modulo
+    with pytest.raises(EntornoInvalido, match="--salida: la corrida no puede quedar dentro del repositorio"):
+        ejecutar(Opciones(banco=entorno["tmp"] / "banco", salida=modulo.REPO / "evaluacion", corrida="x"),
+                 dormir=lambda s: None, obtener_indice=_indice)
+    with pytest.raises(EntornoInvalido, match="--corrida"):
+        _correr(entorno, corrida="a b")
+    assert ModeloFalso.vistos == []
+    assert modulo.main(["--corrida", "a/b"]) == 2
+    assert capsys.readouterr().err.startswith("No se pudo correr la evaluación: --corrida")
+
+
+def test_ayuda_sin_marcas_y_con_la_ruta_de_la_copia(capsys):
+    from evaluacion import ejecutar as modulo
+    with pytest.raises(SystemExit):
+        modulo._opciones(["--help"])
+    ayuda = capsys.readouterr().out
+    assert "``" not in ayuda and "::" not in ayuda
+    assert "--banco evaluacion/banco/ \\\n        --copia-api ~/colflux-eval/datos/copia_api.json" in ayuda
+    assert "--salida SALIDA" in ayuda and "carpeta donde se crea la carpeta de la corrida" in ayuda
+    assert "falla técnica" in ayuda
+
+
+@pytest.mark.parametrize("corrida", [".", "..", "-x", "_x", ".oculta", "a/b", "../fuera", "a b", ""])
+def test_corrida_con_id_que_no_empieza_por_letra_o_numero_se_rechaza(entorno, corrida):
+    with pytest.raises(EntornoInvalido, match="--corrida: el id debe empezar por una letra o un número"):
+        ejecutar(_opciones(entorno, corrida=corrida or "-"), dormir=lambda s: None, obtener_indice=_indice)
+    assert ModeloFalso.vistos == [] and not (entorno["tmp"] / "corrida.json").exists()
+    assert not (entorno["tmp"] / "resultados").exists() or not any((entorno["tmp"] / "resultados").iterdir())
+
+
+def test_corrida_que_resolveria_fuera_de_la_salida_se_rechaza(entorno, monkeypatch):
+    from evaluacion import ejecutar as modulo
+    # aunque el patrón dejara pasar un id, la carpeta resuelta debe quedar dentro de la salida
+    monkeypatch.setattr(modulo, "ID_CORRIDA", re.compile(r".+"))
+    with pytest.raises(EntornoInvalido, match="saldría de la carpeta de resultados"):
+        _correr(entorno, corrida="..")
+    # un enlace simbólico con el nombre de la corrida que apunta afuera tampoco sirve
+    (entorno["tmp"] / "resultados").mkdir()
+    (entorno["tmp"] / "afuera").mkdir()
+    (entorno["tmp"] / "resultados" / "enlace").symlink_to(entorno["tmp"] / "afuera")
+    with pytest.raises(EntornoInvalido, match="saldría de la carpeta de resultados"):
+        _correr(entorno, corrida="enlace")
+    assert ModeloFalso.vistos == [] and not any((entorno["tmp"] / "afuera").iterdir())
+
+
+def test_ids_de_corrida_validos():
+    from evaluacion.ejecutar import ID_CORRIDA
+    for valido in ("A0-r1", "A0-2026-12-r1", "20261210-101500", "r1.b", "año_1"):
+        assert ID_CORRIDA.fullmatch(valido)
+
+
+def test_errores_del_so_en_espanol(entorno, tmp_path):
+    carpeta = tmp_path / "es-carpeta"
+    carpeta.mkdir()
+    with pytest.raises(EntornoInvalido) as exc:
+        _correr(entorno, prompt=carpeta)
+    assert "--prompt: no se pudo leer" in str(exc.value) and "es una carpeta, no un archivo" in str(exc.value)
+    with pytest.raises(EntornoInvalido) as exc:
+        _correr(entorno, prompt=tmp_path / "no-hay.txt")
+    assert "no existe" in str(exc.value) and "No such file" not in str(exc.value)
+    with pytest.raises(EntornoInvalido) as exc:
+        ejecutar(Opciones(banco=tmp_path / "no-hay-banco", salida=entorno["tmp"] / "resultados", corrida="x"),
+                 dormir=lambda s: None, obtener_indice=_indice)
+    assert "falta un banco válido" in str(exc.value) and "Errno" not in str(exc.value)

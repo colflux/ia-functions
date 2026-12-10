@@ -16,6 +16,7 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 from evaluacion.banco import PREFIJO_ANEXO, Pregunta
+from evaluacion.chequeos import VAR_AUXILIARES, describir_auxiliares
 from evaluacion.corrida import ruta_anexo
 
 WIKI_POR_DEFECTO = "https://colflux.github.io/context/"
@@ -31,7 +32,10 @@ class EntornoInvalido(RuntimeError):
 
     def __init__(self, faltas: list[str]) -> None:
         self.faltas = faltas
-        super().__init__("No se corre la evaluación:\n- " + "\n- ".join(faltas))
+        if len(faltas) == 1:
+            super().__init__(f"No se pudo correr la evaluación: {faltas[0]}")
+        else:
+            super().__init__("No se pudo correr la evaluación:\n- " + "\n- ".join(faltas))
 
 
 @dataclass
@@ -75,9 +79,57 @@ def _escapar_like(texto: str) -> str:
     return texto.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+# Huella del corpus que el bot consulta: todo document_chunks (wiki, diccionario, anexos y lo
+# que haya), por colección, fuente y texto, en orden fijo. Se calcula en Postgres (sha256 de
+# PostgreSQL 11+) para no traer el texto al proceso. Los vectores no entran: dependen del modelo
+# de embeddings, que se registra aparte.
+SQL_HUELLA_CORPUS = (
+    "SELECT count(*), encode(sha256(convert_to(coalesce(string_agg("
+    "collection || chr(31) || source || chr(31) || content, chr(30) "
+    "ORDER BY collection, source, content), ''), 'UTF8')), 'hex') FROM document_chunks"
+)
+SQL_CONTEO_CORPUS = "SELECT collection, count(*) FROM document_chunks GROUP BY collection ORDER BY collection"
+
+
+def huella_corpus() -> dict[str, Any]:
+    """``{"sha256", "fragmentos", "por_coleccion"}`` del corpus de la base de evaluación. Si la
+    huella no se puede calcular, ``sha256`` queda en None con el ``motivo`` y, si se pudo,
+    los conteos por colección."""
+    from app.db.session import get_connection
+
+    huella: dict[str, Any] = {"sha256": None, "fragmentos": None, "por_coleccion": None}
+    try:
+        with get_connection() as conn:
+            filas = conn.execute(SQL_CONTEO_CORPUS).fetchall()
+        huella["por_coleccion"] = {str(c): int(n) for c, n in filas or []}
+        huella["fragmentos"] = sum(huella["por_coleccion"].values())
+    except Exception as exc:
+        huella["motivo"] = f"no se pudieron contar los fragmentos ({type(exc).__name__})"
+        return huella
+    try:
+        with get_connection() as conn:
+            fila = conn.execute(SQL_HUELLA_CORPUS).fetchone()
+        if not fila or not fila[1]:
+            raise ValueError("la consulta no devolvió la huella")
+        huella["sha256"] = str(fila[1])
+    except Exception as exc:
+        huella["motivo"] = (f"no se pudo calcular la huella en la base ({type(exc).__name__}); "
+                            "quedan solo los conteos por colección")
+    return huella
+
+
+def _precio_valido(precio: Any) -> bool:
+    return (isinstance(precio, (list, tuple)) and len(precio) == 2
+            and all(isinstance(x, (int, float)) and not isinstance(x, bool) and x >= 0 for x in precio))
+
+
 def verificar(preguntas: list[Pregunta], *, sesion_simulada: bool, registro_herramientas,
-              anexos=None, obtener_indice: Callable[[str], tuple[bytes, str | None]] | None = None) -> Entorno:
-    """Comprueba todo lo que la corrida necesita para ``preguntas`` (las seleccionadas)."""
+              anexos=None, obtener_indice: Callable[[str], tuple[bytes, str | None]] | None = None,
+              exigir_precio: bool = True) -> Entorno:
+    """Comprueba todo lo que la corrida necesita para ``preguntas`` (las seleccionadas).
+
+    ``exigir_precio``: sin el precio del modelo del bot en PRECIOS_LLM la corrida no arranca
+    (el costo quedaría vacío); ``False`` solo con ``--sin-precio``."""
     from app.bootstrap import container
     from app.config import settings
     from app.db.session import EMBEDDING_DIM, _dimension_actual, get_connection
@@ -106,7 +158,21 @@ def verificar(preguntas: list[Pregunta], *, sesion_simulada: bool, registro_herr
         reg["llm"]["llave"] = "presente" if llave else "ausente"
         if not llave:
             faltas.append(f"falta la llave {proveedor.upper()}_API_KEY del proveedor (variable de entorno)")
-    reg["llm"]["precio_configurado"] = bool(modelo and settings.precios_llm.get(modelo))
+    precio = settings.precios_llm.get(modelo) if modelo else None
+    reg["llm"]["precio_configurado"] = _precio_valido(precio)
+    reg["llm"]["precio_exigido"] = exigir_precio
+    if exigir_precio and not reg["llm"]["precio_configurado"]:
+        faltas.append(f"falta el precio del modelo «{modelo}» en PRECIOS_LLM (USD por millón de tokens, "
+                      f'[entrada, salida], p. ej. {{"{modelo}": [0.35, 0.75]}}): sin él no se sabe cuánto '
+                      "cuesta la corrida. Agrégalo en eval.env con el precio vigente del proveedor, o corre "
+                      "con --sin-precio si de verdad quieres medir sin costo")
+
+    # Herramientas auxiliares del chequeo automático: un formato inválido falla aquí, antes de gastar
+    try:
+        reg["herramientas_auxiliares"] = describir_auxiliares()
+    except ValueError as exc:
+        reg["herramientas_auxiliares"] = None
+        faltas.append(f"{exc} Corrige {VAR_AUXILIARES} en eval.env, o bórrala para usar las de siempre")
 
     # Wiki: vacía durante la corrida (se sincronizó antes)
     reg["wiki_url_en_corrida"] = settings.wiki_url or ""
@@ -146,6 +212,9 @@ def verificar(preguntas: list[Pregunta], *, sesion_simulada: bool, registro_herr
             faltas.append(f"el modelo {modelo_emb} da vectores de {len(vector)}, no de {EMBEDDING_DIM}")
     except Exception as exc:  # sin base no hay nada que medir
         raise EntornoInvalido([*faltas, f"falta la base de datos de evaluación ({type(exc).__name__}: {exc})"]) from exc
+
+    # Huella del corpus que consulta el bot (para comparar repeticiones)
+    reg["corpus"] = huella_corpus()
 
     # Wiki indexada + huella del índice público
     wiki = url_wiki()

@@ -1,4 +1,28 @@
-Aquí va el banco de evaluación: el YAML exportado por colflux-ia (uno o varios .yaml; el
-ejecutor los junta). Formato: evaluacion/README.md. Sin nombres de personas: el repositorio es
-público. Los anexos (entrevista_ejemplo.txt) NO van aquí sino en evaluacion/anexos/ (ignorada).
-Guía de la corrida: evaluacion/GUIA_CORRIDA.txt.
+Aquí va el banco de evaluación real: el YAML exportado por colflux-ia (uno o varios .yaml; el
+ejecutor los junta en orden). Se versiona en el repositorio, que es público: las preguntas y los
+nombres de personas que trae el banco son públicos. Nada de llaves ni datos privados.
+Formato y reglas: evaluacion/README.md. Guía de la corrida: evaluacion/GUIA_CORRIDA.txt.
+
+Al escribir o revisar preguntas:
+- valores_esperados: números sin separador de miles (1234, no «1.234» ni «1,234»), y los
+  decimales como número YAML con punto (421.5). Ojo: en YAML 12.000 es 12,0, no doce mil. Un
+  esperado de 100 o más con decimales también acepta el entero redondeado (1234.56 ↔ «1.235»).
+  Un esperado negativo acepta el número sin signo (el bot puede decir «bajó 0,5»); si el texto
+  lleva signo, tiene que ser el mismo.
+- Todo marcador {nombre} del texto o de los turnos del usuario necesita su valor en
+  «parametros». Una referencia a la copia empieza por «copia:/» (p. ej.
+  copia:/api/geo/sitios/|features|contar). Un marcador sin valor o una referencia que no
+  resuelve con la copia es un error del banco: el ejecutor se detiene antes de la primera
+  pregunta (código 1, sin gastar) y dice cuál corregir.
+- falta_insumo: <motivo> para las preguntas cuya evidencia no está en la copia local (p. ej.
+  B35, B37): corren, pero no se juzgan ni entran en la precisión.
+- fuera_de_alcance: se espera una negativa. Omite espera_negativa o ponla en true (o
+  «indistinto» si vale responder o redirigir); espera_negativa: false es un error del banco. El
+  chequeo automático y el juez leen la misma expectativa.
+- provisional: true marca una pregunta «en prueba» (todavía sin confirmar; B36 y M08 lo están
+  siempre): se califica aparte y no entra en la precisión ni en la segunda opinión.
+- herramientas_prohibidas: prohibir buscar_diccionario solo a propósito (p. ej. para medir que
+  el diccionario previo no se dispara en una pregunta de datos): la agrega el código por su
+  cuenta y, si está prohibida, la pregunta falla.
+
+Los anexos (entrevista_ejemplo.txt) NO van aquí sino en evaluacion/anexos/ (ignorada por git).
