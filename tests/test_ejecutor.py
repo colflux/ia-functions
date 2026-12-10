@@ -42,7 +42,7 @@ from evaluacion.preparar_anexos import fuente_de  # noqa: E402
 DIM = 8
 BACKEND = "https://api-publica.colflux.test"
 LLAVE = "csk-llave-de-prueba-0123456789"
-ENTREVISTA = "Don Aurelio contó que en la sequía la laguna bajó mucho.\n"
+ENTREVISTA = "Don Ejemplo contó que en la sequía la laguna bajó mucho.\n"
 SHA8 = __import__("hashlib").sha256(ENTREVISTA.encode()).hexdigest()[:8]
 FUENTE_ANEXO = fuente_de("entrevista_ejemplo.txt", ENTREVISTA.encode())
 WIKI = "https://colflux.github.io/context/"
@@ -129,7 +129,7 @@ preguntas:
     herramientas_aceptadas: [[buscar_documentos]]
   - id: B36
     tipo: proyecto
-    texto: ¿qué dijo don Aurelio sobre la sequía?
+    texto: ¿qué dijo don Ejemplo sobre la sequía?
     respuesta_esperada: cita la entrevista de ejemplo
     herramientas_aceptadas: [[buscar_documentos]]
     requiere: [anexo:entrevista_ejemplo.txt]
@@ -308,12 +308,12 @@ class ModeloFalso:
                     "sitio": "105", "fecha": "hoy", "gas": "CO2", "valor": 3.2, "unidad": "umol",
                     "condicion_luz": "día"})])
             return self._reply("Resumen listo. Escribe «confirmo» para guardarla.")
-        if "entrevistas" in p or "aurelio" in p or "colflux" in p:
+        if "entrevistas" in p or "ejemplo" in p or "colflux" in p:
             if "buscar_documentos" not in llamo:
-                texto = "entrevistas" if "entrevistas" in p else "sequía don Aurelio entrevista wiki"
+                texto = "entrevistas" if "entrevistas" in p else "sequía don Ejemplo entrevista wiki"
                 return self._reply(llamadas=[ToolCall("buscar_documentos", {"texto": texto})])
             extra = f" La llave es {LLAVE}." if "llave" in p else ""
-            return self._reply("Don Aurelio contó que en la sequía la laguna bajó." + extra)
+            return self._reply("Don Ejemplo contó que en la sequía la laguna bajó." + extra)
         if "sitios" in p:
             if "listar_sitios" not in llamo:
                 return self._reply(llamadas=[ToolCall("listar_sitios", {})])

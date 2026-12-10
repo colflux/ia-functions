@@ -11,7 +11,7 @@ from app.domain.services.carga_documentos import es_archivo_subido, nombre_visib
 from evaluacion import preparar_anexos as pa  # noqa: E402
 from evaluacion.guardias import EscrituraBloqueada, GuardiaBaseDatos  # noqa: E402
 
-TEXTO = "Don Aurelio contó que en la sequía la laguna bajó mucho."
+TEXTO = "Don Ejemplo contó que en la sequía la laguna bajó mucho."
 HOY = date(2026, 12, 10)
 
 
