@@ -45,6 +45,41 @@ class Consumo:
 
 
 @dataclass
+class RegistroConsumo:
+    """Una fila del registro de consumo: una llamada al modelo hecha por un componente.
+    Solo números y etiquetas: nunca el prompt, los mensajes ni la respuesta.
+    ``conversacion_id`` y ``usuario`` son None para los anónimos y fuera del chat."""
+    componente: str  # orquestador | carga_documentos | filtro_descripciones | validacion_datos
+    origen: str      # produccion | evaluacion | ...: la alerta diaria solo mira «produccion»
+    proveedor: str = ""
+    modelo: str = ""
+    tokens_entrada: int = 0
+    tokens_salida: int = 0
+    latencia_s: float = 0.0
+    costo_usd: float | None = None
+    estimado: bool = False
+    saturado: bool = False
+    conversacion_id: str | None = None
+    usuario: str | None = None
+
+
+@dataclass
+class TotalConsumo:
+    """Suma de varias filas del registro (de un día, de una conversación...).
+    ``costo_usd`` suma solo las filas con precio; ``sin_precio`` cuenta las demás."""
+    llamadas: int = 0
+    tokens_entrada: int = 0
+    tokens_salida: int = 0
+    costo_usd: float = 0.0
+    sin_precio: int = 0
+    conversacion_id: str | None = None
+
+    @property
+    def tokens(self) -> int:
+        return self.tokens_entrada + self.tokens_salida
+
+
+@dataclass
 class ModelReply:
     text: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)

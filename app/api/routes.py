@@ -1,3 +1,4 @@
+import logging
 from dataclasses import asdict
 
 from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
@@ -7,12 +8,15 @@ from app.api.schemas import (
     IngestResponse, LugarRequest,
 )
 from app.bootstrap.container import (
-    get_carga_documentos, get_conversation_repository, get_descargas, get_orchestrator, get_rag_service,
+    get_asignador_conversaciones, get_carga_documentos, get_conversation_repository, get_descargas,
+    get_orchestrator, get_rag_service,
 )
 from app.domain.services.agent_orchestrator import HISTORY_MINUTES
 from app.domain.services.bienvenida import BIENVENIDA
 from app.domain.services.carga_documentos import ErrorDeCarga
+from app.domain.services.consumo import en_conversacion
 
+logger = logging.getLogger("uvicorn.error")
 router = APIRouter()
 
 
@@ -124,7 +128,15 @@ def ver_imagen(archivo: str) -> dict:
 @router.post("/chat", response_model=ChatResponse)
 def chat(payload: ChatRequest) -> ChatResponse:
     autorizacion = f"Token {payload.token}" if payload.token else None
-    result = get_orchestrator().respond(payload.message, payload.usuario, autorizacion)
+    # La conversación del registro de consumo la decide el servidor (usuario + ventana de
+    # inactividad); no viaja en la petición ni en la respuesta.
+    try:
+        conversacion_id = get_asignador_conversaciones().asignar(payload.usuario)
+    except Exception:
+        logger.exception("CONSUMO no se pudo asignar la conversación; se registra sin ella")
+        conversacion_id = None
+    with en_conversacion(conversacion_id, payload.usuario):
+        result = get_orchestrator().respond(payload.message, payload.usuario, autorizacion)
     return ChatResponse(
         answer=result["answer"],
         sources=result["sources"],

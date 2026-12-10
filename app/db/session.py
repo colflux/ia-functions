@@ -98,6 +98,43 @@ def init_schema() -> None:
             )
             """
         )
+        crear_consumo_llm(conn)
+
+
+# Sentencias de la tabla consumo_llm, idempotentes. Se revierte solo con
+# app/scripts/revertir_consumo_llm.py (DROP TABLE consumo_llm).
+SQL_CONSUMO_LLM = (
+    """
+    CREATE TABLE IF NOT EXISTS consumo_llm (
+        id BIGSERIAL PRIMARY KEY,
+        creado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+        origen TEXT NOT NULL,
+        componente TEXT NOT NULL,
+        conversacion_id UUID,
+        usuario TEXT,
+        proveedor TEXT NOT NULL DEFAULT '',
+        modelo TEXT NOT NULL DEFAULT '',
+        tokens_entrada INTEGER NOT NULL DEFAULT 0,
+        tokens_salida INTEGER NOT NULL DEFAULT 0,
+        latencia_s DOUBLE PRECISION NOT NULL DEFAULT 0,
+        costo_usd NUMERIC(16, 8),
+        estimado BOOLEAN NOT NULL DEFAULT false,
+        saturado BOOLEAN NOT NULL DEFAULT false
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS consumo_llm_creado_en_idx ON consumo_llm (creado_en)",
+    "CREATE INDEX IF NOT EXISTS consumo_llm_conversacion_idx ON consumo_llm (conversacion_id) "
+    "WHERE conversacion_id IS NOT NULL",
+    "CREATE INDEX IF NOT EXISTS consumo_llm_usuario_idx ON consumo_llm (usuario, creado_en) "
+    "WHERE usuario IS NOT NULL",
+)
+
+
+def crear_consumo_llm(conn) -> None:
+    """Consumo del modelo por llamada (sin prompts ni respuestas). conversacion_id
+    y usuario quedan nulos para los anónimos."""
+    for sql in SQL_CONSUMO_LLM:
+        conn.execute(sql)
 
 
 def _dimension_actual(conn) -> int | None:
