@@ -81,6 +81,11 @@ class Settings(BaseSettings):
 
     class Config:
         env_file = ".env"
+        # El .env es compartido: también trae variables de docker-compose (puertos, Postgres,
+        # Telegram) y de la evaluación (EVAL_API_PUBLICA_URL, TYPESAFE_API_KEY). Fuera de Docker,
+        # pydantic-settings rechazaría esas líneas del archivo; se ignoran, como ya pasa con el
+        # entorno (una errata en un nombre tampoco avisa: entorno.verificar revisa la llave del bot).
+        extra = "ignore"
 
 
 settings = Settings()

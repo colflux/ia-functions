@@ -209,7 +209,6 @@ def metricas(resultados: list[dict[str, Any]]) -> dict[str, Any]:
     base_rechazo = [r for r in validos if r.get("tipo") != "fuera_de_alcance" and not r.get("saturado")]
     falsos = sum(1 for r in base_rechazo if r.get("rechazo_falso"))
     latencias = [r.get("latencia_s") or 0.0 for r in validos if not r.get("saturado")]
-    costos = [r.get("costo_usd") for r in resultados]
     m = {
         "preguntas": len(resultados),
         "con_chequeo": len(calificables),
@@ -227,8 +226,6 @@ def metricas(resultados: list[dict[str, Any]]) -> dict[str, Any]:
         "tokens_entrada": sum(r.get("tokens_entrada") or 0 for r in resultados),
         "tokens_salida": sum(r.get("tokens_salida") or 0 for r in resultados),
         "tokens_total": sum(r.get("tokens_total") or 0 for r in resultados),
-        "costo_usd": round(sum(c for c in costos if c is not None), 6),
-        "costo_incompleto": any(c is None for c in costos),
         "latencia_p50_s": _percentil(latencias, 0.5),
         "latencia_p95_s": _percentil(latencias, 0.95),
     }
@@ -263,9 +260,9 @@ def totales_bot(filas: list[dict[str, Any]], libro: list[dict[str, Any]] | None 
     """Consumo total del bot en la corrida: todas las preguntas que corrieron (provisionales y
     con falta de insumo incluidas) y los turnos previos de las conversaciones, que se pagan
     aunque no se midan. ``llamadas_llm`` se separa en ``llamadas_cobradas``, ``llamadas_rechazadas``
-    y ``llamadas_consumo_desconocido`` (``esquema.clases_llamadas``); los tokens y el costo son
-    de las cobradas. ``costo_incompleto``: alguna llamada sin precio configurado.
-    ``consumo_perdido``: ids de las preguntas con alguna llamada cuyo consumo no se conoce.
+    y ``llamadas_consumo_desconocido`` (``esquema.clases_llamadas``); los tokens son de las
+    cobradas (sin costo: lo calcula el informe con los precios). ``consumo_perdido``: ids de las
+    preguntas con alguna llamada cuyo consumo no se conoce.
 
     ``pagado`` (si hay libro): lo sumado desde ``consumo_bot.jsonl``, que además incluye las
     llamadas de preguntas interrumpidas, reintentadas o descartadas con --repetir-saturadas
@@ -277,8 +274,6 @@ def totales_bot(filas: list[dict[str, Any]], libro: list[dict[str, Any]] | None 
         "tokens_entrada": sum(r.get("tokens_entrada_previos") or 0 for r in filas),
         "tokens_salida": sum(r.get("tokens_salida_previos") or 0 for r in filas),
     }
-    costos_previos = [r.get("costo_previo_usd", 0.0) for r in filas]
-    previas["costo_usd"] = round(sum(c for c in costos_previos if c is not None), 6)
     entrada = m["tokens_entrada"] + previas["tokens_entrada"]
     salida = m["tokens_salida"] + previas["tokens_salida"]
     return {
@@ -290,8 +285,6 @@ def totales_bot(filas: list[dict[str, Any]], libro: list[dict[str, Any]] | None 
         "tokens_entrada": entrada,
         "tokens_salida": salida,
         "tokens_total": entrada + salida,
-        "costo_usd": round(m["costo_usd"] + previas["costo_usd"], 6),
-        "costo_incompleto": m["costo_incompleto"] or any(c is None for c in costos_previos),
         "consumo_perdido": [r["id"] for r in filas if r.get("consumo_perdido")],
         "turnos_previos": previas,
         "pagado": sumar_libro(libro) if libro is not None else None,

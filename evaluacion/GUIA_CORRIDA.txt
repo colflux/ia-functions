@@ -18,33 +18,36 @@ correr fuera de Docker, pruebas de humo) está en evaluacion/README.md.
 
 Reglas que no cambian
 ---------------------
-- La base es DESECHABLE y de evaluación: proyecto de compose «colflux-eval». NUNCA la de
-  producción. El ejecutor y el paso de anexos exigen EVAL_BASE_DESECHABLE=1.
-- Los datos del backend salen SOLO de la API pública con datos reales (BACKEND_API_BASE_URL).
+- La base es DESECHABLE y de evaluación: proyecto de compose «colflux-eval»
+  (evaluacion/compose.eval.yml). NUNCA la de producción. El ejecutor y el paso de anexos exigen EVAL_BASE_DESECHABLE=1.
+- Los datos del backend salen SOLO de la API pública con datos reales (EVAL_API_PUBLICA_URL del
+  .env; BACKEND_API_BASE_URL es del stack local y de producción, la evaluación no la usa).
   Debe estar desplegada al menos con el commit que arregla el 500 de /api/geo/sitios/
   (confírmalo antes de correr). En este ciclo NO hay backend local. Nunca se usa seed_ghg_data
   ni LOAD_SEED_DATA=1.
 - La corrida solo hace GET al backend, nunca envía «confirmo» y no escribe en mediciones_chat,
   grupos ni document_chunks (lo bloquean las guardias del ejecutor).
 - No se toca docker-compose.yml, ni la imagen, ni los puertos de producción: la evaluación usa
-  su propio compose (plantilla evaluacion/compose.eval.yml.ejemplo).
+  su propio compose (evaluacion/compose.eval.yml, versionado; toma el mismo .env).
 - Corre en un horario de poco uso: la API pública usa la base compartida.
 - La línea base A0 son 3 repeticiones del MISMO comando, sin cambiar nada entre ellas. Las
   variantes (A1, A2: otro prompt, top_k o modelo con --prompt, --top-k, --modelo) se corren
   aparte y van en su propio informe, nunca en el de A0.
 - Todo lo que gasta (corrida, juez, segunda opinión) se lanza solo con permiso del responsable
   de la evaluación.
-- Las llaves se escriben SOLO en los archivos de ~/colflux-eval/ con tu editor. Nunca las pegues
-  en un chat, en un correo ni en la terminal.
+- Las llaves y la configuración van SOLO en el .env de la raíz del repositorio (como en
+  producción), escritas con tu editor. El .env está ignorado en git: nunca lo subas ni lo pegues
+  (ni las llaves) en un chat, en un correo ni en la terminal.
 
 Qué aportas tú (nada de esto va al repositorio, que es público)
 ---------------------------------------------------------------
-- La llave de Cerebras (CEREBRAS_API_KEY) en ~/colflux-eval/eval.env, y la de TypeSafe
-  (TYPESAFE_API_KEY) en ~/colflux-eval/juez.env. Ambos archivos con permiso 600.
+- La llave de Cerebras (CEREBRAS_API_KEY) y la de TypeSafe (TYPESAFE_API_KEY), en el .env.
 - El precio vigente de Cerebras para gpt-oss-120b y el de JEV, con el día en que los
-  consultaste (paso 1).
-- El nombre exacto del modelo de embeddings de producción (EMBEDDING_MODEL; dimensión 768).
-- El Excel del diccionario de campo (no está en el repo): ~/colflux-eval/datos/diccionario.xlsx.
+  consultaste. No van en el .env: se ponen al armar el informe (paso 14).
+- Confirmar que el modelo de embeddings de producción es intfloat/multilingual-e5-base (768),
+  el que fija evaluacion/compose.eval.yml; si no, avisa al responsable antes de correr.
+- El Excel del diccionario de campo (no está en el repo): evaluacion/datos/diccionario.xlsx
+  (evaluacion/datos/ está ignorada en git, como resultados/ y anexos/).
 - entrevista_ejemplo.txt (la entrevista de ejemplo) en evaluacion/anexos/ (ignorada por git) o
   donde diga EVALUACION_ANEXOS.
 - La sesión de Claude Code con la suscripción de claude.ai (para la segunda opinión).
@@ -54,7 +57,7 @@ sigas.
 
 Flujo mensual en corto
 ----------------------
-  a. Preparar una vez: ~/colflux-eval, el entorno de Python y claude con la suscripción
+  a. Preparar una vez: el .env, el entorno de Python y claude con la suscripción
      (pasos 1 a 3).
   b. Levantar la base de evaluación y cargar wiki, diccionario y anexos (pasos 4 a 8).
   c. Capturar la copia de la API (paso 9).
@@ -79,27 +82,28 @@ Pasos (desde la carpeta del repositorio)
 Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Donde dice
 <AAAA-MM> pon el año y el mes de la medición (p. ej. 2026-12).
 
-1. Preparar ~/colflux-eval/ (una vez; fuera del repositorio, que es público):
-     mkdir -p ~/colflux-eval/datos && chmod 700 ~/colflux-eval ~/colflux-eval/datos
-     cp evaluacion/compose.eval.yml.ejemplo ~/colflux-eval/compose.eval.yml
-     cp evaluacion/eval.env.ejemplo ~/colflux-eval/eval.env
-     cp evaluacion/juez.env.ejemplo ~/colflux-eval/juez.env
-     chmod 600 ~/colflux-eval/compose.eval.yml ~/colflux-eval/eval.env ~/colflux-eval/juez.env
-   - compose.eval.yml: cambia las rutas «REEMPLAZAR» por rutas absolutas.
-   - eval.env (ábrelo con tu editor): completa los «COMPLETAR». El bloque «Configuración A0 (no
-     cambiar entre repeticiones)» ya trae LLM_PROVIDER=cerebras, LLM_RESPALDO vacío,
-     CEREBRAS_MODEL=gpt-oss-120b, RETRIEVAL_TOP_K=8, RETRIEVAL_MIN_SCORE=0.78 y EMBEDDING_DIM=768:
-     no los cambies. Pon la llave, EMBEDDING_MODEL (el de producción), BACKEND_API_BASE_URL
-     (https://<api pública>, sin «/api» y sin barra final) y el precio, ENTRE COMILLAS SIMPLES:
-       PRECIOS_LLM='{"gpt-oss-120b": [<entrada>, <salida>]}'   (USD por millón de tokens)
-       PRECIOS_LLM_FECHA=<AAAA-MM-DD, día en que consultaste el precio>
-     Si PRECIOS_LLM se queda con «COMPLETAR», nada arranca: sale «No se pudo empezar:
-     PRECIOS_LLM no es un JSON válido…» con código 2. Sin la fecha, la corrida lo avisa. Hay un
-     --sin-precio, pero deja el costo incompleto: no lo uses en la línea base.
-   - juez.env (ábrelo con tu editor): la llave de TypeSafe, el precio de JEV en PRECIOS_LLM y, en
-     el comentario de al lado, el día en que lo consultaste (el juez no guarda esa fecha:
-     anótala también en el informe mensual).
-   - Deja en ~/colflux-eval/datos/ el diccionario.xlsx. Las plantillas no llevan secretos.
+1. Configurar el .env de la raíz (una vez). El .env está ignorado en git: nunca lo subas ni lo
+   pegues en un chat. Lo leen el compose de la evaluación y los comandos de este repositorio (si
+   una variable ya está en el entorno, manda la del entorno).
+   - Si NO tienes .env: cópialo de la plantilla («cp .env.example .env») y complétalo.
+   - Si YA tienes .env (el del stack local o el de producción): no lo reemplaces. Abre
+     .env.example, copia el bloque «Evaluación (línea base A0)» y pégalo al final de tu .env.
+   En el bloque de evaluación van:
+     EVAL_API_PUBLICA_URL   la API pública con datos reales, http o https, sin «/api» y sin barra
+                            final. No es BACKEND_API_BASE_URL: esa sigue siendo la del stack
+                            local y no se toca. Nunca localhost ni host.docker.internal.
+     TYPESAFE_API_KEY       la llave de TypeSafe (juez).
+   Además, CEREBRAS_API_KEY (más arriba en el .env) debe tener tu llave de Cerebras. Los precios
+   NO van en el .env: la corrida y el juez guardan solo tokens y el costo en dólares lo calcula
+   el informe (paso 14). PRECIOS_LLM, si aparece arriba, es de producción: la evaluación no lo
+   usa.
+   - La configuración fija de A0 (Cerebras gpt-oss-120b sin respaldo, RAG 8 fragmentos y
+     parecido mínimo 0,78, embeddings intfloat/multilingual-e5-base de 768, sin bucket, MCP,
+     wiki) y la base desechable (DATABASE_URL, EVAL_BASE_DESECHABLE) están versionadas en
+     evaluacion/compose.eval.yml, que manda sobre el .env: no las pongas en el .env ni las cambies
+     entre repeticiones.
+   - Deja el diccionario en evaluacion/datos/diccionario.xlsx (crea la carpeta con
+     «mkdir -p evaluacion/datos»; git la ignora).
 
 2. Entorno de Python del juez, la segunda opinión y el informe (una vez; sin torch):
      uv venv .venv --python 3.11
@@ -124,42 +128,43 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
    real con una sola llamada se hace en el paso 13 (--max 1).
 
 4. Levantar la base de evaluación (db en 127.0.0.1:15433, api en :18001, mcp en :18002):
-     docker compose -f ~/colflux-eval/compose.eval.yml -p colflux-eval up -d db api mcp-backend
+     docker compose --env-file .env -f evaluacion/compose.eval.yml up -d db api mcp-backend
    Si la imagen es anterior a PyYAML en requirements.txt, reconstrúyela (mismo comando con
    «build api» en vez de «up -d …»): el Dockerfile no cambia.
 
-5. Fijar embeddings: comprueba que EMBEDDING_MODEL y EMBEDDING_DIM de eval.env son los de
+5. Fijar embeddings: comprueba que EMBEDDING_MODEL y EMBEDDING_DIM de evaluacion/compose.eval.yml son los de
    producción ANTES de cargar nada (si cambian después, hay que recargar todo).
 
-6. Sincronizar la wiki (con WIKI_URL puesta; necesita internet):
-     docker compose -f ~/colflux-eval/compose.eval.yml -p colflux-eval exec api \
+6. Sincronizar la wiki (WIKI_URL ya viene en compose.eval.yml; necesita internet):
+     docker compose --env-file .env -f evaluacion/compose.eval.yml exec api \
        python -m app.scripts.sincronizar_wiki
 
 7. Cargar el diccionario (primero simula, luego aplica):
-     docker compose -f ~/colflux-eval/compose.eval.yml -p colflux-eval exec api \
-       python -m app.scripts.cargar_diccionario /datos/diccionario.xlsx
-     docker compose -f ~/colflux-eval/compose.eval.yml -p colflux-eval exec api \
-       python -m app.scripts.cargar_diccionario /datos/diccionario.xlsx --aplicar
+     docker compose --env-file .env -f evaluacion/compose.eval.yml exec api \
+       python -m app.scripts.cargar_diccionario evaluacion/datos/diccionario.xlsx
+     docker compose --env-file .env -f evaluacion/compose.eval.yml exec api \
+       python -m app.scripts.cargar_diccionario evaluacion/datos/diccionario.xlsx --aplicar
 
 8. Preparar anexos (repetirlo reemplaza la fuente):
-     docker compose -f ~/colflux-eval/compose.eval.yml -p colflux-eval run --rm --no-deps \
+     docker compose --env-file .env -f evaluacion/compose.eval.yml run --rm --no-deps \
        -e EVAL_BASE_DESECHABLE=1 api python -m evaluacion.preparar_anexos
    Lee evaluacion/anexos/entrevista_ejemplo.txt. Sin el archivo, las preguntas que lo citan
    (B36, M08) no corren y quedan como falta de insumo.
 
 9. Capturar la copia de la API pública (solo GET, sin llaves; sin Docker), justo antes de las
-   corridas. La dirección DEBE ser la misma BACKEND_API_BASE_URL de eval.env; este comando la
-   toma de ahí (lee solo esa línea, no la llave):
-     .venv/bin/python -m evaluacion.capturar_api --salida ~/colflux-eval/datos/copia_api.json \
-       --base-url "$(grep '^BACKEND_API_BASE_URL=' ~/colflux-eval/eval.env | cut -d= -f2-)" \
+   corridas. La dirección es EVAL_API_PUBLICA_URL del .env, que el comando toma de ahí y muestra
+   antes de pedir:
+     .venv/bin/python -m evaluacion.capturar_api --salida evaluacion/datos/copia_api.json \
        --banco evaluacion/banco/ --datos
-   /api/auth/me/ da 401 sin llaves: es lo esperado. Usa esta misma copia en las 3 corridas.
+   /api/auth/me/ da 401 sin llaves: es lo esperado. Si no responde ninguna ruta de datos (o casi
+   ninguna), no escribe la copia y termina con código 2: revisa EVAL_API_PUBLICA_URL en el .env
+   y que la API esté arriba. Usa esta misma copia en las 3 corridas.
 
 10. Correr las 3 repeticiones (en el contenedor api). El MISMO comando tres veces, cambiando
     solo el id de la corrida (r1, luego r2, luego r3; el id empieza por una letra o un número):
-      docker compose -f ~/colflux-eval/compose.eval.yml -p colflux-eval run --rm --no-deps \
+      docker compose --env-file .env -f evaluacion/compose.eval.yml run --rm --no-deps \
         -e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= api python -m evaluacion.ejecutar \
-        --banco evaluacion/banco/ --copia-api /datos/copia_api.json --sesion simulada \
+        --banco evaluacion/banco/ --copia-api evaluacion/datos/copia_api.json --sesion simulada \
         --pausa 3 --corrida A0-<AAAA-MM>-r1
     Los resultados quedan en evaluacion/resultados/A0-<AAAA-MM>-r1/ (y r2, r3). Antes de la
     primera pregunta el ejecutor revisa el banco contra la copia y el entorno; si algo falla,
@@ -168,7 +173,7 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
     - Código 0: bien. Si la consola lista SATURADO (el proveedor no atendió o no respondió a
       tiempo) o «Falla técnica», repítelas ANTES de juzgar, cuando el proveedor se recupere
       (no repite las demás; lo pagado queda en el libro):
-        docker compose -f ~/colflux-eval/compose.eval.yml -p colflux-eval run --rm --no-deps \
+        docker compose --env-file .env -f evaluacion/compose.eval.yml run --rm --no-deps \
           -e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= api python -m evaluacion.ejecutar \
           --reanudar evaluacion/resultados/A0-<AAAA-MM>-r1 --repetir-saturadas
       Una pregunta que la segunda vez vuelve a quedar «sin respuesta a tiempo» ya cuenta como
@@ -180,31 +185,29 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
       nuevo con otro --corrida.
     - Código 2: no se pudo correr, o el proveedor la detuvo. La corrida se para sola si Cerebras
       responde 401 (llave), 402 (crédito), 403 (permiso) o 404 (modelo): la consola dice qué
-      revisar en eval.env o en el panel de Cerebras. Cuando lo corrijas, sigue con el comando
+      revisar en el .env o en el panel de Cerebras. Cuando lo corrijas, sigue con el comando
       de arriba (--reanudar … --repetir-saturadas).
     - Código 130: la interrumpiste (Ctrl+C) o se cayó. Para seguir sin repetir preguntas, el
       mismo comando de arriba SIN --repetir-saturadas.
-    La consola trae siempre el «Siguiente paso» con las rutas ya listas (la copia como
-    ~/colflux-eval/datos/copia_api.json). En el contenedor, anteponle la parte
+    La consola trae siempre el «Siguiente paso» con las rutas ya listas (relativas a la raíz del
+    repositorio: sirven igual dentro y fuera del contenedor). En el contenedor, anteponle la parte
     «docker compose … run --rm --no-deps -e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= api» a los
     comandos que empiezan por «python -m evaluacion.ejecutar»; los demás van fuera de Docker.
     Lee también los avisos:
-    - «Costo pagado del bot»: el que cuenta; contrástalo con el panel de Cerebras. «Detalle»
-      solo lo desglosa: cuenta las llamadas cobradas y, aparte, las que el proveedor rechazó
-      sin cobrar.
-    - «PRECIOS_LLM_FECHA está vacía» o «sin completar (dice COMPLETAR)»: anota en eval.env el
-      día en que consultaste el precio antes de la siguiente repetición.
+    - «Consumo pagado del bot»: llamadas cobradas y tokens de entrada y salida; es el que se
+      contrasta con el panel de Cerebras. «Detalle» solo lo desglosa. El costo en dólares sale
+      en el informe (paso 14).
     - «… preguntas fallaron con la misma causa»: más del 20 % con la misma falla del bot casi
       siempre es configuración o proveedor; consulta con el responsable antes de juzgar.
-    - «no se conoce el consumo de N llamadas»: el costo pagado puede ser mayor (llamadas sin
+    - «no se conoce el consumo de N llamadas»: el consumo pagado puede ser mayor (llamadas sin
       respuesta a tiempo, cortadas con Ctrl+C o con error, que pudieron cobrarse); contrástalo
       con el panel de Cerebras.
     Reanudar con otro proveedor, modelo, embeddings, banco, copia, prompt, top_k, parecido
-    mínimo, auxiliares, corpus o tabla de precios se rechaza (dice qué cambió).
+    mínimo, auxiliares o corpus se rechaza (dice qué cambió).
 
 11. Verificar la copia UNA vez, solo después de la última repetición (r3) y de sus repeticiones
     de saturadas (solo GET, sin llaves; sin Docker):
-      .venv/bin/python -m evaluacion.verificar_copia --copia ~/colflux-eval/datos/copia_api.json \
+      .venv/bin/python -m evaluacion.verificar_copia --copia evaluacion/datos/copia_api.json \
         --corrida evaluacion/resultados/A0-<AAAA-MM>-r3
     La carpeta de --corrida tiene que existir. Antes de pedir nada exige que la copia y el
     servidor sean los que usó la corrida.
@@ -215,20 +218,17 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
     Código 2: error (copia o corrida que no existen, copia o servidor distintos, o una ruta sin
       respuesta por la red): repítelo más tarde.
 
-12. Juzgar cada corrida (fuera de Docker; gasta crédito de TypeSafe). Los paréntesis cargan
-    juez.env solo para ese comando, así la llave no queda en tu terminal. Primero una prueba
-    corta:
-      ( . ~/colflux-eval/juez.env && .venv/bin/python -m evaluacion.juez \
-          --judge evaluacion/resultados/A0-<AAAA-MM>-r1 --max 5 )
+12. Juzgar cada corrida (fuera de Docker; gasta crédito de TypeSafe). La llave sale del .env;
+    el juez no pide precios (guarda tokens). Primero una prueba corta:
+      .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/A0-<AAAA-MM>-r1 --max 5
     Luego completo, una vez por cada corrida (r1, r2, r3):
-      ( . ~/colflux-eval/juez.env && .venv/bin/python -m evaluacion.juez \
-          --judge evaluacion/resultados/A0-<AAAA-MM>-r1 )
-    Antes de la primera llamada revisa que la corrida no tenga errores del banco y que el banco,
-    la llave y el precio estén bien; si algo falta termina con código 2 sin gastar y dice qué hacer. Si
+      .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/A0-<AAAA-MM>-r1
+    Antes de la primera llamada revisa que la corrida no tenga errores del banco y que el banco y
+    la llave estén bien; si algo falta termina con código 2 sin gastar y dice qué hacer. Si
     TYPESAFE_API_KEY sigue con el valor de la plantilla sale «No se pudo juzgar:
-    TYPESAFE_API_KEY tiene todavía el valor de la plantilla…»: pon la llave en juez.env. Si dice
+    TYPESAFE_API_KEY tiene todavía el valor de la plantilla…»: pon la llave en el .env. Si dice
     «no se pudo armar el cliente de TypeSafe», no hizo ninguna llamada: revisa TYPESAFE_BASE_URL
-    (déjala vacía) y la llave en juez.env, y repite el comando que trae.
+    (déjala vacía) y la llave en el .env, y repite el comando que trae.
     Código 0: juicio completo. La consola termina con el siguiente paso: si faltan repeticiones
       por juzgar, júzgalas; cuando estén todas, sigue con la segunda opinión (paso 13). Si en
       cambio dice que quedan filas saturadas o con falla técnica, sigue el orden de «Si quedan
@@ -238,7 +238,7 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
     Código 2: no se pudo empezar, no se pudo leer o escribir un archivo (dice cuál), o
       TypeSafe rechazó la llamada. En ese último caso dice «Juicio detenido» y se para en la
       primera pregunta con el problema, porque repetir no lo arregla:
-        - 401 (llave inválida): revisa TYPESAFE_API_KEY en juez.env (cópiala de nuevo del
+        - 401 (llave inválida): revisa TYPESAFE_API_KEY en el .env (cópiala de nuevo del
           panel de TypeSafe);
         - 402 (sin crédito): recarga crédito en el panel de TypeSafe;
         - 403 (sin permiso): revisa en el panel que la llave pueda usar el modelo de
@@ -250,13 +250,10 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
     Si dice que el juicio es de otra configuración (rúbrica, versión de la evidencia, modelo,
     umbral, banco...), repite con --rehacer al final (juzga todo de nuevo; lo ya pagado sigue en
     consumo_juez.jsonl, el libro que se contrasta con el panel de TypeSafe).
-    Si el costo sale «incompleto», mira el motivo que da la consola:
-      - «falta el precio en PRECIOS_LLM»: completa el precio de JEV en juez.env antes del
-        informe;
-      - «no se conoce el consumo de N llamadas… el real puede ser mayor»: alguna llamada no
-        tuvo respuesta a tiempo, dio un error del servidor o uno inesperado, o la cortaste con
-        Ctrl+C, y pudo cobrarse sin que se sepa cuánto. No hay nada que corregir en juez.env:
-        contrasta el costo con el panel de TypeSafe.
+    Si el consumo sale «incompleto» («no se conoce el consumo de N llamadas… el real puede ser
+    mayor»): alguna llamada no tuvo respuesta a tiempo, dio un error del servidor o uno
+    inesperado, o la cortaste con Ctrl+C, y pudo cobrarse sin que se sepa cuánto. No hay nada que
+    corregir en el .env: contrasta el consumo con el panel de TypeSafe.
 
     Si quedan saturadas después de juzgar (o el informe dice «el juicio es más viejo que la
     corrida»), en este orden:
@@ -306,7 +303,19 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
 14. Informe con las 3 carpetas (fuera de Docker; no llama a ningún modelo ni gasta):
       .venv/bin/python -m evaluacion.informe --corridas evaluacion/resultados/A0-<AAAA-MM>-r1 \
         evaluacion/resultados/A0-<AAAA-MM>-r2 evaluacion/resultados/A0-<AAAA-MM>-r3 \
-        --salida evaluacion/resultados/informe-A0-<AAAA-MM>
+        --salida evaluacion/resultados/informe-A0-<AAAA-MM> \
+        --precios '{"gpt-oss-120b": [<entrada>, <salida>], "jev-1.13.0": [<entrada>, <salida>]}' \
+        --fecha-precios <AAAA-MM-DD>
+    Los precios son USD por millón de tokens (con punto decimal), consultados en la página de
+    precios de Cerebras y de TypeSafe; --fecha-precios es el día en que los consultaste. Con
+    ellos el costo queda también en informe.json. Sin ellos el informe se arma igual, con
+    tokens, y el costo dice «sin precio» (nunca 0): en la sección «Costo» del HTML hay un campo
+    por modelo para ponerlos o cambiarlos, y todas las cifras de costo (bot, juez, total y por
+    pregunta) se recalculan al instante; el botón «Copiar enlace con estos precios» guarda los
+    precios en la dirección para compartirla. Si la consola o la página dicen «Aviso de precios»
+    (falta el precio de un modelo, o un modelo con precio no tiene tokens: nombre mal escrito),
+    corrige el nombre con la lista de modelos que da y vuelve a armar el informe. La precisión no
+    depende de los precios.
     --salida tiene que quedar dentro de evaluacion/resultados/ (git la ignora) o fuera del
     repositorio. Ahí quedan informe.html (ábrelo en el navegador; no lleva las respuestas del
     bot) e informe.json con los mismos números. Al informe mensual se pega lo que está ANTES de
@@ -332,7 +341,7 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
       ver con correr menos de 3 repeticiones.
 
 15. Apagar (conserva el volumen; con «down -v» borra la base de evaluación):
-      docker compose -f ~/colflux-eval/compose.eval.yml -p colflux-eval down
+      docker compose --env-file .env -f evaluacion/compose.eval.yml down
 
 Resultados (evaluacion/resultados/<corrida>/, ignorada por git; no se suben)
 ----------------------------------------------------------------------------

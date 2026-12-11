@@ -1,7 +1,7 @@
 """Decorador del LLMProvider que anota el consumo de cada llamada durante la evaluación.
 
 Envuelve al proveedor (el FailoverProvider del container) ANTES de armar el orquestador.
-Anota solo tokens, proveedor, modelo, latencia, costo y causa de rechazo por llamada: nunca los
+Anota solo tokens, proveedor, modelo, latencia y causa de rechazo por llamada: nunca los
 mensajes, el prompt ni la respuesta. Las herramientas usadas no salen de aquí sino de
 ``respond()["tools_used"]`` del orquestador, que incluye las que añade el código.
 
@@ -33,7 +33,7 @@ Clasificación (``clasificar_rechazo``):
 
 Consumo perdido: una llamada sin respuesta a tiempo o con un 502/504 de la pasarela pudo
 llegar al modelo y cobrarse sin que el cliente vea el consumo. Se anota ``consumo_perdido``
-(costo desconocido, no 0), igual que una llamada que lanza un error o que se corta con Ctrl+C.
+(consumo desconocido, no 0), igual que una llamada que lanza un error o que se corta con Ctrl+C.
 """
 
 from __future__ import annotations
@@ -160,9 +160,9 @@ class LLMMedido(LLMProvider):
             # Una falla del bot manda sobre un rechazo de infraestructura en la misma llamada.
             del_bot = [c for c, bot in rechazos if bot]
             causa = del_bot[0] if del_bot else (rechazos[-1][0] if rechazos else None)
-            # Un rechazo sin respuesta a tiempo o de la pasarela pudo cobrarse: costo desconocido.
+            # Un rechazo sin respuesta a tiempo o de la pasarela pudo cobrarse: consumo desconocido.
             incierto = any(c in CAUSAS_CONSUMO_INCIERTO for c, _ in rechazos)
-            llamada = LlamadaLLM(latencia_s=latencia, saturado=True, costo_usd=None if incierto else 0.0,
+            llamada = LlamadaLLM(latencia_s=latencia, saturado=True,
                                  causa=causa, fallo_bot=bool(del_bot), consumo_perdido=incierto)
         elif consumo is None:
             llamada = LlamadaLLM(latencia_s=latencia, sin_usage=True)
@@ -170,7 +170,7 @@ class LLMMedido(LLMProvider):
             llamada = LlamadaLLM(
                 proveedor=consumo.proveedor, modelo=consumo.modelo,
                 tokens_entrada=int(consumo.tokens_entrada or 0), tokens_salida=int(consumo.tokens_salida or 0),
-                latencia_s=latencia, costo_usd=consumo.costo_usd, estimado=bool(consumo.estimado),
+                latencia_s=latencia, estimado=bool(consumo.estimado),
             )
         self._guardar(llamada)
         return reply

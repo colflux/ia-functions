@@ -6,7 +6,7 @@ la huella con ``sha256_respuestas`` de ``evaluacion/copia_api.py`` y la compara 
 Así se sabe si los datos reales cambiaron mientras se corría (y si los valores esperados que
 salieron de la copia siguen valiendo).
 
-    python -m evaluacion.verificar_copia --copia ~/colflux-eval/datos/copia_api.json \\
+    .venv/bin/python -m evaluacion.verificar_copia --copia evaluacion/datos/copia_api.json \\
         --corrida evaluacion/resultados/<corrida> [--pausa 1]
 
 Antes de pedir nada exige que la copia sea la que usó la corrida: misma huella de las respuestas
@@ -55,7 +55,7 @@ AYUDA = """Comprueba que los datos de la API pública no cambiaron durante la co
 
 Vuelve a pedir (solo GET, sin llaves) las mismas rutas que tiene la copia y compara su huella con
 la de la copia. Hazlo una vez, después de la última repetición:
-    .venv/bin/python -m evaluacion.verificar_copia --copia ~/colflux-eval/datos/copia_api.json \\
+    .venv/bin/python -m evaluacion.verificar_copia --copia evaluacion/datos/copia_api.json \\
         --corrida evaluacion/resultados/<corrida>
 
 Antes de pedir nada exige que la copia y el servidor sean los que usó la corrida.

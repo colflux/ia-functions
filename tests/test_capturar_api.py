@@ -154,9 +154,12 @@ def test_la_copia_se_escribe_y_el_ejecutor_la_puede_leer(doble, tmp_path):
     assert not list(tmp_path.rglob("*.tmp"))
 
 
-def test_la_salida_dentro_del_repo_solo_en_resultados(tmp_path):
+def test_la_salida_dentro_del_repo_solo_en_resultados_o_datos(tmp_path):
     assert cap.validar_salida(tmp_path / "x.json") == (tmp_path / "x.json").resolve()
     assert cap.validar_salida(cap.RESULTADOS / "copia.json").name == "copia.json"
+    # evaluacion/datos/: la carpeta de la copia en la guía, ignorada por git como resultados/
+    assert cap.validar_salida(cap.DATOS / "copia_api.json") == (cap.DATOS / "copia_api.json").resolve()
+    assert cap.validar_salida(cap.RAIZ / "evaluacion" / "datos" / "copia_api.json").name == "copia_api.json"
     with pytest.raises(cap.ErrorCaptura, match="dentro del repositorio"):
         cap.validar_salida(cap.RAIZ / "copia_api.json")
 
@@ -177,13 +180,71 @@ preguntas:
     assert "/api/geo/series/?gas=CH4&sitio=105" in json.loads(salida.read_text())["respuestas"]
     assert "sha256" in capsys.readouterr().out
     # sin base-url o con salida dentro del repo: error claro, sin pedir nada
-    monkeypatch.delenv("BACKEND_API_BASE_URL", raising=False)
+    monkeypatch.delenv("EVAL_API_PUBLICA_URL", raising=False)
+    capsys.readouterr()
     assert cap.main(["--salida", str(tmp_path / "otra.json")]) == 2
+    assert "falta EVAL_API_PUBLICA_URL" in capsys.readouterr().err
     assert cap.main(["--salida", str(cap.RAIZ / "copia.json"), "--base-url", BASE]) == 2
 
 
+def _main_con_doble(monkeypatch, manejador, *args):
+    real = httpx.Client
+    monkeypatch.setattr(cap.httpx, "Client", lambda **k: real(**{**k, "transport": httpx.MockTransport(manejador)}))
+    monkeypatch.setattr(cap.time, "sleep", lambda s: None)
+    return cap.main(["--pausa", "0", *args])
+
+
+def test_toma_eval_api_publica_url_y_no_backend_api_base_url(doble, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("EVAL_API_PUBLICA_URL", BASE)
+    monkeypatch.setenv("BACKEND_API_BASE_URL", "http://host.docker.internal:8000")  # la del stack local
+    assert _main_con_doble(monkeypatch, doble, "--salida", str(tmp_path / "c.json")) == 0
+    assert json.loads((tmp_path / "c.json").read_text())["base_url"] == BASE
+    assert f"Se captura de {BASE} (EVAL_API_PUBLICA_URL del .env)." in capsys.readouterr().err
+    assert {str(r.url.host) for r in doble.peticiones} == {"api-publica.colflux.test"}
+
+
+@pytest.mark.parametrize("url", ["http://host.docker.internal:8000", "http://localhost:8000", "http://127.0.0.1",
+                                 "http://api.localhost"])
+def test_direccion_local_se_rechaza_sin_pedir(doble, tmp_path, monkeypatch, capsys, url):
+    monkeypatch.setenv("EVAL_API_PUBLICA_URL", url)
+    assert _main_con_doble(monkeypatch, doble, "--salida", str(tmp_path / "c.json")) == 2
+    err = capsys.readouterr().err
+    assert "es local" in err and "EVAL_API_PUBLICA_URL" in err and doble.peticiones == []
+    assert not (tmp_path / "c.json").exists()
+
+
+def test_completar_en_la_variable_es_falta(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("EVAL_API_PUBLICA_URL", "COMPLETAR")
+    assert cap.main(["--salida", str(tmp_path / "c.json")]) == 2
+    assert "falta EVAL_API_PUBLICA_URL" in capsys.readouterr().err
+
+
+def test_sin_respuesta_de_ninguna_ruta_no_escribe_la_copia(tmp_path, monkeypatch, capsys):
+    def caida(req):
+        raise httpx.ConnectError("sin conexión", request=req)
+    monkeypatch.setenv("EVAL_API_PUBLICA_URL", BASE)
+    assert _main_con_doble(monkeypatch, caida, "--salida", str(tmp_path / "c.json")) == 2
+    err = capsys.readouterr().err
+    assert "5 de 5 rutas de datos sin respuesta o con error del servidor" in err
+    assert "la copia no se escribió. Revisa EVAL_API_PUBLICA_URL" in err
+    assert not (tmp_path / "c.json").exists()
+
+
+def test_mas_de_la_mitad_con_error_no_escribe_y_pocas_si(doble, tmp_path, monkeypatch):
+    # 1 de 5 con error (series): sirve; el 401 de /api/auth/me/ no cuenta como falla
+    assert cap.rutas_fallidas(_capturar(doble)["respuestas"]) == (["/api/geo/series/"], 5)
+
+    def casi_caida(req):
+        if req.url.path in ("/api/geo/sitios/", "/api/geo/resumen/"):
+            return httpx.Response(502, text="pasarela")
+        return doble(req)  # además, /api/geo/series/ da 500: 3 de 5
+    monkeypatch.setenv("EVAL_API_PUBLICA_URL", BASE)
+    assert _main_con_doble(monkeypatch, casi_caida, "--salida", str(tmp_path / "c.json")) == 2
+    assert not (tmp_path / "c.json").exists()
+
+
 def test_validar_salida_nombra_lo_que_se_guarda():
-    with pytest.raises(cap.ErrorCaptura, match="la corrida no puede quedar dentro del repositorio"):
+    with pytest.raises(cap.ErrorCaptura, match="la corrida no puede quedar dentro del repositorio .*evaluacion/datos/"):
         cap.validar_salida(cap.RAIZ / "evaluacion", que="la corrida")
     assert cap.validar_salida(cap.RESULTADOS / "x") == (cap.RESULTADOS / "x").resolve()
 

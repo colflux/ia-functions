@@ -6,8 +6,25 @@ es el esquema: si este documento y el código no coinciden, manda el código.
 
 > El repositorio es público. El banco (`evaluacion/banco/*.yaml`) sí se versiona: sus preguntas y
 > los nombres de personas que trae son públicos. Nunca van al repositorio las llaves, los anexos
-> (`evaluacion/anexos/`), los resultados (`evaluacion/resultados/`) ni la copia de la API: las dos
-> carpetas están en `.gitignore` y las llaves viven solo en `~/colflux-eval/` (permiso 600).
+> (`evaluacion/anexos/`), los resultados (`evaluacion/resultados/`) ni los datos (copia de la API y
+> diccionario, en `evaluacion/datos/`): las tres carpetas están en `.gitignore`. Las llaves viven
+> en el `.env` de la raíz, como en producción, también ignorado en git: nunca lo subas ni lo pegues
+> en un chat.
+
+**Configuración**: en el `.env` de la raíz (si no existe, cópialo de `.env.example`; si ya
+existe, pega al final el bloque «Evaluación (línea base A0)» de `.env.example`) completa
+`EVAL_API_PUBLICA_URL` (la API pública, http o https, sin `/api` ni barra final) y
+`TYPESAFE_API_KEY`, y deja tu llave en `CEREBRAS_API_KEY` (más arriba en el archivo).
+`BACKEND_API_BASE_URL` es del stack local y de producción: la evaluación no la usa del `.env`
+(el compose de la evaluación le pone `EVAL_API_PUBLICA_URL`). Los precios no van en el `.env`:
+la corrida y el juez guardan solo tokens y el costo lo calcula el informe (`--precios` o los
+campos de su HTML). Lo leen el compose de la evaluación ([`compose.eval.yml`](compose.eval.yml),
+siempre con `docker compose --env-file .env -f evaluacion/compose.eval.yml …` desde la raíz: el
+servicio `api` con `env_file: ../.env`, y `mcp-backend` solo con la URL, sin llaves, como en
+producción) y los comandos `.venv/bin/python -m evaluacion.…` corridos desde la raíz (el
+paquete carga el `.env` al importarse; una variable que ya esté en el entorno manda sobre el archivo).
+La configuración fija de A0 no va en el `.env` (lo comparte el stack local de desarrollo): está
+versionada en el `environment:` de `compose.eval.yml`, que manda sobre el `.env`.
 
 Paso a paso para correrla cada mes: [`GUIA_CORRIDA.txt`](GUIA_CORRIDA.txt).
 
@@ -15,11 +32,12 @@ Paso a paso para correrla cada mes: [`GUIA_CORRIDA.txt`](GUIA_CORRIDA.txt).
 
 **A0** es el bot de hoy sin tocar nada: Cerebras `gpt-oss-120b` sin respaldo, embeddings
 `multilingual-e5-base` (768), 8 fragmentos del RAG con parecido mínimo 0,78, el prompt de
-producción y la copia congelada de la API pública. Esos valores están en el bloque «Configuración
-A0» de [`eval.env.ejemplo`](eval.env.ejemplo).
+producción y la copia congelada de la API pública. Esos valores están versionados en el
+`environment:` de [`compose.eval.yml`](compose.eval.yml) y quedan registrados en cada corrida
+(`entorno` y `configuracion` de `corrida.json`).
 
 La línea base son **3 repeticiones del MISMO comando**, sin cambiar nada entre ellas (mismo banco,
-misma copia, mismo `eval.env`). El informe junta esas 3 y se niega a juntar corridas distintas.
+misma copia, mismo commit y mismo `.env`). El informe junta esas 3 y se niega a juntar corridas distintas.
 Las variantes (**A1**, **A2**: otro prompt, otro `top_k`, otro modelo, con `--prompt`, `--top-k`,
 `--modelo`) se corren aparte y van en su propio informe, **nunca en el mismo informe que A0**.
 
@@ -40,11 +58,11 @@ rejuzgada es la 1 y ya tenía segunda opinión, esta se repite con `--rehacer` a
 | Módulo | Qué hace | Gasta |
 |---|---|---|
 | `banco.py` | Carga y valida el YAML del banco (uno o varios archivos de una carpeta). | — |
-| `capturar_api.py` | Captura los GET de la lista blanca de la API pública (sin llaves) en un archivo local con fecha, servidor y huella sha256. | — |
+| `capturar_api.py` | Captura los GET de la lista blanca de la API pública (sin llaves) en un archivo local con fecha, servidor y huella sha256. La dirección sale de `EVAL_API_PUBLICA_URL` (o `--base-url`); rechaza una local (localhost, host.docker.internal) y, si no responde ninguna ruta de datos o fallan más de la mitad (sin respuesta o 5xx), no escribe la copia (código 2). | — |
 | `copia_api.py` | Lee la copia y resuelve las referencias `copia:/<ruta>\|<pasos>` de marcadores y valores esperados. | — |
 | `ejecutar.py` | Corre el banco dentro del proceso con el mismo orquestador de `/chat`, una pregunta a la vez, con un usuario distinto por pregunta. Reanudable. Escribe la carpeta de la corrida y el libro `consumo_bot.jsonl`. | Cerebras |
-| `entorno.py` | Verificación previa (fuentes, precio, auxiliares, embeddings, corpus, MCP). Si falta algo, aborta antes de la primera pregunta. | — |
-| `medicion.py` | Envuelve el proveedor del modelo: anota tokens, modelo, latencia, costo y la causa de cada rechazo (nunca textos). Decide si un rechazo es SATURADO, «sin respuesta a tiempo» o respuesta fallida del bot. | — |
+| `entorno.py` | Verificación previa (fuentes, auxiliares, embeddings, corpus, MCP). Si falta algo, aborta antes de la primera pregunta. | — |
+| `medicion.py` | Envuelve el proveedor del modelo: anota tokens, modelo, latencia y la causa de cada rechazo (nunca textos). Decide si un rechazo es SATURADO, «sin respuesta a tiempo» o respuesta fallida del bot. | — |
 | `chequeos.py` | Chequeos automáticos de cada respuesta: herramientas, negativa, valores y fuentes. | — |
 | `corrida.py` | Selección de preguntas, métricas, falta de insumo, errores del banco y totales del bot. | — |
 | `esquema.py` | Formato único de la carpeta de la corrida (lo escribe el ejecutor; lo leen juez, segunda opinión e informe). | — |
@@ -213,8 +231,8 @@ Todas en `document_chunks`, por `collection`:
 
 ### Lo que verifica el ejecutor antes de la primera pregunta
 
-Herramientas MCP en el registro, un único proveedor (`LLM_RESPALDO` vacío) con su llave y su
-precio, `WIKI_URL` vacía, filas de la wiki > 0 y la huella de `search_index.json`, filas del
+Herramientas MCP en el registro, un único proveedor (`LLM_RESPALDO` vacío) con su llave,
+`WIKI_URL` vacía, filas de la wiki > 0 y la huella de `search_index.json`, filas del
 diccionario > 0 (si hay preguntas que lo usan), anexos cargados (si hay preguntas que los usan),
 modo de sesión, `BUCKET_NAME` vacío, modelo y dimensión de embeddings (y que coinciden con la
 base), formato de `EVAL_HERRAMIENTAS_AUXILIARES` y la huella del corpus. Si falta algo, aborta con
@@ -274,18 +292,17 @@ Cada llamada al modelo se anota en el momento en **`consumo_bot.jsonl`**, un lib
 error, interrumpidas, reintentadas o descartadas con `--repetir-saturadas`, y las de los turnos
 previos. Es **lo pagado**, la cifra que se contrasta con el panel de Cerebras.
 
-Al terminar, la consola da el **«Costo pagado del bot»** (`totales_bot.pagado`, según el libro):
-es el que cuenta para el informe y el que se contrasta con el panel de Cerebras. La línea
-**«Detalle»** lo desglosa: preguntas medidas (`global.costo_usd`), todo lo que corrió con turnos
-previos, preguntas en prueba y falta de insumo (`totales_bot.costo_usd`) y, además, reintentos e
-interrumpidas.
+Al terminar, la consola da el **«Consumo pagado del bot»** (`totales_bot.pagado`, según el libro:
+llamadas cobradas y tokens de entrada y salida, también por modelo en `por_modelo`): es el que
+cuenta para el informe y el que se contrasta con el panel de Cerebras. La línea **«Detalle»** lo
+desglosa en tokens: preguntas medidas (`global`), todo lo que corrió con turnos previos, preguntas
+en prueba y falta de insumo (`totales_bot`) y, además, reintentos e interrumpidas.
 
-`PRECIOS_LLM` va entre comillas simples en `eval.env`. Si quedó con «COMPLETAR» (o no es un JSON),
-nada arranca: «No se pudo empezar: PRECIOS_LLM no es un JSON válido…» con código 2. Sin precio del
-modelo el ejecutor no arranca (salvo `--sin-precio`, que deja el costo incompleto). Una llamada
-cuyo consumo no se conoce se marca `consumo_perdido` y el costo sale «incompleto»: llamadas sin
-respuesta a tiempo, errores 502/504 de la pasarela y Ctrl+C durante una llamada (pudieron
-cobrarse). La consola avisa que el costo pagado puede ser mayor y que lo contrastes con el panel.
+La corrida no pide ni guarda precios: registra solo tokens (por llamada, por pregunta y por
+modelo) y el costo en dólares lo calcula el informe. Una llamada cuyo consumo no se conoce se
+marca `consumo_perdido` y el consumo sale «incompleto»: llamadas sin respuesta a tiempo, errores
+502/504 de la pasarela y Ctrl+C durante una llamada (pudieron cobrarse). La consola avisa que el
+consumo pagado puede ser mayor y que lo contrastes con el panel.
 
 En el libro, cada llamada cae en una de tres clases: **pagada** (el modelo la atendió y se conoce
 su consumo; los tokens son de estas), **rechazada sin cobro** (el proveedor no la atendió: 429,
@@ -295,10 +312,8 @@ cobradas») y el informe («Llamadas pagadas») cuentan solo las primeras; las o
 `llamadas_rechazadas`, `llamadas_consumo_desconocido`, turnos previos incluidos); en una corrida
 anterior a esos campos, el informe la saca de las filas.
 
-**Avisos de la corrida** (consola y `corrida.json` → `avisos`): `PRECIOS_LLM_FECHA` vacía o sin
-completar (con «COMPLETAR»; el costo no dice de qué día es el precio y el informe la trata como sin
-fecha) y la misma falla del bot en más del 20 % de las filas (casi
-siempre es configuración o proveedor, no el bot: revísalo antes de juzgar).
+**Avisos de la corrida** (consola y `corrida.json` → `avisos`): la misma falla del bot en más del
+20 % de las filas (casi siempre es configuración o proveedor, no el bot: revísalo antes de juzgar).
 
 ### Archivos de la corrida
 
@@ -306,7 +321,7 @@ En `evaluacion/resultados/<corrida>/`: `corrida.json` (todo; esquema `colflux-ev
 `preguntas.csv`, `resumen.csv`, `avance.jsonl` (para reanudar) y `consumo_bot.jsonl`. La corrida
 registra la configuración que debe ser igual entre repeticiones: huellas del banco, del prompt, de
 la copia, de la wiki y del corpus; proveedor, modelo, embeddings, `top_k`, parecido mínimo,
-herramientas auxiliares, registro MCP, tabla de precios con `PRECIOS_LLM_FECHA` y commit de git.
+herramientas auxiliares, registro MCP y commit de git.
 
 `--salida` (carpeta donde se crea la de la corrida) tiene que quedar dentro de
 `evaluacion/resultados/` (el valor por defecto) o fuera del repositorio. `--corrida` (el nombre de
@@ -314,17 +329,17 @@ esa carpeta) empieza por una letra o un número y solo admite letras, números, 
 
 Códigos de salida de `ejecutar`: **0** bien; **1** errores del banco (PARAR: la corrida no empezó;
 corrige el banco y vuelve a correr, ver arriba); **2** no se pudo correr (falta algo en el entorno, ruta
-mala, `PRECIOS_LLM` inválido) o el proveedor la detuvo (401, 402, 403 o 404: la consola dice qué
+mala) o el proveedor la detuvo (401, 402, 403 o 404: la consola dice qué
 revisar); **130** interrumpida (sigue con `--reanudar <carpeta>`). La consola termina con el
-«Siguiente paso» y sus comandos con rutas relativas al repositorio y la copia en
-`~/colflux-eval/datos/`. Variables propias del ejecutor:
+«Siguiente paso» y sus comandos con rutas relativas al repositorio (la copia, en
+`evaluacion/datos/`, tiene la misma ruta dentro y fuera del contenedor). Variables propias del ejecutor:
 `EVAL_BASE_DESECHABLE=1` (obligatoria), `EVALUACION_ANEXOS`, `EVAL_COPIA_API`, `EVAL_BANCO`,
 `EVAL_SESION`, `EVAL_PAUSA_S`, `EVAL_WIKI_URL` y `EVAL_HERRAMIENTAS_AUXILIARES`.
 
 ### Verificación de la copia
 
 ```bash
-.venv/bin/python -m evaluacion.verificar_copia --copia ~/colflux-eval/datos/copia_api.json \
+.venv/bin/python -m evaluacion.verificar_copia --copia evaluacion/datos/copia_api.json \
   --corrida evaluacion/resultados/<corrida>
 ```
 
@@ -340,12 +355,12 @@ servidor distintos, ruta sin respuesta: repite más tarde).
 ## Juez (rúbrica con JEV)
 
 ```bash
-( . ~/colflux-eval/juez.env && .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/<corrida> )
+.venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/<corrida>
 ```
 
-Corre fuera de Docker sobre la corrida guardada (acepta la carpeta o su `corrida.json`); no toca
-el bot, la base ni MCP. Carga `juez.env` en una subshell (los paréntesis) para que la llave no
-quede en tu terminal.
+Corre fuera de Docker, desde la raíz del repositorio, sobre la corrida guardada (acepta la carpeta
+o su `corrida.json`); no toca el bot, la base ni MCP. Lee la llave y su configuración del `.env` de
+la raíz (si la variable ya está en el entorno, manda la del entorno).
 
 **Rúbrica** (`rubrica.py`). Por pregunta, la evidencia (pregunta, turnos previos, respuesta
 esperada con los valores y parámetros calculados de la copia, criterio del revisor y respuesta del
@@ -380,13 +395,11 @@ pregunta o sin respuesta esperada, y las que faltan por juzgar. Termina con el s
   queda registrado;
 - que `TYPESAFE_API_KEY` tenga una llave: vacía o con el valor de la plantilla («COMPLETAR») sale
   «No se pudo juzgar: TYPESAFE_API_KEY tiene todavía el valor de la plantilla…» sin llamar;
-- que el modelo del juez tenga precio en `PRECIOS_LLM`; `--sin-precio` lo salta (queda registrado
-  y el costo queda incompleto).
 
 **Si TypeSafe no acepta la llamada** (401 llave inválida, 402 sin crédito, 403 sin permiso para
 `JUEZ_MODELO`), repetir no lo arregla: el juez se detiene en la primera («Juicio detenido»), guarda
 lo hecho, deja las que faltan sin juzgar (no como FAILED) y dice qué revisar (la llave en
-`juez.env`, el crédito o el permiso en el panel de TypeSafe). Corregido eso, el mismo comando sigue
+el `.env`, el crédito o el permiso en el panel de TypeSafe). Corregido eso, el mismo comando sigue
 donde quedó.
 
 **Códigos de salida**: 0 juicio completo (la consola dice el siguiente paso: juzgar las
@@ -419,21 +432,21 @@ para comparar).
 solo-agregar con una línea por llamada contestada por JEV, también las que terminaron en FAILED y
 las de pasadas anteriores (`--rehacer` no lo borra). Una llamada que pudo cobrarse sin que se sepa
 cuánto (sin respuesta a tiempo, error 5xx, error inesperado o Ctrl+C a mitad) queda con
-`consumo_perdido` y costo desconocido; un 4xx no se cobra y no se anota. El resumen trae `consumo`
+`consumo_perdido` y consumo desconocido; un 4xx no se cobra y no se anota. El resumen trae `consumo`
 (filas vigentes) y `consumo_pagado` (todo el libro): este último se contrasta con el panel de
 TypeSafe. `consumo_pagado` separa las llamadas como el informe (`llamadas_cobradas`,
 `llamadas_rechazadas`, `llamadas_consumo_desconocido`) y la consola las da así en «Pagado en
-total» («N llamadas cobradas, M con consumo desconocido»). El costo sale «incompleto» si falta el precio de JEV en `PRECIOS_LLM` o si hay llamadas
-de consumo desconocido; en ese caso la consola dice «el real puede ser mayor, contrástalo con el
-panel de TypeSafe» (no hay nada que corregir en `juez.env`).
+total» («N llamadas cobradas, M con consumo desconocido»), con tokens; `por_modelo` trae los tokens
+por el modelo pedido (`JUEZ_MODELO`). El juez no pide ni guarda precios: el costo lo calcula el
+informe. El consumo sale «incompleto» si hay llamadas de consumo desconocido; en ese caso la
+consola dice «el real puede ser mayor, contrástalo con el panel de TypeSafe» (no hay nada que
+corregir en el `.env`).
 
-Variables (`juez.env`): `TYPESAFE_API_KEY`, `JUEZ_MODELO`, `PRECIOS_LLM` y opcionales
-`JUEZ_PAUSA_S` (1 s entre preguntas), `JUEZ_UMBRAL` (0.5), `JUEZ_CONFIANZA_MIN` (0.5),
-`JUEZ_MAX_CHARS` (2500), `JUEZ_MAX_PALABRAS` (150). Plantilla: [`juez.env.ejemplo`](juez.env.ejemplo).
-`PRECIOS_LLM` va entre comillas simples; con «COMPLETAR» el juez no arranca (código 2). El juez no
-guarda la fecha del precio de JEV: anótala en el comentario de `juez.env` y en el informe mensual.
-El precio de salida de JEV va en 0: JEV no escribe una respuesta, solo devuelve la probabilidad de
-«sí» de cada criterio (si TypeSafe publica un precio de salida para el modelo, ponlo).
+Variables: `TYPESAFE_API_KEY` (en el `.env`, bloque «Evaluación» de
+[`.env.example`](../.env.example)). Ajustes avanzados, que en A0 **no se tocan** (sus valores
+por defecto son los de la línea base y no están en el bloque; solo si el responsable lo pide, en
+el `.env` o en el entorno): `JUEZ_MODELO` (`jev-1.13.0`), `JUEZ_PAUSA_S` (1 s entre preguntas),
+`JUEZ_UMBRAL` (0.5), `JUEZ_CONFIANZA_MIN` (0.5), `JUEZ_MAX_CHARS` (2500), `JUEZ_MAX_PALABRAS` (150).
 
 ## Segunda opinión (Claude con la suscripción)
 
@@ -451,8 +464,8 @@ sin ese prefijo.
 **Solo con la suscripción.** A `claude` solo le llega una lista blanca del entorno (`PATH`,
 `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_*`, `TZ`, `TMPDIR`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`,
 `XDG_CACHE_HOME`, `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_OAUTH_TOKEN`, `SSL_CERT_FILE`,
-`NODE_EXTRA_CA_CERTS`, `NO_PROXY`): nada de `ANTHROPIC_*`, `CLAUDE_CODE_USE_*`, AWS ni variables
-de la sesión que lo lanza. Antes de la primera llamada corre `claude auth status --json` (no gasta
+`NODE_EXTRA_CA_CERTS`, `NO_PROXY`): nada de `ANTHROPIC_*`, `CLAUDE_CODE_USE_*`, AWS, variables
+de la sesión que lo lanza ni nada del `.env` (llaves incluidas). Antes de la primera llamada corre `claude auth status --json` (no gasta
 cuota) y exige la suscripción de claude.ai: `"apiProvider": "firstParty"`, `"authMethod"`
 `"claude.ai"` u `"oauth_token"` y sin `"apiKeySource"`. Puedes revisarlo tú con
 `claude auth status --json`. Si no, se detiene con código 2:
@@ -542,16 +555,38 @@ ninguna respuesta comparable).
 ```bash
 .venv/bin/python -m evaluacion.informe \
   --corridas evaluacion/resultados/<r1> evaluacion/resultados/<r2> evaluacion/resultados/<r3> \
-  --salida evaluacion/resultados/informe-<fecha>
+  --salida evaluacion/resultados/informe-<fecha> \
+  --precios '{"gpt-oss-120b": [<entrada>, <salida>], "jev-1.13.0": [<entrada>, <salida>]}' \
+  --fecha-precios <AAAA-MM-DD>
 ```
 
 `--salida` tiene que quedar dentro de `evaluacion/resultados/` (git la ignora) o fuera del
 repositorio.
 
+**Precios**: opcionales, en USD por millón de tokens (`[entrada, salida]` por modelo), con
+`--fecha-precios` el día en que se consultaron. Con ellos el costo queda también en
+`informe.json` (`costo.total_usd`, `costo.por_pregunta_usd`, por componente y repetición) y
+prellenado en el HTML; sin ellos `informe.json` lleva solo tokens (`costo.*.por_modelo`) y el
+costo dice «sin precio», nunca 0. El HTML trae en la sección «Costo», por modelo, los tokens
+pagados y un campo de precio de entrada y otro de salida (números desde 0, con punto o coma
+decimal), y la fecha: al editarlos, un JS en línea (sin red) recalcula al instante el costo del
+bot, del juez, el total y el costo por pregunta (el total entre las preguntas que corrieron) a
+partir de los tokens incrustados, deja el texto visible para copiar y guarda los precios en la
+dirección (`#precios=…&fecha=…`; botón «Copiar enlace con estos precios»). Un aviso dice por qué
+algo queda «sin precio»: a un modelo con tokens le falta el precio, un modelo con precio no tiene
+tokens (nombre mal escrito; lista los modelos de la medición), a un modelo le falta uno de sus dos
+campos o un valor no es válido. Al abrir un enlace con precios avisa que vienen del enlace; un
+enlace dañado no cambia nada y lo avisa. Si los precios de la página no son los del informe
+generado, el anexo lo dice junto al comando (que, como `informe.json`, tiene los originales). Al
+imprimir solo quedan los precios usados y los costos. Con `--precios`, la consola también avisa de
+un modelo sin precio o con un nombre que no coincide. La precisión no depende de los precios.
+`--precios` mal escrito (dice qué está mal: no es JSON, un precio negativo o que no es número…) o
+una fecha que no es `AAAA-MM-DD` termina con código 2 sin escribir nada.
+
 Lee de cada carpeta `corrida.json` y `corrida.juez.json` (obligatorios) y, si están,
 `verificacion_copia.json`, `segunda_opinion.csv`/`.json`, `consumo_bot.jsonl` y
-`consumo_juez.jsonl`. Deja en `--salida` `informe.html` (autocontenido, para leer o imprimir; sin
-las respuestas del bot) e `informe.json` (los mismos números y el vector por pregunta). No llama a
+`consumo_juez.jsonl`. Deja en `--salida` `informe.html` (autocontenido, sin recursos externos,
+para leer o imprimir; sin las respuestas del bot) e `informe.json` (los mismos números y el vector por pregunta). No llama a
 ningún modelo ni usa la red.
 
 - **Solo repeticiones de lo mismo**: mismo banco y mismas preguntas (`--solo`, `--max`), prompt,
@@ -559,8 +594,7 @@ ningún modelo ni usa la red.
   mínimo, auxiliares y mismo juez. Si algo difiere, no se arma (código 2) y dice qué cambió.
 - **Commit distinto entre repeticiones**: no se arma si entre los commits cambió `app/`,
   `evaluacion/*.py` o un `requirements*.txt` (de la raíz o de `evaluacion/`): cambió lo que se
-  mide. Si solo cambió documentación, avisa. La tabla de
-  precios, su fecha (`PRECIOS_LLM_FECHA`) y las versiones que devolvió el proveedor del juez
+  mide. Si solo cambió documentación, avisa. Las versiones que devolvió el proveedor del juez
   pueden cambiar: solo se avisa.
 - **Juicio más viejo que la corrida**: si el juez dice SATURADO o ERROR_CORRIDA de una pregunta que
   en la corrida ya tiene respuesta, o la respuesta cambió desde que se juzgó, no se arma (código 2):
@@ -576,10 +610,11 @@ ningún modelo ni usa la red.
   FAILED del juez, sin referencia, preguntas en prueba y las calificadas en unas repeticiones pero
   no en todas. Con `--solo` solo cuentan las preguntas elegidas: la falta de insumo y la prueba
   manual de los grupos de Telegram de las demás preguntas del banco no entran.
-- **Costo**: bot y juez pagados según sus libros (`consumo_bot.jsonl`, `consumo_juez.jsonl`) por
-  repetición y total; la segunda opinión «sin costo por llamada» (suscripción). Si falta un precio
-  o un libro, o hay llamadas de consumo desconocido, el costo sale marcado como **incompleto** con
-  el motivo: el real puede ser mayor. En el anexo, por componente: **Llamadas pagadas** (atendidas,
+- **Costo**: tokens de bot y juez pagados según sus libros (`consumo_bot.jsonl`,
+  `consumo_juez.jsonl`) por repetición y total, por el precio de cada modelo (ver «Precios»
+  arriba); también por pregunta corrida. La segunda opinión, «sin costo por llamada»
+  (suscripción). Si un libro tiene líneas ilegibles o hay llamadas de consumo desconocido, el
+  costo sale marcado como **incompleto** con el motivo: el real puede ser mayor. En el anexo, por componente: **Llamadas pagadas** (atendidas,
   con consumo conocido; los tokens son de estas), **Rechazadas sin cobro** y **Consumo
   desconocido** (pudieron cobrarse, no se sabe cuánto).
 - **Cifras provisionales** («provisional» se usa solo para las cifras), con el motivo: sin segunda
@@ -632,22 +667,22 @@ uv pip install --python .venv torch --index-url https://download.pytorch.org/whl
 uv pip install --python .venv -r requirements.txt -r requirements-dev.txt -r evaluacion/requirements-juez.txt
 ```
 
-Con la base del compose en `127.0.0.1:15433` y el MCP en `:18002`. Carga `eval.env` **dentro de
-los paréntesis** (una subshell), así `CEREBRAS_API_KEY` no queda en tu terminal; después se
-cambian las direcciones de la red de compose por las de tu máquina:
+Con la base del compose en `127.0.0.1:15433` y el MCP en `:18002`. Desde la raíz, el ejecutor lee
+del `.env` las llaves; la configuración A0 del `environment:` de `compose.eval.yml`
+se pasa en el entorno de ese comando (que manda sobre el `.env`), con las direcciones de la red de
+compose cambiadas por las de tu máquina:
 
 ```bash
-( set -a; . ~/colflux-eval/eval.env; set +a
-  export DATABASE_URL=postgresql://colflux:colflux-eval@127.0.0.1:15433/colflux_ia \
-         MCP_SERVERS=colflux-backend=http://127.0.0.1:18002/mcp WIKI_URL=
+DATABASE_URL=postgresql://colflux:colflux-eval@127.0.0.1:15433/colflux_ia EVAL_BASE_DESECHABLE=1 \
+LLM_PROVIDER=cerebras LLM_RESPALDO= CEREBRAS_MODEL=gpt-oss-120b \
+RETRIEVAL_TOP_K=8 RETRIEVAL_MIN_SCORE=0.78 \
+EMBEDDING_MODEL=intfloat/multilingual-e5-base EMBEDDING_DIM=768 BUCKET_NAME= WIKI_URL= \
+MCP_SERVERS=colflux-backend=http://127.0.0.1:18002/mcp \
+BACKEND_API_BASE_URL=<el mismo valor de EVAL_API_PUBLICA_URL> \
   .venv/bin/python -m evaluacion.ejecutar --banco evaluacion/banco/ \
-    --copia-api ~/colflux-eval/datos/copia_api.json --sesion simulada --pausa 3 \
-    --corrida A0-<AAAA-MM>-r1 )
+    --copia-api evaluacion/datos/copia_api.json --sesion simulada --pausa 3 \
+    --corrida A0-<AAAA-MM>-r1
 ```
-
-Para que `eval.env` se pueda cargar así, `PRECIOS_LLM` va entre comillas simples (como en la
-plantilla) y, si descomentas `EVAL_HERRAMIENTAS_AUXILIARES`, su valor también (el `<` y el `|`
-rompen la carga sin comillas).
 
 ## Pruebas de humo (llaman al modelo real: gastan unos pocos tokens)
 

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import copy
+import html
 import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -28,19 +31,22 @@ def _criterios(*fallan, no_aplica=()):
 
 
 def _juicio(i, tipo, resultado=None, outcome="JUZGADA", provisional=False, motivo="", fallan=(), dudosa=False,
-            llamadas=1, costo=0.001):
+            llamadas=1):
     fila = {"id": i, "tipo": tipo, "outcome": outcome, "resultado": resultado, "dudosa": dudosa,
             "criterios": None, "motivo": motivo, "llamadas": 0, "tokens_entrada": 0, "tokens_salida": 0,
-            "costo_usd": 0.0, "provisional": provisional}
+            "provisional": provisional}
     if outcome == "JUZGADA":
-        fila.update(criterios=_criterios(*fallan), llamadas=llamadas, tokens_entrada=1000, tokens_salida=5,
-                    costo_usd=costo)
+        fila.update(criterios=_criterios(*fallan), llamadas=llamadas, tokens_entrada=1000, tokens_salida=5)
     return fila
+
+
+# USD por millón de tokens [entrada, salida], redondos para hacer las cuentas a mano.
+PRECIOS = {"gpt-oss-120b": [10.0, 100.0], "jev-1.13.0": [1.0, 0.0]}
 
 
 def _respuesta(i, tipo, **extra):
     base = {"id": i, "tipo": tipo, "respuesta": f"respuesta de {i}", "llamadas_llm": 2, "tokens_entrada": 500,
-            "tokens_salida": 50, "tokens_total": 550, "costo_usd": 0.01, "latencia_s": 2.0}
+            "tokens_salida": 50, "tokens_total": 550, "latencia_s": 2.0}
     return {**base, **extra}
 
 
@@ -57,8 +63,7 @@ def _documentos(n, rep_resultados, *, sha_banco="b" * 64, prompt="p" * 64, copia
                 completa=True, costo_juez_incompleto=False, respuesta_extra=None):
     """(corrida, juicio) sintéticos de la repetición n."""
     resultados = [_respuesta(i, TIPOS[i]) for i in rep_resultados]
-    resultados += [_respuesta("X01", "proyecto", saturado=True), _respuesta("X02", "proyecto", error="timeout",
-                                                                         costo_usd=None if n == 9 else 0.0),
+    resultados += [_respuesta("X01", "proyecto", saturado=True), _respuesta("X02", "proyecto", error="timeout"),
                    _respuesta("F01", "datos", falta_insumo="sin evidencia en la copia"),
                    _respuesta("V01", "proyecto", provisional=True), _respuesta("N01", "proyecto")]
     if respuesta_extra:
@@ -98,10 +103,11 @@ def _documentos(n, rep_resultados, *, sha_banco="b" * 64, prompt="p" * 64, copia
         "esquema": "colflux-eval-juez/2", "corrida": {"id": f"rep{n}", "banco_coincide": True},
         "juez": {"proveedor": "typesafe", "modelo": "jev-1.13.0"}, "rubrica_sha256": "r" * 64, "umbral": 0.5,
         "confianza_min": 0.5, "max_palabras": 150, "completa": completa,
-        "resumen": {"consumo": {"llamadas": 6, "tokens_entrada": 6000, "tokens_salida": 30, "costo_usd": 0.002,
-                                "costo_incompleto": costo_juez_incompleto}},
+        "resumen": {"consumo": {"llamadas": 6, "tokens_entrada": 6000, "tokens_salida": 30}},
         "resultados": juicios,
     }
+    if costo_juez_incompleto:  # una llamada del juez pudo cobrarse sin que se conozca su consumo
+        juicios[0]["consumo_perdido"] = True
     return corrida, juez
 
 
@@ -338,11 +344,12 @@ def test_infraestructura_en_grande_casos_y_preguntas():
     assert "alerta grande" in cuerpo and "--repetir-saturadas" not in cuerpo
     # El procedimiento completo va a los avisos técnicos (anexo y consola).
     aviso = next(a for a in inf["avisos"] if a.startswith("saturadas y fallas técnicas"))
-    # Con la forma de la guía: el ejecutor en el contenedor, el juez con juez.env en un subshell.
+    # Con la forma de la guía: el ejecutor en el contenedor, el juez con el .venv (la llave sale del .env).
     assert (f"en el contenedor, repite esas preguntas: {informe.CONTENEDOR} python -m evaluacion.ejecutar "
             f"--reanudar <carpeta de Rep. 1> {informe.OPCION_REPETIR}") in aviso
-    assert ("( . ~/colflux-eval/juez.env && .venv/bin/python -m evaluacion.juez --judge <carpeta de Rep. 2> )"
-            in aviso)
+    assert ".venv/bin/python -m evaluacion.juez --judge <carpeta de Rep. 2>" in aviso
+    assert "( ." not in aviso and "~/" not in aviso
+    assert informe.CONTENEDOR.startswith("docker compose --env-file .env -f evaluacion/compose.eval.yml run ")
     assert "arma de nuevo el informe" in aviso and "Repítelas antes de publicar" in aviso
 
 
@@ -366,16 +373,22 @@ def test_saturadas_varias_preguntas_y_casos():
 # ------------------------------------------------------------ costo
 
 def test_costo_por_repeticion_y_total():
-    inf = informe.construir_informe(_reps())
+    inf = informe.construir_informe(_reps(), precios=PRECIOS, precios_fecha="2026-12-10")
     c = inf["costo"]
-    # Bot: 9 respuestas con 0.01 y la de error con 0.0 → 0.08 por repetición.
-    assert c["por_repeticion"][0]["bot"]["pagado"]["costo_usd"] == pytest.approx(0.08)
+    # Bot: 9 respuestas de 500 + 50 tokens → 4.500 × 10 + 450 × 100 por millón = USD 0,09 por repetición.
+    bot = c["por_repeticion"][0]["bot"]["pagado"]
+    assert bot["por_modelo"] == {"gpt-oss-120b": [4500, 450]} and bot["costo_usd"] == pytest.approx(0.09)
     assert c["por_repeticion"][0]["bot"]["fuente"] == "respuestas"
-    assert c["por_repeticion"][0]["juez"]["pagado"]["costo_usd"] == pytest.approx(0.002)
-    assert c["por_repeticion"][0]["total_usd"] == pytest.approx(0.082)
-    assert c["bot"]["pagado"]["costo_usd"] == pytest.approx(0.24)
+    # Juez: 6.000 de entrada × 1 por millón (la salida de JEV en 0) = USD 0,006.
+    assert c["por_repeticion"][0]["juez"]["pagado"]["costo_usd"] == pytest.approx(0.006)
+    assert c["por_repeticion"][0]["total_usd"] == pytest.approx(0.096)
+    assert c["bot"]["pagado"]["costo_usd"] == pytest.approx(0.27)
     assert c["juez"]["pagado"]["llamadas"] == 18
-    assert c["total_usd"] == pytest.approx(0.246)
+    assert c["total_usd"] == pytest.approx(0.288)
+    # por pregunta: el total entre las 27 preguntas que corrieron (9 por repetición)
+    assert c["preguntas_corridas"] == 27 and c["por_pregunta_usd"] == pytest.approx(0.288 / 27)
+    assert c["precios"] == PRECIOS and c["precios_fecha"] == "2026-12-10"
+    assert c["modelos"] == ["gpt-oss-120b", "jev-1.13.0"]
     assert c["segunda_opinion"] is None
     # El FAILED de la Rep. 2 sin libro: lo pagado del juez puede faltar.
     assert c["por_repeticion"][1]["motivos_incompleto"] == ["consumo_perdido"]
@@ -383,42 +396,72 @@ def test_costo_por_repeticion_y_total():
     assert c["motivos_incompleto"] == ["consumo_perdido"]
 
 
+def test_sin_precios_el_informe_lleva_solo_tokens():
+    inf = informe.construir_informe(_reps())
+    c = inf["costo"]
+    assert c["precios"] is None and c["precios_fecha"] is None
+    assert c["total_usd"] is None and c["por_pregunta_usd"] is None and c["bot"]["pagado"]["costo_usd"] is None
+    assert c["total"]["por_modelo"] == {"gpt-oss-120b": [13500, 1350], "jev-1.13.0": [18000, 90]}
+    assert c["modelos"] == ["gpt-oss-120b", "jev-1.13.0"]
+    # la precisión no depende de los precios
+    con = informe.construir_informe(_reps(), precios=PRECIOS)
+    assert con["principal"] == inf["principal"] and con["concordancia"] == inf["concordancia"]
+    assert "Costo total de la medición (bot y juez): sin precio" in informe.conclusion(inf)
+    cuerpo = informe.html_informe(inf).split("<script>")[0]
+    assert "sin precio" in cuerpo and not re.search(r"USD \d", cuerpo)  # nunca 0: «sin precio»
+
+
+def test_costo_tokens_a_mano():
+    por = {"gpt-oss-120b": [1_000_000, 200_000], "jev-1.13.0": [500_000, 0]}
+    assert informe.costo_tokens(por, PRECIOS) == pytest.approx(10 + 20 + 0.5)
+    assert informe.costo_tokens(por, None) is None
+    assert informe.costo_tokens(por, {"gpt-oss-120b": [10, 100]}) is None  # a JEV le falta el precio: nunca 0
+    assert informe.costo_tokens({"otro": [0, 0]}, {}) == 0.0  # sin tokens no hace falta precio
+    assert informe.texto_costo(None) == "sin precio" and informe.texto_costo(0.0123) == "USD 0,0123"
+
+
+@pytest.mark.parametrize("valor", ['{"a": [1]}', '{"a": ["1", 2]}', '{"a": [-1, 2]}', "[1, 2]", "no-json",
+                                   '{"a": [true, 1]}', '{"": [1, 2]}'])
+def test_precios_invalidos(valor):
+    with pytest.raises(informe.ErrorInforme, match="--precios no tiene la forma esperada"):
+        informe.validar_precios(valor)
+
+
 def test_costo_con_libros_de_consumo():
     reps = _reps(1)
     reps[0].libro_bot = [{"componente": "bot", "modelo": "gpt-oss-120b", "tokens_entrada": 10, "tokens_salida": 2,
-                          "costo_usd": 0.05, "ok": True},
+                          "ok": True},
                          {"componente": "bot", "modelo": "gpt-oss-120b", "tokens_entrada": 10, "tokens_salida": 0,
-                          "costo_usd": 0.07, "ok": False}]
+                          "ok": False}]
     reps[0].libro_juez = [{"componente": "juez", "modelo": "jev", "tokens_entrada": 5, "tokens_salida": 1,
-                           "costo_usd": None, "ok": True}]
-    c = informe.construir_informe(reps)["costo"]
+                           "ok": True}]
+    c = informe.construir_informe(reps, precios=PRECIOS)["costo"]
     bot = c["por_repeticion"][0]["bot"]
-    assert bot["fuente"] == "libro" and bot["pagado"]["costo_usd"] == pytest.approx(0.12)
-    assert bot["pagado"]["llamadas"] == 2 and bot["en_respuestas"]["costo_usd"] == pytest.approx(0.08)
+    # 20 × 10 + 2 × 100 por millón
+    assert bot["fuente"] == "libro" and bot["pagado"]["costo_usd"] == pytest.approx(0.0004)
+    assert bot["pagado"]["llamadas"] == 2 and bot["en_respuestas"]["costo_usd"] == pytest.approx(0.09)
     juez = c["por_repeticion"][0]["juez"]["pagado"]
-    assert juez["costo_incompleto"] is True and juez["motivos_incompleto"] == ["falta_precio"]
-    assert c["total_usd"] == pytest.approx(0.12) and c["total_en_respuestas_usd"] == pytest.approx(0.082)
-    pagina = informe.html_informe(informe.construir_informe(reps))
-    assert "falta el precio de algún modelo" in pagina
+    # el modelo «jev» no tiene precio: el costo del juez y el total quedan «sin precio», no 0
+    assert juez["por_modelo"] == {"jev": [5, 1]} and juez["costo_usd"] is None and juez["motivos_incompleto"] == []
+    assert c["total_usd"] is None and c["total_en_respuestas_usd"] == pytest.approx(0.096)
+    assert c["modelos"] == ["gpt-oss-120b", "jev", "jev-1.13.0"]
+    pagina = informe.html_informe(informe.construir_informe(reps, precios=PRECIOS))
+    assert "data-modelo='jev'" in pagina and "sin precio" in pagina
 
 
 def test_costo_pagado_registrado_por_el_juez():
     reps = _reps(1)
     reps[0].juez["resumen"]["consumo_pagado"] = {"llamadas": 9, "llamadas_fallidas": 1, "tokens_entrada": 1,
-                                                 "tokens_salida": 1, "costo_usd": 0.009, "costo_incompleto": True,
-                                                 "lineas_ilegibles": 1, "archivo": "consumo_juez.jsonl"}
-    c = informe.construir_informe(reps)["costo"]["por_repeticion"][0]["juez"]
-    assert c["fuente"] == "corrida" and c["pagado"]["costo_usd"] == pytest.approx(0.009)
+                                                 "tokens_salida": 1, "lineas_ilegibles": 1,
+                                                 "archivo": "consumo_juez.jsonl"}
+    c = informe.construir_informe(reps, precios=PRECIOS)["costo"]["por_repeticion"][0]["juez"]
+    assert c["fuente"] == "corrida" and c["pagado"]["costo_usd"] == pytest.approx(1e-6)
     assert c["pagado"]["motivos_incompleto"] == ["libro_ilegible"]
 
 
 def test_motivos_de_costo_incompleto_distintos():
-    reps = _reps(2)
-    reps[1].corrida["resultados"][0]["costo_usd"] = None  # sin precio configurado
-    c = informe.construir_informe(reps)["costo"]
-    assert c["por_repeticion"][1]["bot"]["en_respuestas"]["motivos_incompleto"] == ["falta_precio"]
     reps = _reps(1)
-    reps[0].corrida["resultados"][0].update(costo_usd=None, error="se cayó a mitad")
+    reps[0].corrida["resultados"][0].update(consumo_perdido=True, error="se cayó a mitad")
     bot = informe.construir_informe(reps)["costo"]["por_repeticion"][0]["bot"]["en_respuestas"]
     assert bot["motivos_incompleto"] == ["consumo_perdido"]
     inf = informe.construir_informe(_reps(1, costo_juez_incompleto=True))
@@ -430,12 +473,12 @@ def test_motivos_de_costo_incompleto_distintos():
 def test_costo_del_bot_registrado_en_la_corrida_manda():
     reps = _reps(1)
     reps[0].corrida["totales_bot"] = {"preguntas": 10, "llamadas_llm": 40, "tokens_entrada": 9, "tokens_salida": 1,
-                                      "tokens_total": 10, "costo_usd": 0.5, "costo_incompleto": False,
-                                      "pagado": {"llamadas": 44, "tokens_entrada": 10, "tokens_salida": 2,
-                                                 "costo_usd": 0.6, "costo_incompleto": False}}
-    bot = informe.construir_informe(reps)["costo"]["por_repeticion"][0]["bot"]
-    assert (bot["en_respuestas"]["llamadas"], bot["en_respuestas"]["costo_usd"]) == (40, 0.5)
-    assert (bot["pagado"]["llamadas"], bot["pagado"]["costo_usd"], bot["fuente"]) == (44, 0.6, "corrida")
+                                      "tokens_total": 10,
+                                      "pagado": {"llamadas": 44, "tokens_entrada": 10, "tokens_salida": 2}}
+    bot = informe.construir_informe(reps, precios=PRECIOS)["costo"]["por_repeticion"][0]["bot"]
+    assert (bot["en_respuestas"]["llamadas"], bot["en_respuestas"]["costo_usd"]) == (40, pytest.approx(0.00019))
+    assert (bot["pagado"]["llamadas"], bot["pagado"]["costo_usd"], bot["fuente"]) == (44, pytest.approx(0.0003),
+                                                                                    "corrida")
 
 
 # ------------------------------------------------------------ comparabilidad
@@ -500,17 +543,18 @@ def test_preguntas_distintas_con_incompletas_es_aviso():
     assert "D03" not in inf["por_pregunta"]
 
 
-def test_git_y_fecha_de_precios_solo_avisan(monkeypatch):
+def test_git_solo_avisa_y_los_precios_viejos_de_la_corrida_no_cuentan(monkeypatch):
     monkeypatch.setattr(informe, "archivos_cambiados", lambda a, b: ["evaluacion/README.md"])
     reps = _reps(2)
     reps[0].corrida["configuracion"]["git"] = {"commit": "a" * 40, "sucio": False}
     reps[1].corrida["configuracion"]["git"] = {"commit": "b" * 40, "sucio": True}
-    reps[0].corrida["configuracion"]["precios_fecha"] = "2026-12-01"
-    reps[1].corrida["configuracion"]["precios_fecha"] = "2026-12-02"
+    # una corrida vieja con precios en su configuración: no se usan ni se avisan
+    reps[0].corrida["configuracion"].update(precios={"gpt-oss-120b": [0.35, 0.75]}, precios_fecha="2026-12-01")
+    reps[1].corrida["configuracion"].update(precios={"gpt-oss-120b": [0.6, 1.2]}, precios_fecha="2026-12-02")
     inf = informe.construir_informe(reps)
     assert any("Rep. 2: el código tenía cambios sin guardar" in a for a in inf["avisos"])
     assert any("cambia el commit del código" in a for a in inf["avisos"])
-    assert any("PRECIOS_LLM_FECHA" in a for a in inf["avisos"])
+    assert not any("precio" in a.lower() for a in inf["avisos"]) and inf["costo"]["total_usd"] is None
 
 
 def test_otro_juicio_y_mas_de_tres():
@@ -653,12 +697,15 @@ def test_html_escapa_y_no_lleva_respuestas_ni_recursos_externos():
     reps[0].corrida["configuracion"]["git"] = {"commit": malicioso, "sucio": True}
     reps[1].corrida["configuracion"]["git"] = {"commit": malicioso, "sucio": True}
     pagina = informe.html_informe(informe.construir_informe(reps, comando=f"python {malicioso}"))
-    assert "<script" not in pagina.lower()
+    # el único <script> es el JS en línea del costo
+    assert pagina.lower().count("<script") == 1 and "<script>alert" not in pagina
     assert "<img" not in pagina.lower()
     assert "&lt;script&gt;" in pagina
     assert "respuesta de D01" not in pagina and "Hola" not in pagina  # nunca las respuestas del bot
     assert not re.search(r"https?://", pagina)  # ni recursos ni enlaces externos
-    assert not re.search(r"<[^>]*\b(?:src|href)\s*=", pagina, re.I)  # ninguna etiqueta carga nada
+    # ninguna etiqueta carga nada; los únicos enlaces son internos (#precios)
+    assert not re.search(r"<[^>]*\bsrc\s*=", pagina, re.I)
+    assert set(re.findall(r"<[^>]*\bhref\s*=\s*'?([^'\s>]*)", pagina, re.I)) <= {"#precios"}
     assert "@import" not in pagina and "url(" not in pagina
 
 
@@ -727,7 +774,7 @@ def test_cli_con_verificacion_segunda_opinion_libros_y_banco(tmp_path, capsys):
                                                                            "modelo": "claude-suscripcion"},
                                                       "completa": False}),
                 "consumo_bot__jsonl": json.dumps({"componente": "bot", "modelo": "m", "tokens_entrada": 1,
-                                                  "tokens_salida": 1, "costo_usd": 0.5, "ok": True}) + "\n{roto\n",
+                                                  "tokens_salida": 1, "ok": True}) + "\n{roto\n",
             }
         carpetas.append(_escribir(tmp_path, i + 1, corrida, juez, **extra))
     salida = tmp_path / "informe"
@@ -828,19 +875,18 @@ CONFIG_REAL = {
     "herramientas_auxiliares": ["buscar_diccionario", "consultar_archivos_subidos"],
     "herramientas_registro": ["buscar_documentos", "consultar_mediciones"],
     "corpus_sha256": "k" * 64, "corpus_fragmentos": {"diccionario": 40, "wiki": 120},
-    "precios": {"gpt-oss-120b": [0.35, 0.75]}, "precios_fecha": "2026-12-01",
     "git": {"commit": "a" * 40, "sucio": False}, "origen_consumo": "evaluacion",
 }
 
 
-def _llamada(costo, **extra):
-    # Una llamada rechazada (saturada) no consume tokens: el proveedor no la atendió ni la cobró.
-    tokens = {"tokens_entrada": 0, "tokens_salida": 0} if extra.get("saturado") else \
-        {"tokens_entrada": 1000, "tokens_salida": 100}
-    return LlamadaLLM(proveedor="cerebras", modelo="gpt-oss-120b", costo_usd=costo, **{**tokens, **extra})
+def _llamada(**extra):
+    # Una llamada rechazada (saturada) o de consumo desconocido no suma tokens.
+    tokens = {"tokens_entrada": 0, "tokens_salida": 0} if extra.get("saturado") or extra.get("consumo_perdido") \
+        else {"tokens_entrada": 1000, "tokens_salida": 100}
+    return LlamadaLLM(proveedor="cerebras", modelo="gpt-oss-120b", **{**tokens, **extra})
 
 
-def _corrida_real(carpeta: Path, n: int, *, sin_precio=False, juez_sin_precio=False, extra_libro=()):
+def _corrida_real(carpeta: Path, n: int, *, extra_libro=()):
     """Escribe en ``carpeta`` una corrida (con su libro de consumo) y su juicio, como los dejan el
     ejecutor y el juez: A01 y A02 bien, A03 fallo del bot (HTTP 422), A04 SATURADO (HTTP 429),
     A05 error del banco."""
@@ -854,18 +900,18 @@ def _corrida_real(carpeta: Path, n: int, *, sin_precio=False, juez_sin_precio=Fa
     for i in ("A01", "A02", "A03", "A04"):
         libro.contexto(pregunta=i, turno=1, medido=True, intento=1)
         r = ResultadoPregunta(id=i, tipo=preguntas[i].tipo, respuesta=f"respuesta de {i}", llamadas_llm=1,
-                              tokens_entrada=1000, tokens_salida=100, tokens_total=1100, costo_usd=0.01,
+                              tokens_entrada=1000, tokens_salida=100, tokens_total=1100,
                               latencia_s=2.0)
         if i == "A03":
-            libro.anotar(_llamada(0.0, saturado=True, fallo_bot=True, causa="HTTP 422"))
-            r.respuesta, r.costo_usd = "", 0.0
+            libro.anotar(_llamada(saturado=True, fallo_bot=True, causa="HTTP 422"))
+            r.respuesta = ""
             marcar_fallo_bot(r, "HTTP 422")
         elif i == "A04":
-            libro.anotar(_llamada(0.0, saturado=True, causa="HTTP 429"))
-            r.respuesta, r.costo_usd, r.causa_saturado = "", 0.0, "HTTP 429"
+            libro.anotar(_llamada(saturado=True, causa="HTTP 429"))
+            r.respuesta, r.causa_saturado = "", "HTTP 429"
             marcar_saturado(r, True)
         else:
-            libro.anotar(_llamada(0.01))
+            libro.anotar(_llamada())
         resultados.append(r)
     for llamada in extra_libro:
         libro.contexto(pregunta="A01", turno=1, medido=True, intento=2)
@@ -875,8 +921,7 @@ def _corrida_real(carpeta: Path, n: int, *, sin_precio=False, juez_sin_precio=Fa
         "corrida": {"id": f"real{n}", "estado": "completa", "inicio": f"2026-12-0{n}T10:00:00+00:00",
                     "fin": f"2026-12-0{n}T11:00:00+00:00",
                     "banco": {"ruta": "banco/", "sha256": "b" * 64, "preguntas": len(banco.preguntas)},
-                    "opciones": {"pausa_s": 1, "sesion": "simulada", "solo": None, "max_preguntas": None,
-                                 "sin_precio": sin_precio}},
+                    "opciones": {"pausa_s": 1, "sesion": "simulada", "solo": None, "max_preguntas": None}},
         "entorno": {"llm": {"proveedor": "cerebras", "modelo": "gpt-oss-120b", "respaldo": ""},
                     "embeddings": {"modelo": "intfloat/multilingual-e5-base", "dimension": 768},
                     "sesion": "simulada", "wiki": {"search_index": {"sha256": "w" * 64}},
@@ -890,14 +935,12 @@ def _corrida_real(carpeta: Path, n: int, *, sin_precio=False, juez_sin_precio=Fa
     juicios = [_juicio("A01", "proyecto", "correcta"), _juicio("A02", "datos", "correcta" if n != 2 else "parcial",
                                                                fallan=("claridad",) if n == 2 else ()),
                {**_juicio("A03", "datos", "incorrecta"), "criterios": None, "fallo_bot": "HTTP 422",
-                "motivo": "el bot falló: HTTP 422", "llamadas": 0, "costo_usd": 0.0},
+                "motivo": "el bot falló: HTTP 422", "llamadas": 0},
                _juicio("A04", "proyecto", outcome="SATURADO", motivo="saturado: no se juzga")]
     juez = {"esquema": "colflux-eval-juez/3", "corrida": {"id": f"real{n}", "banco_coincide": True},
-            "juez": {"proveedor": "typesafe", "modelo": "jev-1.13.0", "por_criterio": False,
-                     "sin_precio": juez_sin_precio},
+            "juez": {"proveedor": "typesafe", "modelo": "jev-1.13.0", "por_criterio": False},
             "rubrica_sha256": "r" * 64, "umbral": 0.5, "confianza_min": 0.5, "max_palabras": 150, "completa": True,
-            "resumen": {"consumo": {"llamadas": 2, "tokens_entrada": 2000, "tokens_salida": 10, "costo_usd": 0.002,
-                                    "costo_incompleto": False}},
+            "resumen": {"consumo": {"llamadas": 2, "tokens_entrada": 2000, "tokens_salida": 10}},
             "resultados": juicios}
     (carpeta / "corrida.json").write_text(json.dumps(corrida, ensure_ascii=False), encoding="utf-8")
     (carpeta / "corrida.juez.json").write_text(json.dumps(juez, ensure_ascii=False), encoding="utf-8")
@@ -921,10 +964,9 @@ def test_corrida_real_se_arma_sin_avisos_de_configuracion(tmp_path):
     assert conf["corpus"] == {"sha256": "k" * 64, "por_coleccion": {"diccionario": 40, "wiki": 120},
                               "fragmentos": 160, "motivo": None}
     assert conf["herramientas_mcp"] == ["buscar_documentos", "consultar_mediciones"]
-    assert conf["umbral_rag"] == 0.78 and conf["precios_fecha"] == "2026-12-01"
+    assert conf["umbral_rag"] == 0.78 and "precios_fecha" not in conf
     pagina = informe.html_informe(inf)
     assert "160 fragmentos" in pagina and "diccionario: 40, wiki: 120" in pagina
-    assert "tabla del 1 de diciembre de 2026" in pagina
 
 
 # 1. Comparación entre repeticiones con las claves reales de la corrida.
@@ -973,14 +1015,12 @@ def test_corpus_sin_huella_avisa_con_el_motivo_y_el_texto_del_motivo_no_cuenta(t
         informe.construir_informe(reps)
 
 
-def test_git_y_fecha_de_precios_reales_solo_avisan(tmp_path, monkeypatch):
+def test_git_real_solo_avisa(tmp_path, monkeypatch):
     monkeypatch.setattr(informe, "archivos_cambiados", lambda a, b: ["README.md", "evaluacion/GUIA_CORRIDA.txt"])
     reps = _reps_reales(tmp_path, 3)
     reps[2].corrida["configuracion"]["git"] = {"commit": "d" * 40, "sucio": False}  # solo cambió la documentación
-    reps[2].corrida["configuracion"]["precios_fecha"] = "2026-12-03"
     inf = informe.construir_informe(reps)
     assert any("cambia el commit del código" in a for a in inf["avisos"])
-    assert any("PRECIOS_LLM_FECHA" in a for a in inf["avisos"])
 
 
 # 2. Una sola verificación de la copia, después de la última repetición, vale para todas.
@@ -1087,21 +1127,23 @@ def test_causas_legibles(causa, texto):
 
 def test_costo_del_bot_desde_el_libro_real(tmp_path):
     rep = _reps_reales(tmp_path, 1)[0]
-    bot = informe.construir_informe([rep])["costo"]["por_repeticion"][0]["bot"]
+    bot = informe.construir_informe([rep], precios=PRECIOS)["costo"]["por_repeticion"][0]["bot"]
     assert bot["fuente"] == "libro"
     assert bot["pagado"]["llamadas"] == 4 and bot["pagado"]["llamadas_rechazadas"] == 2
-    assert bot["pagado"]["costo_usd"] == pytest.approx(0.02) and bot["pagado"]["motivos_incompleto"] == []
+    # 2 cobradas de 1.000 + 100: 2.000 × 10 + 200 × 100 por millón = USD 0,04
+    assert bot["pagado"]["por_modelo"] == {"gpt-oss-120b": [2000, 200]}
+    assert bot["pagado"]["costo_usd"] == pytest.approx(0.04) and bot["pagado"]["motivos_incompleto"] == []
 
 
 def test_costo_del_bot_incompleto_por_cada_motivo(tmp_path):
     rep = informe.cargar_repeticion(_corrida_real(
-        tmp_path / "r1", 1, extra_libro=[_llamada(None), _llamada(None, consumo_perdido=True)]))
+        tmp_path / "r1", 1, extra_libro=[_llamada(), _llamada(consumo_perdido=True)]))
     pagado = informe.costo_repeticion(rep)["bot"]["pagado"]
-    assert pagado["motivos_incompleto"] == ["falta_precio", "consumo_perdido"]
+    assert pagado["motivos_incompleto"] == ["consumo_perdido"]
     with (tmp_path / "r1" / "consumo_bot.jsonl").open("a", encoding="utf-8") as f:
-        f.write('{"componente": "bot", "costo_usd": 0.0')  # línea cortada por una interrupción
+        f.write('{"componente": "bot", "tokens_entrada": 0')  # línea cortada por una interrupción
     pagado = informe.costo_repeticion(informe.cargar_repeticion(tmp_path / "r1"))["bot"]["pagado"]
-    assert pagado["motivos_incompleto"] == ["falta_precio", "consumo_perdido", "libro_ilegible"]
+    assert pagado["motivos_incompleto"] == ["consumo_perdido", "libro_ilegible"]
     pagina = informe.html_informe(informe.construir_informe([informe.cargar_repeticion(tmp_path / "r1")]))
     assert "no quedó registrado" in pagina and "no se pudieron leer" in pagina
 
@@ -1112,27 +1154,17 @@ def test_costo_del_bot_sin_libro_usa_totales_bot_pagado(tmp_path):
     rep = informe.cargar_repeticion(carpeta)
     pagado = rep.corrida["totales_bot"]["pagado"]
     assert pagado["fuente"] == "consumo_bot.jsonl"
-    bot = informe.costo_repeticion(rep)["bot"]
-    assert bot["fuente"] == "corrida" and bot["pagado"]["costo_usd"] == pytest.approx(pagado["costo_usd"])
+    bot = informe.costo_repeticion(rep, PRECIOS)["bot"]
+    assert bot["fuente"] == "corrida" and bot["pagado"]["por_modelo"] == pagado["por_modelo"]
+    assert bot["pagado"]["costo_usd"] == pytest.approx(0.04)
     assert bot["pagado"]["llamadas"] == 4 and bot["pagado"]["motivos_incompleto"] == []
-    rep.corrida["totales_bot"]["pagado"].update(consumo_perdido=1, costo_incompleto=True)
-    assert informe.costo_repeticion(rep)["bot"]["pagado"]["motivos_incompleto"] == ["falta_precio", "consumo_perdido"]
+    rep.corrida["totales_bot"]["pagado"].update(consumo_perdido=1)
+    assert informe.costo_repeticion(rep)["bot"]["pagado"]["motivos_incompleto"] == ["consumo_perdido"]
     # Sin libro ni total pagado: lo de las respuestas, con las preguntas de consumo perdido.
     rep.corrida["totales_bot"]["pagado"] = None
     rep.corrida["totales_bot"]["consumo_perdido"] = ["A01"]
     bot = informe.costo_repeticion(rep)["bot"]
     assert bot["fuente"] == "respuestas" and bot["pagado"]["motivos_incompleto"] == ["consumo_perdido"]
-
-
-def test_sin_precio_del_bot_o_del_juez_es_aviso_visible(tmp_path):
-    inf = informe.construir_informe(_reps_reales(tmp_path, 1, sin_precio=True, juez_sin_precio=True))
-    assert any("el bot se corrió con --sin-precio" in a for a in inf["avisos"])
-    assert any("el juez se corrió con --sin-precio" in a for a in inf["avisos"])
-    pagina = informe.html_informe(inf)
-    assert "Corrido con --sin-precio:" in pagina and "el bot de Rep. 1, el juez de Rep. 1" in pagina
-    inf = informe.construir_informe(_reps_reales(tmp_path / "otra", 1))
-    assert not any("--sin-precio" in a for a in inf["avisos"])
-    assert "Corrido con --sin-precio" not in informe.html_informe(inf)
 
 
 def test_cli_con_corridas_reales_y_una_verificacion(tmp_path, capsys):
@@ -1174,7 +1206,7 @@ def test_juicio_saturado_de_una_fila_ya_repetida_es_error():
     assert texto.startswith("hay juicios más viejos que su corrida")  # encabezado propio
     assert "no son repeticiones de la misma configuración" not in texto
     assert "Rep. 2: el juicio es más viejo que la corrida" in texto and "X01" in texto
-    assert "( . ~/colflux-eval/juez.env && .venv/bin/python -m evaluacion.juez --judge /res/rep2 )" in texto
+    assert ".venv/bin/python -m evaluacion.juez --judge /res/rep2" in texto and "( ." not in texto
 
 
 def test_juicio_de_falla_tecnica_que_ahora_es_falla_del_bot_es_error():
@@ -1296,13 +1328,11 @@ def test_codigo_medido():
     assert not informe.CODIGO_MEDIDO.fullmatch("docs/requirements.txt")
 
 
-def test_precios_y_versiones_del_juez_distintos_solo_avisan(tmp_path):
+def test_versiones_del_juez_distintas_solo_avisan(tmp_path):
     reps = _reps_reales(tmp_path, 2)
-    reps[1].corrida["configuracion"]["precios"] = {"gpt-oss-120b": [0.6, 1.2]}
     reps[0].juez["juez"]["modelos_devueltos"] = ["jev-1.13.0"]
     reps[1].juez["juez"]["modelos_devueltos"] = ["jev-1.13.1"]
     inf = informe.construir_informe(reps)
-    assert any("cambia la tabla de precios (PRECIOS_LLM)" in a for a in inf["avisos"])
     assert any("versiones distintas del modelo" in a for a in inf["avisos"])
 
 
@@ -1400,16 +1430,19 @@ def test_textos_con_una_repeticion():
 # UX N17, N18, N20 y E2E M4.
 
 def test_precios_legibles_y_git_por_repeticion(tmp_path, monkeypatch):
+    # los precios legibles salen de --precios (los del informe), no de la corrida
     monkeypatch.setattr(informe, "archivos_cambiados", lambda a, b: ["README.md"])
     assert informe.precios_legibles({"gpt-oss-120b": [0.35, 0.75], "jev-1.13.0": {"entrada": 1, "salida": 0}}) == \
         "gpt-oss-120b: USD 0,35 entrada · USD 0,75 salida; jev-1.13.0: USD 1,00 entrada · USD 0,00 salida"
     assert informe.precios_legibles(None) is None
     reps = _reps_reales(tmp_path, 2)
     reps[1].corrida["configuracion"]["git"] = {"commit": "d" * 40, "sucio": True}
-    inf = informe.construir_informe(reps)
+    inf = informe.construir_informe(reps, precios={"gpt-oss-120b": [0.35, 0.75]})
     assert [r["git"]["commit"] for r in inf["repeticiones"]] == ["a" * 40, "d" * 40]
-    anexo = informe.html_informe(inf).split("Anexo técnico</h2>")[1]
-    assert "gpt-oss-120b: USD 0,35 entrada · USD 0,75 salida" in anexo and '[0.35' not in anexo
+    pagina = informe.html_informe(inf)
+    anexo = pagina.split("Anexo técnico</h2>")[1]
+    visible = re.sub(r"<[^>]*>", " ", pagina)  # el texto, sin los datos de los atributos
+    assert "Precios usados: gpt-oss-120b: USD 0,35 entrada · USD 0,75 salida" in visible and "[0.35" not in visible
     assert "<th>Código (git)</th>" in anexo and "<code>aaaaaaaaaaaa</code>" in anexo
     assert "<code>dddddddddddd</code> <strong>con cambios sin guardar</strong>" in anexo
 
@@ -1438,7 +1471,7 @@ def test_dinero_consistente_y_exacto_en_el_anexo():
     assert informe._usd_exacto(0.1894) == "USD 0,1894" and informe._usd_exacto(1234.5) == "USD 1.234,50"
     assert informe._usd_exacto(0.0079635) == "USD 0,0079635" and informe._usd_exacto(0) == "USD 0,00"
     assert informe._usd_exacto(0.12345678) == "USD 0,12345678" and informe._usd_exacto(None) == "—"
-    inf = informe.construir_informe(_reps())
+    inf = informe.construir_informe(_reps(), precios=PRECIOS)
     pagina = informe.html_informe(inf)
     cuerpo, anexo = pagina.split("Anexo técnico</h2>")
     assert informe._usd(inf["costo"]["total_usd"]) in cuerpo
@@ -1454,7 +1487,7 @@ def test_alertas_de_saturadas_y_banco_en_la_consola_y_anexo(tmp_path, capsys):
     assert "Alerta: 1 pregunta no se pudo hacer porque el proveedor del modelo no respondió" in out
     assert ("Cifras provisionales. 1 pregunta no se pudo hacer (el proveedor no respondió); repítela antes de "
             "publicar.") in out
-    assert f"--reanudar {carpeta} {informe.OPCION_REPETIR}" in out and f"--judge {carpeta} )" in out
+    assert f"--reanudar {carpeta} {informe.OPCION_REPETIR}" in out and f"evaluacion.juez --judge {carpeta}. Al final" in out
 
 
 # Seg M3: --salida fuera del repositorio o en evaluacion/resultados/.
@@ -1598,8 +1631,10 @@ def test_ruta_legible(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     assert informe.ruta_legible(informe.RAIZ_REPO / "evaluacion" / "resultados" / "A0-r1") == \
         "evaluacion/resultados/A0-r1"
-    assert informe.ruta_legible(tmp_path / "colflux-eval" / "x y") == "~/colflux-eval/x y"
-    assert informe.ruta_legible("/datos/copia_api.json") == "~/colflux-eval/datos/copia_api.json"
+    assert informe.ruta_legible(tmp_path / "eval" / "x y") == "~/eval/x y"
+    # una ruta absoluta del contenedor (el repositorio está en /app) se muestra relativa a la raíz
+    assert informe.ruta_legible("/app/evaluacion/datos/copia_api.json") == "evaluacion/datos/copia_api.json"
+    assert informe.ruta_legible("evaluacion/datos/copia_api.json") == "evaluacion/datos/copia_api.json"
     assert informe.ruta_legible("~/ya") == "~/ya" and informe.ruta_legible(None) == ""
     assert informe.ruta_legible("/opt/otra") == "/opt/otra"
     assert informe.arg_ruta(tmp_path / "con espacio") == "~/'con espacio'"  # la terminal expande el ~
@@ -1609,7 +1644,7 @@ def test_ruta_legible(monkeypatch, tmp_path):
 def test_cli_rutas_sin_la_carpeta_personal(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
     corrida, juez = _documentos(1, REPS[0])
-    corrida["copia_api"]["ruta"] = str(tmp_path / "colflux-eval" / "datos" / "copia_api.json")
+    corrida["copia_api"]["ruta"] = str(tmp_path / "eval" / "datos" / "copia_api.json")
     carpeta = _escribir(tmp_path, 1, corrida, juez)
     salida = tmp_path / "informes" / "dic"
     informe.main(["--corridas", str(carpeta), "--salida", str(salida)])
@@ -1620,9 +1655,9 @@ def test_cli_rutas_sin_la_carpeta_personal(tmp_path, monkeypatch, capsys):
         assert str(tmp_path) not in texto
     assert datos["comando"] == ".venv/bin/python -m evaluacion.informe --corridas ~/rep1 --salida ~/informes/dic"
     assert datos["repeticiones"][0]["carpeta"] == "~/rep1"
-    assert datos["configuracion"]["copia_ruta"] == "~/colflux-eval/datos/copia_api.json"
+    assert datos["configuracion"]["copia_ruta"] == "~/eval/datos/copia_api.json"
     assert datos["verificacion_copia"][0]["comando"] == (
-        ".venv/bin/python -m evaluacion.verificar_copia --copia ~/colflux-eval/datos/copia_api.json --corrida ~/rep1")
+        ".venv/bin/python -m evaluacion.verificar_copia --copia ~/eval/datos/copia_api.json --corrida ~/rep1")
     assert "--reanudar ~/rep1 --repetir-saturadas" in pagina
 
 
@@ -1659,13 +1694,14 @@ def test_saturada_en_un_turno_anterior_en_el_cuerpo():
 
 def test_costo_en_detalle_exacto_y_con_la_marca_de_incompleto():
     reps = _reps(1, costo_juez_incompleto=True)
-    inf = informe.construir_informe(reps)
+    inf = informe.construir_informe(reps, precios=PRECIOS)
     pagina = informe.html_informe(inf)
     cuerpo, anexo = pagina.split("Anexo técnico</h2>")
     assert "4 decimales" not in pagina and "como en la consola" not in pagina
     assert "<p class=suave>Cifras exactas. «En las respuestas»" in anexo
     juez = informe._usd_exacto(inf["costo"]["juez"]["pagado"]["costo_usd"])
-    assert f"<td>Juez pagado</td><td>{juez} <strong>(incompleto)</strong></td>" in anexo
+    assert re.search(r"<td>Juez pagado</td><td><span class=costo data-costo='[^']*'>" + re.escape(juez)
+                     + r"</span> <strong>\(incompleto\)</strong></td>", anexo)
     assert "<strong>(incompleto)</strong>" in cuerpo
     assert "el real puede ser mayor." in informe.conclusion(inf) and "así que el real es mayor" not in pagina
     assert "puede ser mayor que el mostrado" in cuerpo
@@ -1680,8 +1716,8 @@ def test_llamadas_por_clase_en_el_anexo(tmp_path):
     assert "<th>Llamadas pagadas</th><th>Rechazadas sin cobro</th><th>Consumo desconocido</th>" in anexo
     assert "<td>Bot</td><td>2</td><td>2</td><td>0</td>" in anexo
     # Un total viejo sin la separación: pagadas = todas menos rechazadas y desconocidas.
-    assert informe._consumo_de({"llamadas": 5, "llamadas_rechazadas": 1, "consumo_perdido": 1,
-                                "costo_usd": 0.1})["llamadas_cobradas"] == 3
+    assert informe._consumo_de({"llamadas": 5, "llamadas_rechazadas": 1, "consumo_perdido": 1},
+                               "gpt-oss-120b")["llamadas_cobradas"] == 3
 
 
 # UX U12, U11, N12.
@@ -1756,22 +1792,11 @@ def test_ayuda_sin_marcas(capsys):
     assert ".venv/bin/python -m evaluacion.informe" in ayuda and "Código de salida" in ayuda
 
 
-# E2E M-f: PRECIOS_LLM_FECHA sin llenar cuenta como sin fecha.
+# La fecha de los precios: solo una fecha cuenta.
 
 def test_fecha_de_precios_completar_es_sin_fecha():
     assert informe.fecha_precios("COMPLETAR") is None and informe.fecha_precios("") is None
     assert informe.fecha_precios("2026-12-01") == "2026-12-01"
-    reps = _reps(1)
-    reps[0].corrida["configuracion"].update(precios={"gpt-oss-120b": [0.35, 0.75]}, precios_fecha="COMPLETAR")
-    inf = informe.construir_informe(reps)
-    assert inf["configuracion"]["precios_fecha"] is None
-    pagina = informe.html_informe(inf)
-    assert "COMPLETAR" not in pagina and "tabla del" not in pagina
-    # Dos repeticiones, una con «COMPLETAR» y otra vacía: la misma falta de fecha, sin aviso de cambio.
-    reps = _reps(2)
-    reps[0].corrida["configuracion"]["precios_fecha"] = "COMPLETAR"
-    reps[1].corrida["configuracion"]["precios_fecha"] = ""
-    assert not any("PRECIOS_LLM_FECHA" in a for a in informe.construir_informe(reps)["avisos"])
 
 
 def test_tarjeta_de_costo_incompleto_dice_puede_ser_mayor():
@@ -1784,15 +1809,17 @@ def test_tarjeta_de_costo_incompleto_dice_puede_ser_mayor():
 def test_en_las_respuestas_lleva_la_marca_de_incompleto():
     """G1-2: la fila «En las respuestas (bot + juez)» del anexo marca el costo incompleto."""
     fila = "<td>En las respuestas (bot + juez)</td>"
-    inf = informe.construir_informe(_reps(1, costo_juez_incompleto=True))
+    inf = informe.construir_informe(_reps(1, costo_juez_incompleto=True), precios=PRECIOS)
     assert inf["costo"]["juez"]["en_respuestas"]["costo_incompleto"]
     anexo = informe.html_informe(inf).split("Anexo técnico</h2>")[1]
-    exacto = informe._usd_exacto(inf["costo"]["total_en_respuestas_usd"])
-    assert f"{fila}<td>{exacto} <strong>(incompleto)</strong></td>" in anexo
+    exacto = re.escape(informe._usd_exacto(inf["costo"]["total_en_respuestas_usd"]))
+    span = r"<span class=costo data-costo='[^']*'>"
+    assert re.search(re.escape(fila) + "<td>" + span + exacto + r"</span> <strong>\(incompleto\)</strong></td>", anexo)
     # completo: sin la marca
-    inf = informe.construir_informe(_reps(1))
+    inf = informe.construir_informe(_reps(1), precios=PRECIOS)
     anexo = informe.html_informe(inf).split("Anexo técnico</h2>")[1]
-    assert f"{fila}<td>{informe._usd_exacto(inf['costo']['total_en_respuestas_usd'])}</td>" in anexo
+    exacto = re.escape(informe._usd_exacto(inf["costo"]["total_en_respuestas_usd"]))
+    assert re.search(re.escape(fila) + "<td>" + span + exacto + "</span></td>", anexo)
     # con varias repeticiones, cada columna con su propia marca
     reps = _reps(2)
     reps[1] = _reps(2, costo_juez_incompleto=True)[1]
@@ -1846,3 +1873,215 @@ def test_llamadas_cobradas_del_bot_sin_los_rechazos_22_vs_20(viejas):
     c = informe.consumo_bot({"resultados": filas, "totales_bot": totales})
     assert (c["llamadas"], c["llamadas_cobradas"], c["llamadas_rechazadas"],
             c["llamadas_consumo_desconocido"]) == (23, 20, 2, 1)
+
+
+# ------------------------------------------------------------ precios en el informe (no en la corrida)
+
+def test_cli_sin_precios_deja_solo_tokens_y_campos_vacios(tmp_path, capsys):
+    carpeta = _corrida_real(tmp_path / "r1", 1)
+    informe.main(["--corridas", str(carpeta), "--salida", str(tmp_path / "s")])
+    salida = capsys.readouterr().out
+    datos = json.loads((tmp_path / "s" / "informe.json").read_text(encoding="utf-8"))
+    c = datos["costo"]
+    assert c["precios"] is None and c["total_usd"] is None and c["por_pregunta_usd"] is None
+    assert c["total"]["por_modelo"] == {"gpt-oss-120b": [2000, 200], "jev-1.13.0": [2000, 10]}
+    assert "--precios" not in datos["comando"]
+    assert "sin precio (pon los precios con --precios o en la sección «Costo» del HTML)" in salida
+    pagina = (tmp_path / "s" / "informe.html").read_text(encoding="utf-8")
+    # un par de campos por modelo, vacíos, y la fecha
+    for modelo in ("gpt-oss-120b", "jev-1.13.0"):
+        for lado in (0, 1):
+            assert re.search(rf"<input class=precio [^>]*data-modelo='{modelo}' data-lado={lado} [^>]*value=''", pagina)
+    assert "<input type=date id=precios-fecha value=''>" in pagina
+    # los tokens van incrustados en cada costo, para que el JS lo recalcule
+    datos_costo = [json.loads(html.unescape(x)) for x in re.findall(r"data-costo='([^']*)'", pagina)]
+    assert {"t": c["total"]["por_modelo"]} in datos_costo
+    assert {"t": c["total"]["por_modelo"], "d": c["preguntas_corridas"]} in datos_costo  # por pregunta
+    assert all(x == "sin precio" for x in re.findall(r"<span class=costo [^>]*>([^<]*)</span>", pagina))
+
+
+def test_cli_con_precios_prellena_y_deja_el_costo_en_el_json(tmp_path, capsys):
+    carpeta = _corrida_real(tmp_path / "r1", 1)
+    precios = '{"jev-1.13.0": [1, 0], "gpt-oss-120b": [10, 100]}'
+    informe.main(["--corridas", str(carpeta), "--salida", str(tmp_path / "s"), "--precios", precios,
+                  "--fecha-precios", "2026-12-10"])
+    salida = capsys.readouterr().out
+    datos = json.loads((tmp_path / "s" / "informe.json").read_text(encoding="utf-8"))
+    c = datos["costo"]
+    # bot 2.000 × 10 + 200 × 100 = USD 0,04; juez 2.000 × 1 = USD 0,002 (por millón)
+    assert c["bot"]["pagado"]["costo_usd"] == pytest.approx(0.04)
+    assert c["juez"]["pagado"]["costo_usd"] == pytest.approx(0.002)
+    assert c["total_usd"] == pytest.approx(0.042) and c["preguntas_corridas"] == 4
+    assert c["por_pregunta_usd"] == pytest.approx(0.0105)
+    assert c["precios"] == {"gpt-oss-120b": [10.0, 100.0], "jev-1.13.0": [1.0, 0.0]}
+    assert c["precios_fecha"] == "2026-12-10"
+    assert "--precios '{\"gpt-oss-120b\": [10.0, 100.0], \"jev-1.13.0\": [1.0, 0.0]}'" in datos["comando"]
+    assert "--fecha-precios 2026-12-10" in datos["comando"]
+    assert "Costo total de la medición (bot y juez): USD 0,042" in salida
+    pagina = (tmp_path / "s" / "informe.html").read_text(encoding="utf-8")
+    assert "data-modelo='gpt-oss-120b' data-lado=0 aria-label='gpt-oss-120b, precio de entrada' value='10'" in pagina
+    assert "data-modelo='jev-1.13.0' data-lado=1 aria-label='jev-1.13.0, precio de salida' value='0'" in pagina
+    assert "<input type=date id=precios-fecha value='2026-12-10'>" in pagina
+    assert "Precios usados: gpt-oss-120b: USD 10,00 entrada · USD 100,00 salida; jev-1.13.0: USD 1,00 entrada · " \
+           "USD 0,00 salida (consultados el 10 de diciembre de 2026)." in pagina
+    assert re.search(r"<div class=valor><span class=costo [^>]*>USD 0,042</span></div>", pagina)
+
+
+@pytest.mark.parametrize("args, texto", [
+    (["--precios", '{"gpt-oss-120b": [COMPLETAR, 1]}'], "--precios no tiene la forma esperada"),
+    (["--fecha-precios", "10/12/2026"], "--fecha-precios va como AAAA-MM-DD"),
+])
+def test_cli_precios_o_fecha_invalidos_sale_con_2(tmp_path, capsys, args, texto):
+    carpeta = _corrida_real(tmp_path / "r1", 1)
+    assert informe.main(["--corridas", str(carpeta), "--salida", str(tmp_path / "s"), *args]) == 2
+    assert texto in capsys.readouterr().err and not (tmp_path / "s").exists()
+
+
+def test_js_del_costo_hace_la_misma_cuenta_que_python(tmp_path):
+    """El JS en línea del HTML (sin red) da los mismos costos y textos que Python."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node no está disponible")
+    (tmp_path / "costo.js").write_text(informe.JS_COSTO, encoding="utf-8")
+    casos = [
+        {"t": {"gpt-oss-120b": [4500, 450], "jev-1.13.0": [6000, 30]}, "p": PRECIOS},
+        {"t": {"gpt-oss-120b": [13500, 1350], "jev-1.13.0": [18000, 90]}, "p": PRECIOS, "d": 27},
+        {"t": {"gpt-oss-120b": [1234567, 89012]}, "p": {"gpt-oss-120b": [0.35, 0.75]}, "x": 1},
+        {"t": {"gpt-oss-120b": [1234567, 89012]}, "p": {"gpt-oss-120b": [0.35, 0.75]}},
+        {"t": {"gpt-oss-120b": [2000, 200], "jev-1.13.0": [2000, 10]}, "p": {"gpt-oss-120b": [10, 100]}},  # falta JEV
+        {"t": {"gpt-oss-120b": [100, 10]}, "p": None},
+        {"t": {"gpt-oss-120b": [0, 0]}, "p": {}},
+        {"t": {"gpt-oss-120b": [3_000_000_000, 0]}, "p": {"gpt-oss-120b": [1, 0]}},  # miles
+    ]
+    programa = ("const c = require(process.argv[1]); const casos = JSON.parse(process.argv[2]);"
+                "console.log(JSON.stringify(casos.map(k => [c.costoTokens(k.t, k.p), c.textoCosto(k, k.p),"
+                " c.frasePrecios(k.p, '2026-12-10'), c.frasePrecios(k.p, '')])));")
+    r = subprocess.run([node, "-e", programa, str(tmp_path / "costo.js"), json.dumps(casos)],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    for caso, (costo, texto, frase, frase_sin_fecha) in zip(casos, json.loads(r.stdout)):
+        esperado = informe.costo_tokens(caso["t"], caso["p"])
+        assert costo == (None if esperado is None else pytest.approx(esperado, abs=1e-12)), caso
+        if esperado is not None and caso.get("d"):
+            esperado = round(esperado / caso["d"], 8)
+        assert texto == informe.texto_costo(esperado, bool(caso.get("x"))), caso
+        precios = {m: [float(x) for x in par] for m, par in (caso["p"] or {}).items()}
+        legibles = informe.precios_legibles(precios) if precios else None
+        assert frase == informe._frase_precios(legibles, "2026-12-10"), caso
+        assert frase_sin_fecha == informe._frase_precios(legibles, ""), caso
+    # a mano: 4.500 × 10 + 450 × 100 + 6.000 × 1 por millón = USD 0,096
+    assert json.loads(r.stdout)[0][:2] == [0.096, "USD 0,096"]
+
+
+@pytest.mark.parametrize("valor", [0, 0.0, 0.1, 1234.567, 0.75, 0.0821, 0.002, 0.012345, 0.05, 0.00001, 0.099999,
+                                   1.5e-7, 12.3456789])
+def test_formato_de_dinero_del_js_igual_al_de_python(tmp_path, valor):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node no está disponible")
+    (tmp_path / "costo.js").write_text(informe.JS_COSTO, encoding="utf-8")
+    r = subprocess.run([node, "-e", "const c = require(process.argv[1]); const v = +process.argv[2];"
+                        "console.log(JSON.stringify([c.usd(v), c.exacto(v)]))", str(tmp_path / "costo.js"),
+                        repr(valor)], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == [informe._usd(valor), informe._usd_exacto(valor)]
+
+
+def _node_js(tmp_path, programa, *args):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node no está disponible")
+    (tmp_path / "costo.js").write_text(informe.JS_COSTO, encoding="utf-8")
+    r = subprocess.run([node, "-e", "const c = require(process.argv[1]);" + programa, str(tmp_path / "costo.js"),
+                        *args], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_js_enlace_roto_no_lanza_y_se_marca(tmp_path):
+    hashes = ["#precios=%E0%A4%A", "#fecha=%ZZ&precios=%7B%7D", "#precios=null", "#precios=%7Broto",
+              "#precios=" + "%7B%22gpt-oss-120b%22%3A%5B-1%2C2%5D%7D", "#precios=%5B1%2C2%5D", "#fecha=10-12-2026",
+              "#precios=%7B%22gpt-oss-120b%22%3A%5B0.35%2C0.75%5D%7D&fecha=2026-12-10", "", "#otra=1"]
+    leidos = _node_js(tmp_path, "console.log(JSON.stringify(JSON.parse(process.argv[2]).map(c.leerHash)))",
+                      json.dumps(hashes))
+    assert [x["roto"] for x in leidos] == [True, True, True, True, True, True, True, False, False, False]
+    assert leidos[1]["precios"] == {}  # el par bueno se usa aunque otro venga roto
+    assert leidos[7] == {"precios": {"gpt-oss-120b": [0.35, 0.75]}, "fecha": "2026-12-10", "roto": False}
+    assert leidos[8] == {"precios": None, "fecha": None, "roto": False}
+
+
+@pytest.mark.parametrize("texto, valor", [
+    ("0,35", 0.35), ("0.35", 0.35), (" 2 ", 2), ("0", 0), ("", None), ("0x10", "NaN"), ("1e3", "NaN"),
+    ("-1", "NaN"), ("abc", "NaN"), ("1.000,5", "NaN"), (".5", "NaN"), ("5.", "NaN"),
+])
+def test_js_campo_de_precio_solo_numeros_desde_0(tmp_path, texto, valor):
+    leido = _node_js(tmp_path, "const x = c.numero(process.argv[2]);"
+                               "console.log(JSON.stringify(Number.isNaN(x) ? 'NaN' : x))", texto)
+    assert leido == valor
+
+
+def test_js_aviso_y_campo_prellenado_iguales_a_python(tmp_path):
+    tokens = {"gpt-oss-120b": [2000, 200], "jev-1.13.0": [2000, 10], "viejo": [0, 0]}
+    casos = [None, {}, {"gpt-oss-120b": [1, 2], "jev-1.13.0": [1, 0]}, {"gpt-oss-120B": [1, 2], "jev-1.13.0": [1, 0]},
+             {"gpt-oss-120b": [1, 2]}, {"otro": [1, 1], "otra": [2, 2]}]
+    avisos = _node_js(tmp_path, "const t = JSON.parse(process.argv[2]);"
+                                "console.log(JSON.stringify(JSON.parse(process.argv[3]).map(p => c.avisoPrecios(t, p))))",
+                      json.dumps(tokens), json.dumps(casos))
+    assert avisos == [informe.aviso_precios(tokens, p) for p in casos]
+    assert avisos[3] == ("Falta el precio de gpt-oss-120b. gpt-oss-120B tiene precio pero no tokens en esta medición: "
+                         "¿el nombre está bien escrito? Modelos de esta medición: gpt-oss-120b, jev-1.13.0.")
+    valores = [0, 0.35, 10, 1.5e-7, 1234.5, 0.12345678]
+    campos = _node_js(tmp_path, "console.log(JSON.stringify(JSON.parse(process.argv[2]).map(c.numEntrada)))",
+                      json.dumps(valores))
+    assert campos == [informe._num_entrada(v) for v in valores] == ["0", "0,35", "10", "0,00000015", "1234,5",
+                                                                     "0,12345678"]
+
+
+@pytest.mark.parametrize("precios, detalle", [
+    ('{"gpt-oss-120b": [-1, 2]}', "el precio de entrada de «gpt-oss-120b» es negativo (-1)"),
+    ('{"gpt-oss-120b": [1, "2"]}', "el precio de salida de «gpt-oss-120b» no es un número (\"2\")"),
+    ('{"gpt-oss-120b": [0,35, 1]}', "el de «gpt-oss-120b» no es [entrada, salida]"),
+    ('{"gpt-oss-120b": [0,35]}', None),  # [0, 35]: un JSON válido; el precio es el que se escribió
+    ("{'a': [1, 2]}", "no es un JSON válido"),
+])
+def test_precios_mal_escritos_dicen_que_esta_mal(precios, detalle):
+    if detalle is None:
+        assert informe.validar_precios(precios) == {"gpt-oss-120b": [0.0, 35.0]}
+        return
+    with pytest.raises(informe.ErrorInforme, match=re.escape(detalle)):
+        informe.validar_precios(precios)
+
+
+def test_cli_modelo_mal_escrito_avisa_y_no_pide_poner_precios(tmp_path, capsys):
+    carpeta = _corrida_real(tmp_path / "r1", 1)
+    informe.main(["--corridas", str(carpeta), "--salida", str(tmp_path / "s"), "--precios",
+                  '{"gpt-oss-120B": [10, 100], "jev-1.13.0": [1, 0]}'])
+    salida = capsys.readouterr().out
+    assert "pon los precios con --precios" not in salida
+    assert "Costo total de la medición (bot y juez): sin precio (falta el precio de gpt-oss-120b; ver el aviso" in salida
+    assert ("Aviso de precios (--precios): Falta el precio de gpt-oss-120b. gpt-oss-120B tiene precio pero no tokens "
+            "en esta medición: ¿el nombre está bien escrito? Modelos de esta medición: gpt-oss-120b, jev-1.13.0.") in salida
+    pagina = (tmp_path / "s" / "informe.html").read_text(encoding="utf-8")
+    assert "<p id=precios-aviso class=aviso-precios role=status>Falta el precio de gpt-oss-120b." in pagina
+    # el modelo mal escrito sale al final de la tabla, sin tokens; el real, con sus tokens
+    assert re.search(r"<td><code>gpt-oss-120b</code></td><td class=num>2\.000</td><td class=num>200</td>", pagina)
+    assert "<td><code>gpt-oss-120B</code></td><td colspan=2><span class=suave>sin tokens en esta medición" in pagina
+
+
+def test_html_sin_precios_orienta_y_la_impresion_no_lleva_controles(tmp_path):
+    inf = informe.construir_informe(_reps_reales(tmp_path, 1), comando=".venv/bin/python -m evaluacion.informe …")
+    pagina = informe.html_informe(inf)
+    assert "<div class=suave data-sin-precio>Faltan los precios: ponlos en la sección <a href='#precios'>Costo</a>." \
+        in pagina
+    assert "<div class=suave data-con-precio hidden>bot " in pagina  # nada de «sin precio por pregunta» visible
+    assert "<span data-sin-precio> (faltan los precios: ponlos en la sección <a href='#precios'>Costo</a>)</span>" \
+        in pagina.split("<p class=conclusion>")[1].split("</p>")[0]
+    estilo = pagina.split("<style>")[1].split("</style>")[0]
+    impresion = estilo[estilo.index("@media print"):]
+    for oculto in ("button", ".precios .instrucciones", ".precios table", ".precios .controles", ".aviso-precios",
+                   "[data-sin-precio]"):
+        assert oculto in impresion
+    assert "#precios-texto" not in impresion  # la frase de los precios usados sí se imprime
+    assert "<p class=suave id=comando-nota hidden><strong>Precios cambiados en esta página:</strong>" in pagina
+    con = informe.html_informe(informe.construir_informe(_reps_reales(tmp_path / "otra", 1), precios=PRECIOS))
+    assert "<div class=suave data-sin-precio hidden>" in con and "<div class=suave data-con-precio>bot " in con

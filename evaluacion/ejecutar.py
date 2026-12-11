@@ -19,7 +19,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 import os
 import re
 import secrets
@@ -46,7 +45,7 @@ from evaluacion.entorno import EntornoInvalido, url_wiki, verificar
 from evaluacion.esquema import (
     ARCHIVO_AVANCE, ARCHIVO_CONSUMO_BOT, ARCHIVO_CORRIDA, ARCHIVO_PREGUNTAS_CSV, ARCHIVO_RESUMEN_CSV,
     COBRO_DESCONOCIDO, COBRO_RECHAZADA, ESQUEMA, LibroConsumo, ResultadoPregunta, cobro_de_llamada, csv_preguntas,
-    csv_resumen, escribir_atomico, leer_avance, leer_libro, mensaje_error_so, motivo_error_so,
+    csv_resumen, entorno_git, escribir_atomico, leer_avance, leer_libro, mensaje_error_so, motivo_error_so,
 )
 from evaluacion.guardias import (
     DirectorioSesionSimulada, GuardiaBaseDatos, GuardiaHttp, Redactor, es_confirmacion, token_centinela,
@@ -75,8 +74,6 @@ class Opciones:
     solo: list[str] | None = None
     max_preguntas: int | None = None
     repetir_saturadas: bool = False
-    # Correr aunque el modelo del bot no tenga precio en PRECIOS_LLM (el costo queda incompleto).
-    sin_precio: bool = False
     # Configuración por corrida (None = la de producción, o sea la línea base A0).
     prompt: Path | None = None    # archivo de texto con el prompt de sistema
     top_k: int | None = None      # fragmentos que devuelve el RAG
@@ -127,11 +124,11 @@ class CorridaDetenida(RuntimeError):
 
 # Qué significa cada código que detiene la corrida y qué revisar («{llave}»: la variable de la llave).
 _DETENCION = {
-    401: "el proveedor del modelo no aceptó la llave (HTTP 401). Revisa {llave} en ~/colflux-eval/eval.env",
+    401: "el proveedor del modelo no aceptó la llave (HTTP 401). Revisa {llave} en el .env de la raíz del repositorio",
     402: "el proveedor del modelo pide pago (HTTP 402): se acabó el crédito. Recárgalo en el panel del "
          "proveedor",
     403: "el proveedor del modelo negó el permiso (HTTP 403): la llave no tiene acceso a ese modelo. Revisa "
-         "{llave} y el modelo en ~/colflux-eval/eval.env",
+         "{llave} y el modelo en el .env de la raíz del repositorio",
     404: "el proveedor del modelo no encontró el modelo o la dirección (HTTP 404). Revisa el nombre del "
          "modelo (CEREBRAS_MODEL o --modelo)",
 }
@@ -355,9 +352,6 @@ def _consumo(r: ResultadoPregunta, llamadas) -> None:
     r.tokens_entrada = sum(l.tokens_entrada for l in llamadas)
     r.tokens_salida = sum(l.tokens_salida for l in llamadas)
     r.tokens_total = r.tokens_entrada + r.tokens_salida
-    # Sin precio → None. Una llamada con consumo perdido no se suma (no se conoce) y se marca aparte.
-    costos = [l.costo_usd for l in llamadas if not l.saturado and not l.consumo_perdido]
-    r.costo_usd = None if any(c is None for c in costos) else round(sum(costos), 8)
     r.tokens_estimados = any(l.estimado for l in llamadas)
     r.sin_usage = any(l.sin_usage for l in llamadas)
     r.latencia_llm_s = round(sum(l.latencia_s for l in llamadas), 3)
@@ -371,8 +365,6 @@ def _consumo_previo(r: ResultadoPregunta, llamadas) -> None:
     r.llamadas_llm_previas = len(llamadas)
     r.tokens_entrada_previos = sum(l.tokens_entrada for l in llamadas)
     r.tokens_salida_previos = sum(l.tokens_salida for l in llamadas)
-    costos = [l.costo_usd for l in llamadas if not l.saturado and not l.consumo_perdido]
-    r.costo_previo_usd = None if any(c is None for c in costos) else round(sum(costos), 8)
     clases = [cobro_de_llamada(asdict(l)) for l in llamadas]
     r.llamadas_rechazadas_previas = clases.count(COBRO_RECHAZADA)
     r.llamadas_consumo_desconocido_previas = clases.count(COBRO_DESCONOCIDO)
@@ -399,10 +391,11 @@ def estado_git(carpeta: Path = REPO, correr: Callable[..., Any] = subprocess.run
     de Docker sin la carpeta .git). Solo lee: ``--no-optional-locks`` evita que ``git status``
     toque el índice."""
     try:
+        # Entorno mínimo: git no necesita las llaves que el .env dejó en el entorno.
         commit = correr(["git", "-C", str(carpeta), "rev-parse", "HEAD"], capture_output=True, text=True,
-                        timeout=10, check=True).stdout.strip()
+                        timeout=10, check=True, env=entorno_git()).stdout.strip()
         cambios = correr(["git", "--no-optional-locks", "-C", str(carpeta), "status", "--porcelain"],
-                         capture_output=True, text=True, timeout=10, check=True).stdout
+                         capture_output=True, text=True, timeout=10, check=True, env=entorno_git()).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     if not re.fullmatch(r"[0-9a-f]{40,64}", commit):
@@ -413,8 +406,8 @@ def estado_git(carpeta: Path = REPO, correr: Callable[..., Any] = subprocess.run
 def _configuracion(op: Opciones, texto_prompt: str | None, registro: dict[str, Any]) -> dict[str, Any]:
     """Qué se midió: prompt (solo su huella y ruta, no el texto), top_k, parecido mínimo y modelo;
     además lo que debe ser igual entre repeticiones: auxiliares del chequeo, herramientas del
-    registro, huella del corpus, tabla de precios y versión del código. Sin inyecciones es la
-    línea base A0: el prompt, el top_k y el modelo de producción."""
+    registro, huella del corpus y versión del código (sin precios: van en el informe). Sin
+    inyecciones es la línea base A0: el prompt, el top_k y el modelo de producción."""
     from app.config import settings
     from app.domain.services.agent_orchestrator import SYSTEM_PROMPT
 
@@ -433,30 +426,17 @@ def _configuracion(op: Opciones, texto_prompt: str | None, registro: dict[str, A
         "herramientas_registro": (registro.get("mcp") or {}).get("herramientas_registro"),
         "corpus_sha256": corpus.get("sha256"),
         "corpus_fragmentos": corpus.get("por_coleccion"),
-        "precios": {k: list(v) for k, v in sorted(settings.precios_llm.items())},
-        "precios_fecha": os.environ.get("PRECIOS_LLM_FECHA") or None,
         "git": estado_git(),
         "origen_consumo": ORIGEN_EVALUACION,
     }
 
 
-def precios_sin_fecha(fecha: str | None) -> bool:
-    """PRECIOS_LLM_FECHA vacía o sin completar: no queda el día en que se consultó el precio."""
-    return not (fecha or "").strip() or (fecha or "").strip().upper() == "COMPLETAR"
-
-
 def avisos_corrida(resultados: list[dict[str, Any]], configuracion: dict[str, Any]) -> list[str]:
     """Avisos de la corrida (van a ``corrida.json`` → ``avisos`` y a la consola).
 
-    - PRECIOS_LLM_FECHA vacía o sin completar: el costo no dice de qué día es el precio.
     - Más del 20 % de las filas (y al menos 2) con la misma falla del bot: casi siempre es un
       problema de configuración o del proveedor, no del bot; conviene revisarlo antes de juzgar."""
     avisos: list[str] = []
-    fecha = configuracion.get("precios_fecha")
-    if precios_sin_fecha(fecha):
-        estado = "vacía" if not (fecha or "").strip() else "sin completar (dice COMPLETAR)"
-        avisos.append(f"PRECIOS_LLM_FECHA está {estado}: el costo no dice de qué día es el precio del modelo. "
-                      "Anota en ~/colflux-eval/eval.env el día en que consultaste el precio (AAAA-MM-DD).")
     cuenta: dict[str, int] = {}
     for r in resultados:
         if r.get("fallo_bot"):
@@ -484,7 +464,7 @@ def _compatible(anterior: dict[str, Any], actual: dict[str, Any]) -> list[str]:
     if anterior.get("configuracion") is not None:  # las corridas viejas no la traen
         conf_ant = anterior["configuracion"]
         cambios += [f"configuracion.{k}" for k in ("prompt_sha256", "top_k", "modelo", "min_score",
-                                                    "herramientas_auxiliares", "corpus_sha256", "precios")
+                                                    "herramientas_auxiliares", "corpus_sha256")
                     if k in conf_ant and conf_ant.get(k) != actual["configuracion"].get(k)]
     return cambios
 
@@ -533,7 +513,6 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
             op.copia_api = Path(anterior["copia_api"]["ruta"])
         op.sesion = anterior.get("entorno", {}).get("sesion", op.sesion)
         op.solo = op.solo or (previas.get("opciones") or {}).get("solo")
-        op.sin_precio = op.sin_precio or bool((previas.get("opciones") or {}).get("sin_precio"))
         conf = anterior.get("configuracion") or {}
         op.prompt = op.prompt or (Path(conf["prompt_ruta"]) if conf.get("prompt_ruta") else None)
         op.top_k = op.top_k if op.top_k is not None else conf.get("top_k_inyectado")
@@ -589,7 +568,7 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
                                                      *(["sesion_reportador"] if simulada else [])})
         elegidas = [p for p in candidatas.ejecutar if not op.solo or p.id in op.solo]
         entorno = verificar(elegidas, sesion_simulada=simulada, registro_herramientas=proc.registro,
-                            anexos=anexos, obtener_indice=obtener_indice, exigir_precio=not op.sin_precio)
+                            anexos=anexos, obtener_indice=obtener_indice)
         sel = seleccionar(banco, anexos=anexos, sesiones_disponibles=entorno.sesiones,
                           piezas_disponibles=entorno.piezas)
         if op.solo:
@@ -603,7 +582,7 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
             "fin": None,
             "banco": {"ruta": str(op.banco), "sha256": sha256_banco(op.banco), "preguntas": len(banco.preguntas)},
             "opciones": {"pausa_s": op.pausa_s, "sesion": op.sesion, "solo": op.solo,
-                         "max_preguntas": op.max_preguntas, "sin_precio": op.sin_precio},
+                         "max_preguntas": op.max_preguntas},
             "reanudaciones": (anterior or {}).get("corrida", {}).get("reanudaciones", -1) + 1,
         }
         cabecera = {"esquema": ESQUEMA, "corrida": corrida, "entorno": entorno.registro,
@@ -689,7 +668,7 @@ AYUDA = """Corre el banco de preguntas contra el bot actual, dentro del proceso,
 
 Primera vez (una corrida por repetición, cambiando solo --corrida):
     python -m evaluacion.ejecutar --banco evaluacion/banco/ \\
-        --copia-api ~/colflux-eval/datos/copia_api.json --sesion simulada --pausa 3 --corrida A0-r1
+        --copia-api evaluacion/datos/copia_api.json --sesion simulada --pausa 3 --corrida A0-r1
 
 Seguir una corrida interrumpida (no repite las preguntas hechas):
     python -m evaluacion.ejecutar --reanudar evaluacion/resultados/<corrida>
@@ -713,14 +692,14 @@ def _opciones(argv: list[str] | None) -> Opciones:
                         help="YAML del banco o carpeta con los YAML (por defecto evaluacion/banco/)")
     parser.add_argument("--copia-api", type=Path, default=os.environ.get("EVAL_COPIA_API") or None,
                         help="copia local de los GET de la API pública, la que dejó evaluacion.capturar_api "
-                             "(p. ej. ~/colflux-eval/datos/copia_api.json; en Docker /datos/copia_api.json)")
+                             "(p. ej. evaluacion/datos/copia_api.json, la misma ruta dentro y fuera de Docker)")
     parser.add_argument("--sesion", choices=("simulada", "ninguna"), default=os.environ.get("EVAL_SESION", "ninguna"),
                         help="simulada: las preguntas con sesión van con un reportador simulado en el proceso")
     parser.add_argument("--pausa", type=float, default=float(os.environ.get("EVAL_PAUSA_S", "2")),
                         help="segundos entre mensajes (por defecto 2; EVAL_PAUSA_S)")
     parser.add_argument("--salida", type=Path, default=RESULTADOS,
                         help="carpeta donde se crea la carpeta de la corrida (por defecto evaluacion/resultados/, "
-                             "que git ignora; fuera de ella, solo rutas fuera del repositorio)")
+                             "que git ignora; dentro del repositorio solo ahí o en evaluacion/datos/, si no, fuera de él)")
     parser.add_argument("--corrida", help="id de la corrida, p. ej. A0-2026-12-r1 (por defecto, la fecha y hora)")
     parser.add_argument("--reanudar", type=Path, help="carpeta de una corrida interrumpida o parcial")
     parser.add_argument("--solo", help="ids separados por comas (subconjunto)")
@@ -728,19 +707,18 @@ def _opciones(argv: list[str] | None) -> Opciones:
     parser.add_argument("--prompt", type=Path, help="archivo de texto con el prompt de sistema de la corrida "
                                                     "(por defecto, el de producción)")
     parser.add_argument("--top-k", type=int, help="fragmentos del RAG por consulta (por defecto RETRIEVAL_TOP_K)")
-    parser.add_argument("--modelo", help="modelo del proveedor de LLM_PROVIDER para esta corrida (por defecto el .env)")
+    parser.add_argument("--modelo", help="modelo del proveedor de LLM_PROVIDER para esta corrida (por defecto el "
+                                          "configurado, p. ej. CEREBRAS_MODEL de evaluacion/compose.eval.yml)")
     parser.add_argument("--repetir-saturadas", action="store_true",
                         help="con --reanudar, vuelve a preguntar las que quedaron SATURADO (incluidas las sin "
                              "respuesta a tiempo) y las de falla técnica (error); lo pagado por el intento "
                              "anterior queda en consumo_bot.jsonl. Si una vuelve a quedar sin respuesta a "
                              "tiempo, cuenta como falla del bot")
-    parser.add_argument("--sin-precio", action="store_true",
-                        help="corre aunque el modelo no tenga precio en PRECIOS_LLM (el costo queda incompleto)")
     a = parser.parse_args(argv)
     return Opciones(banco=a.banco, salida=a.salida, copia_api=a.copia_api, sesion=a.sesion, pausa_s=a.pausa,
                     corrida=a.corrida, reanudar=a.reanudar,
                     solo=[x.strip() for x in a.solo.split(",") if x.strip()] if a.solo else None,
-                    max_preguntas=a.max_preguntas, repetir_saturadas=a.repetir_saturadas, sin_precio=a.sin_precio,
+                    max_preguntas=a.max_preguntas, repetir_saturadas=a.repetir_saturadas,
                     prompt=a.prompt, top_k=a.top_k, modelo=a.modelo)
 
 
@@ -752,22 +730,6 @@ def _num(n: float | int | None, decimales: int = 0) -> str:
     return texto.replace(",", "\x00").replace(".", ",").replace("\x00", ".")
 
 
-def _usd(valor: float | None) -> str:
-    """Dinero con el mismo formato del informe: 2 decimales desde USD 0,10; por debajo, hasta 3
-    cifras significativas (sin ceros sobrantes, con al menos 2 decimales); cero es «USD 0,00»."""
-    if valor is None:
-        return "sin dato"
-    if valor == 0:
-        return "USD 0,00"
-    if abs(valor) >= 0.1:
-        return f"USD {_num(valor, 2)}"
-    decimales = max(2, 2 - math.floor(math.log10(abs(valor))))
-    texto = f"{valor:.{decimales}f}".rstrip("0")
-    if len(texto.split(".")[1]) < 2:
-        texto = f"{valor:.2f}"
-    return "USD " + texto.replace(".", ",")
-
-
 def _pct(parte: int, total: int) -> str:
     return f"{_num(100 * parte / total, 1)} %" if total else "sin datos"
 
@@ -776,16 +738,11 @@ def _segundos(s: float | None) -> str:
     return "sin datos" if s is None else f"{_num(s, 1)} s"
 
 
-# Docker monta ~/colflux-eval/datos en /datos: los pasos que siguen corren fuera de Docker.
-_DATOS_DOCKER, _DATOS_FUERA = "/datos/", "~/colflux-eval/datos/"
-
-
 def ruta_para_mostrar(ruta: str | Path) -> str:
-    """La carpeta de la corrida relativa al repositorio (sirve igual dentro y fuera de Docker), y
-    la copia de /datos/ con su ruta fuera de Docker."""
+    """Una ruta relativa al repositorio (la carpeta de la corrida, la copia de evaluacion/datos/):
+    sirve igual dentro del contenedor, donde el repositorio está en /app, y fuera. Si está fuera del
+    repositorio, tal cual."""
     texto = str(ruta)
-    if texto.startswith(_DATOS_DOCKER):
-        return _DATOS_FUERA + texto[len(_DATOS_DOCKER):]
     try:
         return str(Path(ruta).resolve().relative_to(REPO))
     except ValueError:
@@ -824,7 +781,7 @@ def mensaje_errores_banco(exc: ErroresBanco) -> str:
 
 
 def imprimir_resumen(doc: dict[str, Any], copia_api: Path | None = None) -> None:
-    """Lo que la persona ve al terminar: qué se midió, cómo salió, cuánto costó y qué sigue."""
+    """Lo que la persona ve al terminar: qué se midió, cómo salió, cuánto consumió y qué sigue."""
     carpeta = ruta_para_mostrar(doc["_carpeta"])
     g, t, conf, llm = doc["global"], doc["totales_bot"], doc["configuracion"], doc["entorno"]["llm"]
     estado = {"completa": "completa", "parcial": "parcial: faltan preguntas"}.get(doc["corrida"]["estado"],
@@ -856,22 +813,21 @@ def imprimir_resumen(doc: dict[str, Any], copia_api: Path | None = None) -> None
     cobradas = pagado.get("llamadas_cobradas", pagado.get("llamadas", t["llamadas_llm"]))
     rechazadas = pagado.get("llamadas_rechazadas") or 0
     proveedor = str(llm.get("proveedor") or "proveedor").capitalize()
-    print(f"  Costo pagado del bot: {_usd(pagado.get('costo_usd', t['costo_usd']))} (el que cuenta; contrástalo "
-          f"con el panel de {proveedor})")
-    print(f"  Detalle: preguntas medidas {_usd(g['costo_usd'])} · todo lo que corrió (con turnos previos, "
-          f"en prueba y falta de insumo) {_usd(t['costo_usd'])} · lo pagado suma además reintentos e "
-          f"interrumpidas ({ARCHIVO_CONSUMO_BOT}): {_llamadas(cobradas, 'cobrada')} al modelo, "
+    print(f"  Consumo pagado del bot ({ARCHIVO_CONSUMO_BOT}, con reintentos e interrumpidas; el que se "
+          f"contrasta con el panel de {proveedor}): {_llamadas(cobradas, 'cobrada')} al modelo, "
           f"{_num(pagado.get('tokens_entrada', t['tokens_entrada']))} tokens de entrada y "
           f"{_num(pagado.get('tokens_salida', t['tokens_salida']))} de salida"
           + (f"; además, {_llamadas(rechazadas, 'rechazada')} por el proveedor sin cobro" if rechazadas else "")
           + ".")
-    if t["costo_incompleto"] or pagado.get("costo_incompleto"):
-        print("  Aviso: el costo está incompleto porque el modelo no tiene precio en PRECIOS_LLM.")
+    print(f"  Detalle: preguntas medidas {_num(g['tokens_entrada'])} + {_num(g['tokens_salida'])} tokens "
+          f"(entrada + salida) · todo lo que corrió (con turnos previos, en prueba y falta de insumo) "
+          f"{_num(t['tokens_entrada'])} + {_num(t['tokens_salida'])}. El costo en dólares lo calcula el informe "
+          "con el precio de cada modelo.")
     perdidas = (pagado.get("llamadas_consumo_desconocido", pagado.get("consumo_perdido"))
                 or len(t["consumo_perdido"]))
     if perdidas:
         print(f"  Aviso: no se conoce el consumo de {_num(perdidas)} {'llamada' if perdidas == 1 else 'llamadas'} "
-              "(sin respuesta a tiempo, cortadas o con error) que pudieron cobrarse; el costo pagado puede ser "
+              "(sin respuesta a tiempo, cortadas o con error) que pudieron cobrarse; el consumo pagado puede ser "
               f"mayor: contrástalo con el panel de {proveedor}.")
     for aviso in doc.get("avisos") or []:
         print(f"  Aviso: {aviso}")
@@ -907,7 +863,7 @@ def imprimir_resumen(doc: dict[str, Any], copia_api: Path | None = None) -> None
                           "(fuera de Docker):",
                           f".venv/bin/python -m evaluacion.verificar_copia --copia {copia} --corrida {carpeta}"))
         pasos.append(("Califica las respuestas con el juez (gasta crédito: hazlo con permiso):",
-                      f"( . ~/colflux-eval/juez.env && .venv/bin/python -m evaluacion.juez --judge {carpeta} )"))
+                      f".venv/bin/python -m evaluacion.juez --judge {carpeta}"))
     for n, (texto, comando) in enumerate(pasos, start=1):
         print(f"  {n}. {texto}" + (f"\n     {comando}" if comando else ""))
 

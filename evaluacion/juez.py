@@ -17,9 +17,8 @@ el ejecutor marcó con ``fallo_bot`` (el proveedor rechazó la llamada por un er
 Antes de la primera llamada comprueba que la corrida no tenga errores del banco (``errores_banco``:
 esa corrida no se juzga, se repite), que el banco sea el mismo de la corrida (huella sha256;
 ``--permitir-banco-distinto`` lo salta y queda registrado), que ``TYPESAFE_API_KEY`` tenga una
-llave y no esté vacía ni con un valor de plantilla («COMPLETAR»), y que el modelo del juez tenga
-precio en ``PRECIOS_LLM`` (``--sin-precio`` lo salta y queda registrado): el costo es obligatorio
-para el informe. Si algo falta, termina con código 2 sin gastar.
+llave y no esté vacía ni con un valor de plantilla («COMPLETAR»). Si algo falta, termina con
+código 2 sin gastar. No pide precios: registra tokens y el costo lo calcula el informe.
 
 Ante el primer 401 (llave inválida), 402 (sin crédito) o 403 (sin permiso) de TypeSafe se
 detiene (código 2): guarda lo hecho, no marca FAILED las preguntas que no alcanzó a llamar y
@@ -41,21 +40,22 @@ banco) no se mezcla.
 Sin reintentos dentro de la librería de JEV: así cada llamada facturable queda en el libro; el
 reintento es repetir el comando (solo vuelve a juzgar las FAILED).
 
-Costo: con los tokens que informa el juez y el precio del modelo pedido (el fijado; TypeSafe
-puede devolver otro nombre, que se registra aparte) en ``PRECIOS_LLM``. El resumen trae
+Consumo: los tokens que informa el juez, por llamada y con el modelo pedido (el fijado; TypeSafe
+puede devolver otro nombre, que se registra aparte), sin costo: el informe lo calcula con el
+precio de cada modelo. El resumen trae
 ``consumo`` (las filas vigentes) y ``consumo_pagado`` (todo lo del libro, incluidas las llamadas
 que terminaron en FAILED y las de pasadas anteriores). Una llamada que pudo cobrarse sin que se
 conozca su consumo (sin respuesta a tiempo, HTTP 5xx, una excepción inesperada o Ctrl+C a mitad
-de la llamada) queda en el libro con ``consumo_perdido: true`` y ``costo_usd`` None (con ``causa``:
-solo la clase del error o el código), la fila con ``consumo_perdido`` y el resumen con
-``consumo.costo_incompleto`` y ``consumo.consumo_perdido`` / ``consumo_pagado.consumo_perdido``
-(cuántas): el costo del juez queda incompleto. Un 4xx (p. ej. 429) no se cobra y no se anota.
+de la llamada) queda en el libro con ``consumo_perdido: true`` y 0 tokens (con ``causa``: solo la
+clase del error o el código), la fila con ``consumo_perdido`` y el resumen con
+``consumo.consumo_perdido`` / ``consumo_pagado.consumo_perdido`` (cuántas): el costo del juez
+queda incompleto. Un 4xx (p. ej. 429) no se cobra y no se anota.
 
 Salida: 0 si el juicio quedó completo, 1 si quedan FAILED o preguntas sin juzgar (se repite el
 mismo comando), 2 si no se pudo empezar, si TypeSafe respondió 401, 402 o 403, o si no se pudo
 leer o escribir un archivo, 130 si se interrumpió.
 
-Variables: ``TYPESAFE_API_KEY``, ``JUEZ_MODELO`` (``jev-1.13.0``), ``PRECIOS_LLM``,
+Variables: ``TYPESAFE_API_KEY``, ``JUEZ_MODELO`` (``jev-1.13.0``),
 ``JUEZ_PAUSA_S`` (1), ``JUEZ_UMBRAL`` (0.5), ``JUEZ_CONFIANZA_MIN`` (0.5), ``JUEZ_MAX_CHARS``
 (2500), ``JUEZ_MAX_PALABRAS`` (150).
 """
@@ -67,7 +67,6 @@ import csv
 import hashlib
 import io
 import json
-import math
 import os
 import re
 import sys
@@ -77,12 +76,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from app.adapters.llm.consumo import costo_usd
 from evaluacion.banco import ErrorBanco, Pregunta, cargar_banco, sha256_banco
 from evaluacion.chequeos import es_saturado
 from evaluacion.esquema import (
     COBRO_COBRADA, COBRO_DESCONOCIDO, COBRO_RECHAZADA, cobro_de, escribir_atomico, leer_corrida, mensaje_error_so,
-    motivo_error_so,
+    motivo_error_so, tokens_por_modelo,
 )
 from evaluacion.juez_jev import (
     CAUSA_INTERRUMPIDA, PROVEEDOR, ErrorAccesoJev, ErrorEvaluador, ErrorPreparacionJev, EvaluadorJev, UsoLlamada,
@@ -98,20 +96,22 @@ ESQUEMA_JUEZ = "colflux-eval-juez/3"
 SUFIJO_JSON = ".juez.json"
 SUFIJO_CSV = ".juez.csv"
 LIBRO_CONSUMO = "consumo_juez.jsonl"
-ENV_JUEZ = "~/colflux-eval/juez.env"
+# Las variables del juez se leen del .env de la raíz (lo carga evaluacion/__init__.py; el entorno manda).
+ENV_JUEZ = "el .env de la raíz del repositorio"
 REPO = Path(__file__).resolve().parents[1]
 
 AYUDA = """Juez de la corrida: califica cada respuesta del bot con la rúbrica (exactitud, unidades,
 alcance, claridad; la herramienta y el largo se miden sin juez). Corre sobre una corrida ya
-guardada, fuera de Docker, y gasta crédito de TypeSafe. Los paréntesis cargan juez.env solo para
-ese comando, así la llave no queda en tu terminal:
+guardada, fuera de Docker y desde la raíz del repositorio, y gasta crédito de TypeSafe. Lee la
+llave y la configuración del .env de la raíz (las variables del entorno, si están, mandan):
 
-    ( . ~/colflux-eval/juez.env && .venv/bin/python -m evaluacion.juez \\
-        --judge evaluacion/resultados/<corrida> )
+    .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/<corrida>
 
 Antes de la primera llamada comprueba que la corrida no tenga errores del banco, que el banco
-sea el de la corrida, que TYPESAFE_API_KEY tenga una llave (no vacía ni «COMPLETAR») y que el
-modelo del juez tenga precio en PRECIOS_LLM; si algo falta, termina con código 2 sin gastar.
+sea el de la corrida y que TYPESAFE_API_KEY tenga una llave (no vacía ni «COMPLETAR»); si algo
+falta, termina con código 2 sin gastar. No pide precios: registra tokens y el informe calcula el
+costo.
+
 Ante el primer 401 (llave inválida), 402 (sin crédito) o 403 (sin permiso) de TypeSafe se
 detiene, guarda lo hecho y dice qué revisar.
 
@@ -124,8 +124,9 @@ Código de salida: 0 juicio completo; 1 quedan FAILED o preguntas sin juzgar (re
 comando); 2 no se pudo empezar, TypeSafe respondió 401/402/403, o no se pudo leer o escribir un
 archivo; 130 interrumpido.
 
-Variables (en juez.env): TYPESAFE_API_KEY, JUEZ_MODELO (jev-1.13.0), PRECIOS_LLM, JUEZ_PAUSA_S (1),
-JUEZ_UMBRAL (0.5), JUEZ_CONFIANZA_MIN (0.5), JUEZ_MAX_CHARS (2500), JUEZ_MAX_PALABRAS (150).
+Variables (en el .env, bloque «Evaluación» de .env.example): TYPESAFE_API_KEY, JUEZ_MODELO
+(jev-1.13.0), JUEZ_PAUSA_S (1), JUEZ_UMBRAL (0.5), JUEZ_CONFIANZA_MIN (0.5), JUEZ_MAX_CHARS (2500),
+JUEZ_MAX_PALABRAS (150).
 Guía completa: evaluacion/GUIA_CORRIDA.txt.
 """
 
@@ -140,7 +141,7 @@ ERROR_CORRIDA, NO_REFERENCE, FALTA_INSUMO = "ERROR_CORRIDA", "NO_REFERENCE", "FA
 # recalcula desde la corrida o se vuelve a juzgar (ver ``juzgar_corrida``).
 
 COLUMNAS_CSV = ["id", "tipo", "outcome", "resultado", "dudosa", *CRITERIOS, "motivo",
-                "modelo", "modelo_devuelto", "llamadas", "tokens_entrada", "tokens_salida", "costo_usd"]
+                "modelo", "modelo_devuelto", "llamadas", "tokens_entrada", "tokens_salida"]
 
 # Nombres legibles de lo que forma la huella del juicio (para decir qué cambió).
 _NOMBRES_HUELLA = {"rubrica": "rúbrica", "modelo": "modelo", "max_palabras": "largo máximo",
@@ -169,12 +170,11 @@ class ResultadoJuez:
     criterios: dict[str, Any] | None = None
     motivo: str = ""
     proveedor: str = ""
-    modelo: str = ""                      # el pedido (fijado); el precio se busca con este
+    modelo: str = ""                      # el pedido (fijado); el informe le pone el precio a este
     modelo_devuelto: str = ""             # el que dice la respuesta de JEV
     llamadas: int = 0
     tokens_entrada: int = 0
     tokens_salida: int = 0
-    costo_usd: float | None = 0.0         # None: el modelo del juez no tiene precio configurado
     provisional: bool = False
     fallo_bot: str | None = None          # causa que marcó el ejecutor (la fila es incorrecta)
     respuesta_sha256: str = ""            # huella de la respuesta juzgada (ver ``huella_respuesta``)
@@ -194,7 +194,6 @@ class Config:
     max_llamadas: int | None = None
     por_criterio: bool = False
     modelo: str | None = None  # JUEZ_MODELO (None: el predeterminado)
-    sin_precio: bool = False   # juzgar aunque el modelo no tenga precio (queda registrado)
 
     @classmethod
     def desde_entorno(cls) -> "Config":
@@ -251,24 +250,6 @@ def porcentaje_co(tasa: float | None) -> str:
     return "sin datos" if tasa is None else f"{numero_co(tasa * 100, 1)} %"
 
 
-def usd_co(valor: float | None) -> str:
-    """Dinero con el mismo formato del informe: 2 decimales desde USD 0,10; por debajo, 3 cifras
-    significativas; «USD 0,00» si es cero. Es copia de la regla de ``evaluacion.informe`` (no se
-    importa: el informe es un módulo grande que no debe cargarse para juzgar); si cambia allá,
-    cámbiala aquí."""
-    if valor is None:
-        return "sin precio"
-    if valor == 0:
-        return "USD 0,00"
-    if abs(valor) >= 0.1:
-        return f"USD {numero_co(valor, 2)}"
-    decimales = max(2, 2 - math.floor(math.log10(abs(valor))))
-    texto = f"{valor:.{decimales}f}".rstrip("0")
-    if len(texto.split(".")[1]) < 2:
-        texto = f"{valor:.2f}"
-    return "USD " + texto.replace(".", ",")
-
-
 def lista_co(nombre: str, ids: list[str], vacio: str = "ninguna") -> str:
     """«FAILED 2: S01, S02» o «FAILED: ninguna»."""
     return f"{nombre} {len(ids)}: {', '.join(ids)}" if ids else f"{nombre}: {vacio}"
@@ -314,27 +295,22 @@ def clasificar(pregunta: Pregunta | None, r: dict[str, Any]) -> ResultadoJuez | 
     return None
 
 
-def _costo(cfg: Config, entrada: int, salida: int) -> float | None:
-    precio = costo_usd(cfg.modelo_efectivo, entrada, salida)
-    return None if precio is None else round(precio, 8)
-
-
 def linea_consumo(cfg: Config, id_pregunta: str, uso: UsoLlamada) -> dict[str, Any]:
     """Una línea del libro ``consumo_juez.jsonl``: una llamada contestada por JEV."""
     return {"fecha": datetime.now(timezone.utc).isoformat(timespec="seconds"), "componente": "juez",
             "proveedor": PROVEEDOR, "modelo": cfg.modelo_efectivo, "modelo_devuelto": uso.modelo_devuelto,
             "pregunta": id_pregunta, "tokens_entrada": uso.tokens_entrada, "tokens_salida": uso.tokens_salida,
-            "costo_usd": _costo(cfg, uso.tokens_entrada, uso.tokens_salida), "ok": bool(uso.ok),
+            "ok": bool(uso.ok),
             "causa": None, "consumo_perdido": False}
 
 
 def linea_perdida(cfg: Config, id_pregunta: str, causa: str) -> dict[str, Any]:
     """Una línea del libro para una llamada que pudo cobrarse sin que se conozca su consumo:
-    costo None (desconocido, no 0) y ``consumo_perdido``. ``causa`` es solo la clase del error o
+    0 tokens y ``consumo_perdido`` (el consumo es desconocido, no 0). ``causa`` es solo la clase del error o
     el código HTTP, nunca texto de la petición o de la respuesta."""
     return {"fecha": datetime.now(timezone.utc).isoformat(timespec="seconds"), "componente": "juez",
             "proveedor": PROVEEDOR, "modelo": cfg.modelo_efectivo, "modelo_devuelto": None,
-            "pregunta": id_pregunta, "tokens_entrada": 0, "tokens_salida": 0, "costo_usd": None, "ok": False,
+            "pregunta": id_pregunta, "tokens_entrada": 0, "tokens_salida": 0, "ok": False,
             "causa": limpiar(causa)[:MAX_MOTIVO], "consumo_perdido": True}
 
 
@@ -360,7 +336,6 @@ def juzgar_una(pregunta: Pregunta, r: dict[str, Any], valores: list[Any], evalua
             res.llamadas = len(usos)
             res.tokens_entrada = sum(u.tokens_entrada for u in usos)
             res.tokens_salida = sum(u.tokens_salida for u in usos)
-            res.costo_usd = _costo(cfg, res.tokens_entrada, res.tokens_salida)
 
     def perder(causa: str) -> None:
         res.consumo_perdido = True
@@ -429,12 +404,11 @@ def leer_libro(ruta: Path) -> tuple[list[dict[str, Any]], int]:
 
 
 def consumo_pagado(lineas: list[dict[str, Any]], ilegibles: int = 0) -> dict[str, Any]:
-    """Todo lo del libro, como ``esquema.sumar_libro``: ``costo_incompleto`` es alguna llamada
-    sin precio (o una línea ilegible); ``consumo_perdido``, cuántas llamadas pudieron cobrarse
-    sin que se conozca su consumo (también dejan el costo incompleto)."""
+    """Todo lo del libro, como ``esquema.sumar_libro`` (tokens, sin costo): ``consumo_perdido``,
+    cuántas llamadas pudieron cobrarse sin que se conozca su consumo, y ``lineas_ilegibles`` (las
+    dos dejan el costo incompleto en el informe); ``por_modelo``, los tokens por modelo."""
     perdidas = [x for x in lineas if x.get("consumo_perdido")]
     conocidas = [x for x in lineas if not x.get("consumo_perdido")]
-    costos = [x.get("costo_usd") for x in conocidas]
     clases = [cobro_de(x) for x in lineas]
     return {"llamadas": len(lineas),
             "llamadas_fallidas": sum(1 for x in conocidas if not x.get("ok")),
@@ -447,8 +421,7 @@ def consumo_pagado(lineas: list[dict[str, Any]], ilegibles: int = 0) -> dict[str
             "llamadas_consumo_desconocido": clases.count(COBRO_DESCONOCIDO),
             "tokens_entrada": sum(int(x.get("tokens_entrada") or 0) for x in lineas),
             "tokens_salida": sum(int(x.get("tokens_salida") or 0) for x in lineas),
-            "costo_usd": round(sum(c for c in costos if isinstance(c, (int, float))), 8),
-            "costo_incompleto": any(not isinstance(c, (int, float)) for c in costos) or ilegibles > 0,
+            "por_modelo": tokens_por_modelo(lineas),
             "consumo_perdido": len(perdidas),
             "lineas_ilegibles": ilegibles,
             "archivo": LIBRO_CONSUMO}
@@ -496,7 +469,6 @@ def resumen(resultados: list[dict[str, Any]], corrida: dict[str, Any],
     conteo: dict[str, int] = {}
     for x in resultados:
         conteo[x["outcome"]] = conteo.get(x["outcome"], 0) + 1
-    costos = [x.get("costo_usd") for x in resultados if x.get("llamadas")]
     perdidas = sum(1 for x in resultados if x.get("consumo_perdido"))
     glob = corrida.get("global") or {}
     return {
@@ -515,9 +487,6 @@ def resumen(resultados: list[dict[str, Any]], corrida: dict[str, Any],
             "llamadas": sum(x.get("llamadas") or 0 for x in resultados),
             "tokens_entrada": sum(x.get("tokens_entrada") or 0 for x in resultados),
             "tokens_salida": sum(x.get("tokens_salida") or 0 for x in resultados),
-            "costo_usd": round(sum(c for c in costos if c is not None), 8),
-            # Sin precio, o alguna fila con una llamada de consumo desconocido (``consumo_perdido``).
-            "costo_incompleto": any(c is None for c in costos) or perdidas > 0,
             "consumo_perdido": perdidas,
         },
         "consumo_pagado": consumo_pagado(*(libro or ([], 0))),
@@ -581,24 +550,18 @@ def carpeta_para_mostrar(ruta: str | os.PathLike[str]) -> str:
 
 
 def comando_juez(carpeta: str | os.PathLike[str]) -> str:
-    """El comando del juez con la forma de la GUIA: juez.env cargado solo en una subshell."""
-    return f"( . {ENV_JUEZ} && .venv/bin/python -m evaluacion.juez --judge {carpeta_para_mostrar(carpeta)} )"
+    """El comando del juez con la forma de la GUIA (desde la raíz; la llave sale del .env)."""
+    return f".venv/bin/python -m evaluacion.juez --judge {carpeta_para_mostrar(carpeta)}"
 
 
 def _comprobar_listo(cfg: Config, carpeta: Path) -> None:
-    """Lo que tiene que estar antes de gastar: una llave que no sea de plantilla y el precio del
-    modelo pedido."""
+    """Lo que tiene que estar antes de gastar: una llave que no sea de plantilla."""
     llave = (os.environ.get("TYPESAFE_API_KEY") or "").strip()
     if llave_de_plantilla(llave):
         motivo = ("falta TYPESAFE_API_KEY" if not llave.strip("'\"").strip() else
                   "TYPESAFE_API_KEY tiene todavía el valor de la plantilla, no una llave")
-        raise ErrorJuez(f"{motivo}. Pon la llave de TypeSafe en {ENV_JUEZ} y corre el juez cargándolo solo para "
-                        f"ese comando (los paréntesis):\n    {comando_juez(carpeta)}")
-    if not cfg.sin_precio and costo_usd(cfg.modelo_efectivo, 0, 0) is None:
-        raise ErrorJuez(f"el modelo del juez «{cfg.modelo_efectivo}» no tiene precio en PRECIOS_LLM y el costo "
-                        f"es obligatorio para el informe. Agrégalo en {ENV_JUEZ} (USD por millón de tokens, "
-                        "[entrada, salida]) y repite el comando, o usa --sin-precio para juzgar sin costo "
-                        "(queda registrado)")
+        raise ErrorJuez(f"{motivo}. Pon la llave de TypeSafe en {ENV_JUEZ} (nunca la pegues en un chat) y "
+                        f"repite el comando:\n    {comando_juez(carpeta)}")
 
 
 def juzgar_corrida(ruta_corrida: str | os.PathLike[str], cfg: Config | None = None, *, evaluador: Any = None,
@@ -607,8 +570,8 @@ def juzgar_corrida(ruta_corrida: str | os.PathLike[str], cfg: Config | None = No
                    dormir: Callable[[float], None] = time.sleep, reloj: Callable[[], float] = time.monotonic,
                    al_terminar: Callable[[ResultadoJuez], None] | None = None) -> dict[str, Any]:
     """Juzga (o reanuda) una corrida guardada y devuelve el documento de ``<corrida>.juez.json``.
-    ``evaluador`` se inyecta en las pruebas; si no, se arma JEV, después de comprobar la llave y el
-    precio y antes de la primera llamada."""
+    ``evaluador`` se inyecta en las pruebas; si no, se arma JEV, después de comprobar la llave y
+    antes de la primera llamada."""
     cfg = cfg or Config.desde_entorno()
     ruta = Path(ruta_corrida)
     try:
@@ -697,7 +660,7 @@ def juzgar_corrida(ruta_corrida: str | os.PathLike[str], cfg: Config | None = No
                         "banco_coincide": banco_coincide,
                         "banco_distinto_permitido": bool(permitir_banco_distinto and banco_coincide is not True)},
             "juez": {"proveedor": PROVEEDOR, "modelo": cfg.modelo_efectivo, "modelos_devueltos": devueltos,
-                     "por_criterio": cfg.por_criterio, "sin_precio": cfg.sin_precio},
+                     "por_criterio": cfg.por_criterio},
             "bot": (corrida.get("entorno") or {}).get("llm") or {},
             "rubrica_sha256": huella, "huella_juicio": componentes,
             "umbral": cfg.umbral, "confianza_min": cfg.confianza_min,
@@ -821,20 +784,18 @@ def informe_consola(doc: dict[str, Any]) -> tuple[str, int]:
     if pendientes:
         lineas.append(f"    Sin juzgar todavía: {numero_co(pendientes)}")
     perdidas_vigentes = int(consumo.get("consumo_perdido") or 0)
-    if j.get("sin_precio") and consumo["costo_incompleto"] and not perdidas_vigentes:
-        costo = "costo sin calcular (--sin-precio)"
-    elif consumo["costo_incompleto"]:
-        costo = f"{usd_co(consumo['costo_usd'])} ({_incompleto(perdidas_vigentes)})"
-    else:
-        costo = usd_co(consumo["costo_usd"])
     lineas.append(f"  Consumo del juez (filas vigentes): {numero_co(consumo['llamadas'])} llamadas, "
-                  f"{numero_co(consumo['tokens_entrada'])} tokens de entrada, {costo}")
+                  f"{numero_co(consumo['tokens_entrada'])} tokens de entrada y "
+                  f"{numero_co(consumo.get('tokens_salida') or 0)} de salida"
+                  + (f" ({_incompleto(perdidas_vigentes)})" if perdidas_vigentes else "")
+                  + ". El costo en dólares lo calcula el informe con el precio del modelo.")
     perdidas = int(pagado.get("consumo_perdido") or 0)
-    if pagado["llamadas"] != consumo["llamadas"] or pagado["costo_usd"] != consumo["costo_usd"] or perdidas:
-        incompleto = (f" ({_incompleto(perdidas)})" if perdidas
-                      else " (incompleto)" if pagado["costo_incompleto"] else "")
+    if (pagado["llamadas"] != consumo["llamadas"] or pagado["tokens_entrada"] != consumo["tokens_entrada"]
+            or (pagado.get("tokens_salida") or 0) != (consumo.get("tokens_salida") or 0) or perdidas):
         lineas.append(f"  Pagado en total según {pagado['archivo']}: {_llamadas_pagadas(pagado)}, "
-                      f"{usd_co(pagado['costo_usd'])}{incompleto}")
+                      f"{numero_co(pagado['tokens_entrada'])} tokens de entrada y "
+                      f"{numero_co(pagado.get('tokens_salida') or 0)} de salida"
+                      + (f" ({_incompleto(perdidas)})" if perdidas else ""))
     lineas.append(f"  Archivos: {', '.join(doc['_archivos'])}")
     carpeta = doc.get("_carpeta") or "<carpeta de la corrida>"
     quedan = len(s["fallidas"]) + pendientes
@@ -884,9 +845,7 @@ def _llamadas_pagadas(pagado: dict[str, Any]) -> str:
 
 
 def _incompleto(perdidas: int) -> str:
-    """Motivo del costo incompleto para la consola."""
-    if not perdidas:
-        return "incompleto: falta el precio en PRECIOS_LLM"
+    """Por qué el consumo (y el costo) del juez puede ser mayor, para la consola."""
     cuantas = "1 llamada" if perdidas == 1 else f"{numero_co(perdidas)} llamadas"
     return (f"incompleto: no se conoce el consumo de {cuantas} que pudo cobrarse; el real puede ser mayor, "
             "contrástalo con el panel de TypeSafe")
@@ -901,8 +860,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--banco", type=Path, help="banco con las respuestas esperadas (por defecto, el de la corrida)")
     parser.add_argument("--permitir-banco-distinto", action="store_true",
                         help="juzgar aunque el banco no sea el de la corrida (queda registrado en el JSON)")
-    parser.add_argument("--sin-precio", action="store_true",
-                        help="juzgar aunque el modelo del juez no tenga precio en PRECIOS_LLM (queda registrado)")
     parser.add_argument("--umbral", type=float, help="probabilidad mínima de «sí» para cumplir (JUEZ_UMBRAL, 0.5)")
     parser.add_argument("--pausa", type=float, help="segundos entre preguntas (JUEZ_PAUSA_S, 1)")
     parser.add_argument("--max-chars", type=int, help="tope de caracteres por texto (JUEZ_MAX_CHARS, 2500)")
@@ -919,7 +876,6 @@ def main(argv: list[str] | None = None) -> int:
             if valor is not None:
                 setattr(cfg, campo, valor)
         cfg.por_criterio = a.por_criterio
-        cfg.sin_precio = a.sin_precio
         doc = juzgar_corrida(a.judge, cfg, banco_ruta=a.banco, rehacer=a.rehacer,
                              permitir_banco_distinto=a.permitir_banco_distinto,
                              al_terminar=lambda r: print(limpiar(linea_pregunta(r)), file=sys.stderr))

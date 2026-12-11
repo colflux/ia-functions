@@ -1,6 +1,10 @@
 """Informe de la línea base: junta de 1 a 3 corridas juzgadas y deja un HTML y un JSON.
 
-    .venv/bin/python -m evaluacion.informe --corridas evaluacion/resultados/<c1> [<c2> <c3>] --salida <carpeta>
+    .venv/bin/python -m evaluacion.informe --corridas evaluacion/resultados/<c1> [<c2> <c3>] --salida <carpeta> \
+        [--precios '{"gpt-oss-120b": [E, S], "jev-1.13.0": [E, S]}' --fecha-precios AAAA-MM-DD]
+
+(E y S: USD por millón de tokens de entrada y de salida, consultados en la página de precios de
+cada proveedor el día de --fecha-precios.)
 
 Cada corrida es la carpeta de evaluacion/resultados/<id>/ (o su corrida.json) con el juicio al
 lado (corrida.juez.json). Las corridas tienen que ser repeticiones de la misma configuración: el
@@ -13,20 +17,23 @@ arma (código 2).
 El commit del código (git) puede cambiar entre repeticiones solo si no cambió lo que se mide: el
 informe compara los commits con git diff --name-only y no se arma si cambiaron app/,
 evaluacion/*.py o los requirements*.txt (de la raíz o de evaluacion/); si solo cambió
-documentación, o si git no está o no conoce el commit, avisa. La tabla de precios, su fecha y las
-versiones que devolvió el proveedor del juez (modelos_devueltos) pueden cambiar: solo se avisa.
+documentación, o si git no está o no conoce el commit, avisa. Las versiones que devolvió el
+proveedor del juez (modelos_devueltos) pueden cambiar: solo se avisa.
 
 Tampoco se arma si hay juicios más viejos que su corrida: el juez dice SATURADO o ERROR_CORRIDA de
 una pregunta que en la corrida ya tiene respuesta (se repitió con --repetir-saturadas), o la huella
 de la respuesta que juzgó (respuesta_sha256) no es la de la respuesta actual. Hay que volver a
 juzgar esa repetición.
 
-Deja en --salida (fuera del repositorio o dentro de evaluacion/resultados/):
+Deja en --salida (fuera del repositorio o dentro de evaluacion/resultados/ o evaluacion/datos/, que
+git ignora):
 
 - informe.json: todos los números (esquema ESQUEMA_INFORME), con el vector por pregunta para
   comparar después otra configuración de forma pareada.
-- informe.html: los mismos números para leer o imprimir, autocontenido (sin JS ni recursos
-  externos). Solo lleva ids, resultados y motivos cortos: nunca las respuestas del bot. Arriba va
+- informe.html: los mismos números para leer o imprimir, autocontenido (sin recursos externos;
+  funciona sin red). Trae los tokens de cada componente y un JS en línea que recalcula el costo
+  al editar los precios de la sección «Costo» (y los guarda en la dirección, tras #, para
+  compartirla). Solo lleva ids, resultados y motivos cortos: nunca las respuestas del bot. Arriba va
   lo que se pega en el informe mensual, en lenguaje del lector; los comandos, los códigos HTTP y
   las causas técnicas van en «Avisos técnicos», en el anexo (y en la consola). Las rutas van
   relativas a la raíz del repositorio o con ~ (nunca con la carpeta personal completa).
@@ -57,8 +64,13 @@ repeticiones (verificacion_copia.json o su historial verificaciones_copia.jsonl)
 las repeticiones que terminaron antes de ella. Si alguna verificación de esa copia encontró datos
 cambiados, el informe no es válido.
 
-Costo pagado: el del libro de consumo de cada carpeta (consumo_bot.jsonl, consumo_juez.jsonl) o,
-si no está, el total pagado que registra la corrida o el juicio.
+Costo: las corridas y los juicios guardan solo tokens. El consumo pagado sale del libro de consumo
+de cada carpeta (consumo_bot.jsonl, consumo_juez.jsonl) o, si no está, del total pagado que
+registra la corrida o el juicio; el costo es tokens × precio de cada modelo (USD por millón de
+tokens). Con --precios (y --fecha-precios, el día en que se consultaron) el costo queda en
+informe.json y prellenado en el HTML; sin ellos el JSON lleva solo tokens y el HTML muestra «sin
+precio» hasta que se pongan los precios en sus campos. Sin el precio de un modelo con tokens, el
+costo es «sin precio», nunca 0. La precisión no depende de los precios.
 
 Código de salida:
   0  informe listo. Puede tener cifras provisionales por algo que todavía falta hacer (la segunda
@@ -91,8 +103,8 @@ from urllib.parse import urlparse
 
 from evaluacion import concordancia as conc
 from evaluacion.capturar_api import ErrorCaptura, validar_salida
-from evaluacion.esquema import (ARCHIVO_CONSUMO_BOT, ARCHIVO_CORRIDA, clases_llamadas, escribir_atomico, leer_corrida,
-                                motivo_error_so, sumar_libro)
+from evaluacion.esquema import (ARCHIVO_CONSUMO_BOT, ARCHIVO_CORRIDA, clases_llamadas, entorno_git, escribir_atomico,
+                                leer_corrida, motivo_error_so, sumar_libro, tokens_por_modelo)
 
 try:
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -127,14 +139,13 @@ TIEMPO_GIT_S = 10
 # código del bot, el de la evaluación y las dependencias que fijan sus versiones.
 CODIGO_MEDIDO = re.compile(r"app/.+|evaluacion/[^/]+\.py|(?:evaluacion/)?requirements[^/]*\.txt")
 CODIGO_MEDIDO_TEXTO = "app/, evaluacion/*.py ni los requirements*.txt"
-# Comandos con la forma de evaluacion/GUIA_CORRIDA.txt: el ejecutor corre en el contenedor api;
-# el juez carga juez.env en un subshell (la llave no queda en la terminal); el resto, con el .venv.
+# Comandos con la forma de evaluacion/GUIA_CORRIDA.txt, desde la raíz del repositorio: el ejecutor
+# corre en el contenedor api; el juez y el resto, con el .venv (las llaves salen del .env de la raíz).
 PYTHON = ".venv/bin/python"
-ENV_JUEZ = "~/colflux-eval/juez.env"
-CONTENEDOR = ("docker compose -f ~/colflux-eval/compose.eval.yml -p colflux-eval run --rm --no-deps "
+CONTENEDOR = ("docker compose --env-file .env -f evaluacion/compose.eval.yml run --rm --no-deps "
               "-e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= api")
-# Docker monta ~/colflux-eval/datos en /datos: fuera del contenedor, la copia está ahí.
-DATOS_DOCKER, DATOS_FUERA = "/datos/", "~/colflux-eval/datos/"
+# En el contenedor el repositorio está en /app: una ruta absoluta de ahí se muestra relativa a la raíz.
+RAIZ_DOCKER = "/app/"
 
 JUZGADA, FAILED, SATURADO = "JUZGADA", "FAILED", "SATURADO"
 ERROR_CORRIDA, NO_REFERENCE, FALTA_INSUMO = "ERROR_CORRIDA", "NO_REFERENCE", "FALTA_INSUMO"
@@ -159,7 +170,7 @@ CLAVES_CORRIDA = [
 ]
 # De «configuracion» se comparan todas las claves menos estas: las primeras no cambian lo que se
 # mide (la huella del prompt y el top_k/modelo efectivos ya se comparan); «git» se compara con git
-# (``_comparar_commits``); «precios» y «precios_fecha» solo se avisan; el corpus y el registro de
+# (``_comparar_commits``); «precios» y «precios_fecha» (de corridas viejas) no se usan; el corpus y el registro de
 # herramientas se comparan aparte (``_corpus`` y
 # ``_registro_mcp``), porque la corrida los guarda también en ``entorno``.
 CONFIGURACION_IGNORADA = {"prompt_ruta", "prompt_origen", "top_k_inyectado", "modelo_inyectado", "origen_consumo",
@@ -216,11 +227,9 @@ MOTIVOS_FUERA = [
     ("provisional", "En prueba: pregunta nueva del banco (se califica aparte)"),
 ]
 NOMBRE_MOTIVO_COSTO = {
-    "falta_precio": "falta el precio de algún modelo (PRECIOS_LLM del bot o la tabla de precios del juez)",
     "consumo_perdido": "hubo llamadas cuyo consumo no quedó registrado (una pregunta que falló a mitad o un "
                        "juicio que no se completó)",
     "libro_ilegible": "el libro de consumo tiene líneas que no se pudieron leer",
-    "sin_detalle": "la corrida lo marca como incompleto sin decir por qué",
 }
 PIEZAS_LEGIBLES = {"datos_api": "los datos de la API", "wiki": "la wiki", "diccionario": "el diccionario",
                    "sesion_reportador": "la sesión de reportador", "telegram_grupo": "un grupo de Telegram"}
@@ -326,13 +335,13 @@ def _motivo_omision(motivo: Any) -> str:
 def ruta_legible(ruta: str | Path | None) -> str:
     """Una ruta para mostrar (anexo, informe.json y consola) sin la carpeta personal completa:
     relativa a la raíz del repositorio (los comandos de la guía corren desde ahí), con ``~`` si
-    está en la carpeta personal, y la copia montada en ``/datos/`` con su ruta fuera de Docker.
+    está en la carpeta personal, y una ruta del contenedor (``/app/...``) relativa a la raíz.
     Si no es ninguna de esas, tal cual."""
     texto = str(ruta or "")
     if not texto or texto.startswith("~"):
         return texto
-    if texto.startswith(DATOS_DOCKER):
-        return DATOS_FUERA + texto[len(DATOS_DOCKER):]
+    if texto.startswith(RAIZ_DOCKER):
+        return texto[len(RAIZ_DOCKER):]
     try:
         absoluta = Path(texto).resolve()
     except (OSError, RuntimeError):
@@ -359,8 +368,8 @@ def arg_ruta(ruta: str | Path | None, si_falta: str = "<carpeta>") -> str:
 
 
 def comando_juez(carpeta: str | Path | None, si_falta: str = "<carpeta>") -> str:
-    """El juez como en la guía: juez.env cargado solo para ese comando (paso 12)."""
-    return f"( . {ENV_JUEZ} && {PYTHON} -m evaluacion.juez --judge {arg_ruta(carpeta, si_falta)} )"
+    """El juez como en la guía, fuera de Docker (paso 12; la llave sale del .env)."""
+    return f"{PYTHON} -m evaluacion.juez --judge {arg_ruta(carpeta, si_falta)}"
 
 
 def comando_repetir(carpeta: str | Path | None, si_falta: str = "<carpeta>") -> str:
@@ -461,7 +470,7 @@ def archivos_cambiados(desde: str, hasta: str) -> list[str]:
     try:
         r = subprocess.run(["git", "-c", "core.quotePath=false", "diff", "--name-only", "-z", desde, hasta],
                            cwd=RAIZ_REPO, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                           timeout=TIEMPO_GIT_S, check=False)
+                           timeout=TIEMPO_GIT_S, check=False, env=entorno_git())  # sin las llaves del .env
     except FileNotFoundError:
         raise ErrorGit("git no está instalado") from None
     except subprocess.TimeoutExpired:
@@ -603,25 +612,10 @@ def diferencias(reps: list[Repeticion], *, permitir_incompletas: bool = False) -
     if any(g is None for g in gits):
         avisos.append("alguna corrida no registra el commit del código (git)")
     # Lo que no impide comparar pero se avisa.
-    precios = [(r.corrida.get("configuracion") or {}).get("precios") for r in reps]
-    if distinto(precios):
-        avisos.append(f"cambia la tabla de precios (PRECIOS_LLM) entre repeticiones ({describir(precios)}): el costo "
-                      "de cada repetición se calculó con su propia tabla")
-    fechas_precios = [fecha_precios((r.corrida.get("configuracion") or {}).get("precios_fecha")) for r in reps]
-    if distinto(fechas_precios):
-        avisos.append(f"cambia la fecha anotada de la tabla de precios (PRECIOS_LLM_FECHA) entre repeticiones "
-                      f"({describir(fechas_precios)})")
     devueltos = [_toma(r.juez, ("juez", "modelos_devueltos")) for r in reps]
     if distinto([d for d in devueltos if d is not None]):
         avisos.append(f"el proveedor del juez respondió con versiones distintas del modelo entre repeticiones "
                       f"({describir(devueltos)}): revisa que la versión fijada sea la misma")
-    for k, r in enumerate(reps):
-        if ((r.corrida.get("corrida") or {}).get("opciones") or {}).get("sin_precio"):
-            avisos.append(f"Rep. {k + 1}: el bot se corrió con --sin-precio: su costo no se calculó para los modelos "
-                          "sin precio (el costo queda incompleto)")
-        if (r.juez.get("juez") or {}).get("sin_precio"):
-            avisos.append(f"Rep. {k + 1}: el juez se corrió con --sin-precio: su costo no se calculó para los "
-                          "modelos sin precio (el costo queda incompleto)")
     for k, r in enumerate(reps):
         juzgada = (r.juez.get("corrida") or {}).get("id")
         if juzgada is not None and juzgada != r.id:
@@ -864,51 +858,149 @@ def correcta_sin_herramienta(juicio: dict[str, Any]) -> bool:
 
 
 # ---------------------------------------------------------------- costo
+#
+# Las corridas y los juicios guardan solo tokens (por llamada y por modelo): el costo lo pone este
+# informe con los precios que se le dan (--precios) y el HTML lo recalcula al editar los precios.
+# Sin precio de un modelo que tiene tokens, el costo es None («sin precio»), nunca 0.
 
-def _consumo_de(d: dict[str, Any]) -> dict[str, Any]:
+FORMA_PRECIOS = ("un JSON como '{\"gpt-oss-120b\": [E, S], \"jev-1.13.0\": [E, S]}', con E y S en USD por "
+                 "millón de tokens de entrada y de salida (números desde 0, con punto decimal)")
+
+
+def validar_precios(valor: Any) -> dict[str, list[float]]:
+    """``{"modelo": [entrada, salida]}`` (USD por millón de tokens, números no negativos), como texto
+    JSON o ya leído. Lanza ``ErrorInforme`` con lo que está mal (y la forma esperada)."""
+    def error(detalle: str) -> ErrorInforme:
+        return ErrorInforme(f"--precios no tiene la forma esperada: {detalle}. Va {FORMA_PRECIOS}")
+    datos = valor
+    if isinstance(valor, str):
+        try:
+            datos = json.loads(valor)
+        except ValueError:
+            raise error("no es un JSON válido (¿coma decimal o comillas?)") from None
+    if not isinstance(datos, dict):
+        raise error("no es un objeto {modelo: [entrada, salida]}")
+    for modelo, par in datos.items():
+        if not isinstance(modelo, str) or not modelo.strip():
+            raise error("hay un modelo sin nombre")
+        if not isinstance(par, list) or len(par) != 2:
+            raise error(f"el de «{modelo}» no es [entrada, salida]")
+        for x, lado in zip(par, ("entrada", "salida")):
+            if isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x):
+                raise error(f"el precio de {lado} de «{modelo}» no es un número ({json.dumps(x)})")
+            if x < 0:
+                raise error(f"el precio de {lado} de «{modelo}» es negativo ({json.dumps(x)})")
+    return {m.strip(): [float(par[0]), float(par[1])] for m, par in sorted(datos.items())}
+
+
+def modelos_con_tokens(por_modelo: dict[str, list[int]]) -> list[str]:
+    return sorted(m for m, (entrada, salida) in por_modelo.items() if entrada or salida)
+
+
+def aviso_precios(por_modelo: dict[str, list[int]], precios: dict[str, list[float]] | None) -> str:
+    """Por qué un costo dice «sin precio» con los precios dados: modelos con tokens sin precio y
+    modelos con precio sin tokens (un nombre mal escrito). Vacío si no hay precios o no falta nada.
+    Es el mismo texto que ``avisoPrecios`` del JS del HTML."""
+    if not precios:
+        return ""
+    con_tokens = modelos_con_tokens(por_modelo)
+    faltan = [m for m in con_tokens if m not in precios]
+    sobran = sorted(m for m in precios if m not in con_tokens)
+    partes = []
+    if faltan:
+        partes.append(f"Falta el precio de {', '.join(faltan)}.")
+    if sobran:
+        partes.append(f"{', '.join(sobran)} {'tiene' if len(sobran) == 1 else 'tienen'} precio pero no tokens en "
+                      "esta medición: ¿el nombre está bien escrito?")
+    if partes:
+        partes.append(f"Modelos de esta medición: {', '.join(con_tokens) or 'ninguno'}.")
+    return " ".join(partes)
+
+
+def costo_tokens(por_modelo: dict[str, list[int]], precios: dict[str, list[float]] | None) -> float | None:
+    """USD de unos tokens por modelo: Σ (entrada × precio de entrada + salida × precio de salida) / 10⁶.
+    None sin precios o si a un modelo con tokens le falta el precio. Es la misma cuenta que
+    ``costoTokens`` del JS del HTML."""
+    if precios is None:
+        return None
+    total = 0.0
+    for modelo, (entrada, salida) in sorted(por_modelo.items()):
+        if not (entrada or salida):
+            continue
+        if modelo not in precios:
+            return None
+        total += (entrada * precios[modelo][0] + salida * precios[modelo][1]) / 1_000_000
+    return round(total, 8)
+
+
+def _por_modelo(modelo: Any, entrada: int, salida: int) -> dict[str, list[int]]:
+    return {str(modelo or "desconocido"): [int(entrada), int(salida)]} if (entrada or salida) else {}
+
+
+def _juntar_modelos(lista: list[dict[str, list[int]]]) -> dict[str, list[int]]:
+    junto: dict[str, list[int]] = {}
+    for por in lista:
+        for modelo, (entrada, salida) in por.items():
+            par = junto.setdefault(modelo, [0, 0])
+            par[0] += int(entrada)
+            par[1] += int(salida)
+    return dict(sorted(junto.items()))
+
+
+def modelo_bot(corrida: dict[str, Any]) -> str | None:
+    """El modelo del bot de la corrida (el efectivo de ``configuracion`` o el del entorno)."""
+    return ((corrida.get("configuracion") or {}).get("modelo")
+            or ((corrida.get("entorno") or {}).get("llm") or {}).get("modelo"))
+
+
+def modelo_juez(juez: dict[str, Any]) -> str | None:
+    return (juez.get("juez") or {}).get("modelo")
+
+
+def _consumo_de(d: dict[str, Any], modelo: str | None) -> dict[str, Any]:
     """Un total registrado (``totales_bot``, ``totales_bot.pagado`` o el consumo del juicio). Las
     llamadas van por clase, como en ``esquema.sumar_libro``: cobradas (las pagadas), rechazadas
     sin cobro y de consumo desconocido; un total viejo sin esa separación da cobradas = todas
-    menos las otras dos."""
-    costo = d.get("costo_usd")
+    menos las otras dos. Sin tokens por modelo, todos son de ``modelo``."""
     llamadas = int(d.get("llamadas") or d.get("llamadas_llm") or 0)
     rechazadas = int((d["llamadas_rechazadas"] if "llamadas_rechazadas" in d else d.get("llamadas_fallidas")) or 0)
     perdido = d.get("llamadas_consumo_desconocido", d.get("consumo_perdido"))
     desconocidas = int(perdido) if isinstance(perdido, int) and not isinstance(perdido, bool) else (
         len(perdido) if isinstance(perdido, list) else 0)
     cobradas = d.get("llamadas_cobradas")
+    entrada, salida = int(d.get("tokens_entrada") or 0), int(d.get("tokens_salida") or 0)
+    por = d.get("por_modelo")
     return {"llamadas": llamadas,
             "llamadas_cobradas": (int(cobradas) if cobradas is not None
                                   else max(0, llamadas - rechazadas - desconocidas)),
             "llamadas_rechazadas": rechazadas,
             "llamadas_consumo_desconocido": desconocidas,
-            "tokens_entrada": int(d.get("tokens_entrada") or 0),
-            "tokens_salida": int(d.get("tokens_salida") or 0),
-            "costo_usd": round(float(costo or 0), 8),
-            "costo_incompleto": bool(d.get("costo_incompleto")) or costo is None,
+            "tokens_entrada": entrada,
+            "tokens_salida": salida,
+            "por_modelo": (dict(sorted((str(m), [int(p[0]), int(p[1])]) for m, p in por.items()))
+                           if isinstance(por, dict) and por else _por_modelo(modelo, entrada, salida)),
+            "costo_incompleto": False,
             "motivos_incompleto": []}
 
 
-def consumo_libro(lineas: list[dict[str, Any]], ilegibles: int = 0) -> dict[str, Any]:
+def consumo_libro(lineas: list[dict[str, Any]], ilegibles: int = 0, modelo: str | None = None) -> dict[str, Any]:
     """Total pagado según un libro de consumo (una línea por llamada, cada intento), sumado con
-    ``esquema.sumar_libro``. Motivos de incompleto: ``falta_precio`` (alguna llamada sin precio),
-    ``consumo_perdido`` (llamadas cuyo consumo no se conoce) y ``libro_ilegible``."""
+    ``esquema.sumar_libro``; los tokens por modelo, con ``modelo`` para las líneas que no lo
+    traen. Motivos de incompleto: ``consumo_perdido`` (llamadas cuyo consumo no se conoce) y
+    ``libro_ilegible``."""
     t = sumar_libro(lineas)
-    motivos = [m for m, si in (("falta_precio", t["costo_incompleto"]), ("consumo_perdido", t["consumo_perdido"]),
-                               ("libro_ilegible", ilegibles)) if si]
+    motivos = [m for m, si in (("consumo_perdido", t["consumo_perdido"]), ("libro_ilegible", ilegibles)) if si]
     return {"llamadas": t["llamadas"], "llamadas_cobradas": t.get("llamadas_cobradas", t["llamadas"]),
             "llamadas_rechazadas": t["llamadas_rechazadas"],
             "llamadas_consumo_desconocido": int(t.get("llamadas_consumo_desconocido") or 0),
             "tokens_entrada": t["tokens_entrada"], "tokens_salida": t["tokens_salida"],
-            "costo_usd": t["costo_usd"], "costo_incompleto": bool(motivos), "motivos_incompleto": motivos}
+            "por_modelo": tokens_por_modelo(lineas, modelo),
+            "costo_incompleto": bool(motivos), "motivos_incompleto": motivos}
 
 
-def _motivos(c: dict[str, Any], falta_precio: bool, perdido: bool) -> dict[str, Any]:
-    motivos = [m for m, si in (("falta_precio", falta_precio), ("consumo_perdido", perdido)) if si]
-    if c["costo_incompleto"] and not motivos:
-        motivos = ["sin_detalle"]
-    c["motivos_incompleto"] = motivos
-    c["costo_incompleto"] = bool(motivos)
+def _motivos(c: dict[str, Any], perdido: bool) -> dict[str, Any]:
+    c["motivos_incompleto"] = ["consumo_perdido"] if perdido else []
+    c["costo_incompleto"] = bool(perdido)
     return c
 
 
@@ -917,8 +1009,7 @@ def _perdidas_bot(corrida: dict[str, Any]) -> bool:
     totales = corrida.get("totales_bot") if isinstance(corrida.get("totales_bot"), dict) else {}
     if isinstance(totales.get("consumo_perdido"), list) and totales["consumo_perdido"]:
         return True
-    return any(r.get("consumo_perdido") or (r.get("error") and r.get("costo_usd") is None)
-               for r in corrida.get("resultados") or [])
+    return any(r.get("consumo_perdido") for r in corrida.get("resultados") or [])
 
 
 def consumo_bot(corrida: dict[str, Any]) -> dict[str, Any]:
@@ -927,49 +1018,39 @@ def consumo_bot(corrida: dict[str, Any]) -> dict[str, Any]:
     una corrida que no lo trae, lo suma pregunta por pregunta."""
     filas = corrida.get("resultados") or []
     registrado = corrida.get("totales_bot")
-    if isinstance(registrado, dict) and "costo_usd" in registrado:
+    if isinstance(registrado, dict) and ("llamadas_llm" in registrado or "llamadas" in registrado):
         if "llamadas_cobradas" not in registrado:
             # Corrida anterior a las clases en ``totales_bot``: se sacan de las filas (un rechazo
             # HTTP 400 no es una llamada cobrada).
             registrado = {**registrado, **clases_llamadas(filas)}
-        c = _consumo_de(registrado)
+        c = _consumo_de({k: v for k, v in registrado.items() if k != "por_modelo"}, modelo_bot(corrida))
     else:
-        costos = [r.get("costo_usd") for r in filas]
         llamadas = sum(r.get("llamadas_llm") or 0 for r in filas)
         clases = clases_llamadas([{**r, "llamadas_llm_previas": 0} for r in filas])
-        c = {"llamadas": llamadas, **clases,
-             "tokens_entrada": sum(r.get("tokens_entrada") or 0 for r in filas),
-             "tokens_salida": sum(r.get("tokens_salida") or 0 for r in filas),
-             "costo_usd": round(sum(x for x in costos if x is not None), 8),
-             "costo_incompleto": any(x is None for x in costos), "motivos_incompleto": []}
-    falta_precio = any((r.get("costo_usd") is None and not r.get("error") and not r.get("consumo_perdido"))
-                       or (r.get("costo_previo_usd", 0.0) is None) for r in filas)
-    return _motivos(c, falta_precio, _perdidas_bot(corrida))
+        c = _consumo_de({"llamadas": llamadas, **clases,
+                         "tokens_entrada": sum(r.get("tokens_entrada") or 0 for r in filas),
+                         "tokens_salida": sum(r.get("tokens_salida") or 0 for r in filas)}, modelo_bot(corrida))
+    return _motivos(c, _perdidas_bot(corrida))
 
 
 def consumo_juez(juez: dict[str, Any]) -> dict[str, Any]:
-    c = _consumo_de((juez.get("resumen") or {}).get("consumo") or {"costo_usd": 0.0})
-    filas = juez.get("resultados") or []
-    falta_precio = any(r.get("llamadas") and r.get("costo_usd") is None for r in filas)
-    return _motivos(c, falta_precio, any(r.get("consumo_perdido") for r in filas))
+    c = _consumo_de((juez.get("resumen") or {}).get("consumo") or {}, modelo_juez(juez))
+    return _motivos(c, any(r.get("consumo_perdido") for r in juez.get("resultados") or []))
 
 
 def _pagado(vigente: dict[str, Any], libro: list[dict[str, Any]] | None, ilegibles: int,
-            registrado: Any, perdido_sin_libro: bool) -> tuple[dict[str, Any], str]:
+            registrado: Any, perdido_sin_libro: bool, modelo: str | None) -> tuple[dict[str, Any], str]:
     """(consumo pagado, de dónde sale): el libro de consumo de la carpeta (``libro``); si no está,
     el total pagado que registra la corrida o el juicio (``corrida``); si tampoco, lo que quedó en
     las respuestas (``respuestas``). ``perdido_sin_libro``: sin libro ni total registrado, hay
     llamadas cuyo consumo puede faltar."""
     if libro is not None:
-        return consumo_libro(libro, ilegibles), "libro"
-    if isinstance(registrado, dict) and "costo_usd" in registrado:
-        c = _consumo_de(registrado)
-        ilegibles = int(registrado.get("lineas_ilegibles") or 0)
-        c = _motivos(c, bool(registrado.get("costo_incompleto")) and not ilegibles,
-                     bool(registrado.get("consumo_perdido")))
-        if ilegibles:
+        return consumo_libro(libro, ilegibles, modelo), "libro"
+    if isinstance(registrado, dict) and "llamadas" in registrado:
+        c = _motivos(_consumo_de(registrado, modelo), bool(registrado.get("consumo_perdido")))
+        if int(registrado.get("lineas_ilegibles") or 0):
             c["costo_incompleto"] = True
-            c["motivos_incompleto"] = [m for m in c["motivos_incompleto"] if m != "sin_detalle"] + ["libro_ilegible"]
+            c["motivos_incompleto"].append("libro_ilegible")
         return c, "corrida"
     c = {**vigente, "motivos_incompleto": list(vigente["motivos_incompleto"])}
     if perdido_sin_libro and "consumo_perdido" not in c["motivos_incompleto"]:
@@ -988,30 +1069,67 @@ def _sumar(consumos: list[dict[str, Any]]) -> dict[str, Any]:
             "llamadas_consumo_desconocido": sum(c.get("llamadas_consumo_desconocido") or 0 for c in consumos),
             "tokens_entrada": sum(c["tokens_entrada"] for c in consumos),
             "tokens_salida": sum(c["tokens_salida"] for c in consumos),
-            "costo_usd": round(sum(c["costo_usd"] for c in consumos), 8),
+            "por_modelo": _juntar_modelos([c["por_modelo"] for c in consumos]),
             "costo_incompleto": any(c["costo_incompleto"] for c in consumos),
             "motivos_incompleto": motivos}
 
 
-def costo_repeticion(rep: Repeticion) -> dict[str, Any]:
-    """Costo de una repetición. Bot pagado: ``consumo_bot.jsonl`` o, si no está,
-    ``totales_bot.pagado``; juez pagado: ``consumo_juez.jsonl`` o ``resumen.consumo_pagado``."""
+def _con_costo(c: dict[str, Any], precios: dict[str, list[float]] | None) -> dict[str, Any]:
+    c["costo_usd"] = costo_tokens(c["por_modelo"], precios)
+    return c
+
+
+def costo_repeticion(rep: Repeticion, precios: dict[str, list[float]] | None = None) -> dict[str, Any]:
+    """Consumo (y costo, con ``precios``) de una repetición. Bot pagado: ``consumo_bot.jsonl`` o, si
+    no está, ``totales_bot.pagado``; juez pagado: ``consumo_juez.jsonl`` o ``resumen.consumo_pagado``."""
+    m_bot, m_juez = modelo_bot(rep.corrida), modelo_juez(rep.juez)
     bot_v, juez_v = consumo_bot(rep.corrida), consumo_juez(rep.juez)
     totales = rep.corrida.get("totales_bot") or {}
     bot_p, fuente_bot = _pagado(bot_v, rep.libro_bot, rep.libro_bot_ilegibles,
                                 totales.get("pagado") if isinstance(totales, dict) else None,
-                                _perdidas_bot(rep.corrida))
+                                _perdidas_bot(rep.corrida), m_bot)
     juez_p, fuente_juez = _pagado(juez_v, rep.libro_juez, rep.libro_juez_ilegibles,
                                   (rep.juez.get("resumen") or {}).get("consumo_pagado"),
-                                  any(r.get("outcome") == FAILED for r in rep.juez.get("resultados") or []))
+                                  any(r.get("outcome") == FAILED for r in rep.juez.get("resultados") or []), m_juez)
     total = _sumar([bot_p, juez_p])
-    return {"bot": {"pagado": bot_p, "en_respuestas": bot_v, "fuente": fuente_bot,
-                    "sin_precio": bool(((rep.corrida.get("corrida") or {}).get("opciones") or {}).get("sin_precio"))},
-            "juez": {"pagado": juez_p, "en_respuestas": juez_v, "fuente": fuente_juez,
-                     "sin_precio": bool((rep.juez.get("juez") or {}).get("sin_precio"))},
+    en_respuestas = _sumar([bot_v, juez_v])
+    for c in (bot_v, juez_v, bot_p, juez_p, total, en_respuestas):
+        _con_costo(c, precios)
+    return {"bot": {"pagado": bot_p, "en_respuestas": bot_v, "fuente": fuente_bot, "modelo": m_bot},
+            "juez": {"pagado": juez_p, "en_respuestas": juez_v, "fuente": fuente_juez, "modelo": m_juez},
+            "total": total, "en_respuestas": en_respuestas,
+            "preguntas": len(rep.corrida.get("resultados") or []),
             "total_usd": total["costo_usd"],
-            "total_en_respuestas_usd": round(bot_v["costo_usd"] + juez_v["costo_usd"], 8),
+            "total_en_respuestas_usd": en_respuestas["costo_usd"],
             "incompleto": total["costo_incompleto"], "motivos_incompleto": total["motivos_incompleto"]}
+
+
+def resumen_costo(costos: list[dict[str, Any]], precios: dict[str, list[float]] | None,
+                  fecha: str | None) -> dict[str, Any]:
+    """El costo de todas las repeticiones: tokens por componente y modelo y, con ``precios``, los
+    dólares; ``por_pregunta_usd`` es el total pagado dividido entre las preguntas que corrieron
+    (todas las repeticiones)."""
+    bot_p = _con_costo(_sumar([c["bot"]["pagado"] for c in costos]), precios)
+    juez_p = _con_costo(_sumar([c["juez"]["pagado"] for c in costos]), precios)
+    bot_v = _con_costo(_sumar([c["bot"]["en_respuestas"] for c in costos]), precios)
+    juez_v = _con_costo(_sumar([c["juez"]["en_respuestas"] for c in costos]), precios)
+    total = _con_costo(_sumar([bot_p, juez_p]), precios)
+    en_respuestas = _con_costo(_sumar([bot_v, juez_v]), precios)
+    preguntas = sum(c["preguntas"] for c in costos)
+    modelos = sorted({m for c in (total, en_respuestas) for m in c["por_modelo"]} | set(precios or {}))
+    return {"precios": precios, "precios_fecha": fecha, "modelos": modelos,
+            "aviso_precios": aviso_precios(total["por_modelo"], precios),
+            "por_repeticion": costos,
+            "bot": {"pagado": bot_p, "en_respuestas": bot_v},
+            "juez": {"pagado": juez_p, "en_respuestas": juez_v},
+            "total": total, "en_respuestas": en_respuestas,
+            "preguntas_corridas": preguntas,
+            "total_usd": total["costo_usd"],
+            "total_en_respuestas_usd": en_respuestas["costo_usd"],
+            "por_pregunta_usd": (round(total["costo_usd"] / preguntas, 8)
+                                 if total["costo_usd"] is not None and preguntas else None),
+            "incompleto": total["costo_incompleto"],
+            "motivos_incompleto": total["motivos_incompleto"]}
 
 
 # ---------------------------------------------------------------- verificación y concordancia
@@ -1290,9 +1408,6 @@ def _configuracion(rep: Repeticion) -> dict[str, Any]:
         "corpus": _corpus(c),
         "herramientas_mcp": _registro_mcp(c),
         "git": {"commit": git.get("commit"), "sucio": git.get("sucio")} if git else None,
-        "precios": conf.get("precios"),
-        "precios_fecha": fecha_precios(conf.get("precios_fecha")),
-        "sin_precio_bot": bool(_toma(c, ("corrida", "opciones", "sin_precio"))),
         "copia_fecha": copia.get("fecha"),
         "copia_sha256": copia.get("sha256"),
         "copia_ruta": ruta_legible(copia.get("ruta")) or None,
@@ -1384,10 +1499,14 @@ def causas_tecnicas(reps: list[Repeticion]) -> list[dict[str, Any]]:
 
 
 def construir_informe(reps: list[Repeticion], *, titulo: str = TITULO, permitir_incompletas: bool = False,
-                      meta: float = conc.META, generado: str | None = None, comando: str | None = None
+                      meta: float = conc.META, generado: str | None = None, comando: str | None = None,
+                      precios: dict[str, list[float]] | None = None, precios_fecha: str | None = None
                       ) -> dict[str, Any]:
     """Arma el informe (función pura: no lee ni escribe archivos). Lanza ``ErrorInforme`` si las
-    corridas no son comparables o, sin ``permitir_incompletas``, si alguna no terminó."""
+    corridas no son comparables o, sin ``permitir_incompletas``, si alguna no terminó. ``precios``
+    (USD por millón de tokens, ``{"modelo": [entrada, salida]}``) y ``precios_fecha`` son opcionales:
+    sin ellos el informe lleva solo tokens y el costo queda «sin precio» (el HTML deja ponerlos)."""
+    precios = validar_precios(precios) if precios is not None else None
     if not 1 <= len(reps) <= MAX_REPETICIONES:
         raise ErrorInforme(f"el informe junta de 1 a {MAX_REPETICIONES} corridas (llegaron {len(reps)})")
     if not 0 < meta <= 1:
@@ -1570,12 +1689,7 @@ def construir_informe(reps: list[Repeticion], *, titulo: str = TITULO, permitir_
     total_fuera = [sum(len(m["por_repeticion"][k]) for m in fuera) for k in range(nrep)]
 
     preguntas = detalle_preguntas(reps, clases)
-    costos = [costo_repeticion(r) for r in reps]
-    bot_p = _sumar([c["bot"]["pagado"] for c in costos])
-    juez_p = _sumar([c["juez"]["pagado"] for c in costos])
-    bot_v = _sumar([c["bot"]["en_respuestas"] for c in costos])
-    juez_v = _sumar([c["juez"]["en_respuestas"] for c in costos])
-    total = _sumar([bot_p, juez_p])
+    costo = resumen_costo([costo_repeticion(r, precios) for r in reps], precios, precios_fecha)
     segunda = [r for r in reps if r.segunda_muestra is not None]
     control = concordancias(reps, meta)
     viejas, sin_huella = segundas_opiniones_viejas(reps)
@@ -1662,17 +1776,11 @@ def construir_informe(reps: list[Repeticion], *, titulo: str = TITULO, permitir_
         "inestables": [{"id": p["id"], "tipo": p["tipo"], "resultados": p["resultados"]}
                        for p in preguntas if p["inestable"]],
         "costo": {
-            "por_repeticion": costos,
-            "bot": {"pagado": bot_p, "en_respuestas": bot_v},
-            "juez": {"pagado": juez_p, "en_respuestas": juez_v},
+            **costo,
             "segunda_opinion": ({"pagado_usd": 0.0, "nota": "con la suscripción: sin costo por llamada",
                                  "modelo": next((_modelo_segunda(r) for r in segunda if _modelo_segunda(r)), None),
                                  "respuestas": sum(len(r.segunda_muestra or {}) for r in segunda)}
                                 if segunda else None),
-            "total_usd": total["costo_usd"],
-            "total_en_respuestas_usd": round(bot_v["costo_usd"] + juez_v["costo_usd"], 8),
-            "incompleto": total["costo_incompleto"],
-            "motivos_incompleto": total["motivos_incompleto"],
         },
         "concordancia": control,
         "preguntas": preguntas,
@@ -1735,7 +1843,7 @@ def fecha_legible(valor: Any, con_hora: bool = True) -> str:
         momento = datetime.fromisoformat(texto.replace("Z", "+00:00"))
     except ValueError:
         return texto
-    if len(texto) <= 10:  # solo la fecha (p. ej. PRECIOS_LLM_FECHA): no se cambia de zona
+    if len(texto) <= 10:  # solo la fecha (p. ej. la de los precios): no se cambia de zona
         return f"{momento.day} de {MESES[momento.month - 1]} de {momento.year}"
     if momento.tzinfo is None:
         momento = momento.replace(tzinfo=timezone.utc)
@@ -1748,8 +1856,8 @@ def fecha_legible(valor: Any, con_hora: bool = True) -> str:
 
 
 def fecha_precios(valor: Any) -> str | None:
-    """PRECIOS_LLM_FECHA si es una fecha: vacía, «COMPLETAR» (el valor del ejemplo sin llenar) u otro
-    texto que no es una fecha cuentan como sin fecha."""
+    """La fecha de los precios (--fecha-precios) si es una fecha: vacía, «COMPLETAR» u otro texto
+    que no es una fecha cuentan como sin fecha."""
     texto = str(valor or "").strip()
     try:
         datetime.fromisoformat(texto.replace("Z", "+00:00"))
@@ -1855,7 +1963,7 @@ def _tabla(encabezados: list[str], filas: list[list[Any]], clase: str = "") -> s
     def celda(c: Any) -> str:
         if isinstance(c, tuple):
             return f"<td colspan={int(c[1])}>{c[0]}</td>"
-        return f"<td>{c}</td>"
+        return f"<td class=num>{c}</td>" if isinstance(c, Num) else f"<td>{c}</td>"
     cabeza = "".join(f"<th>{h}</th>" for h in encabezados)
     cuerpo = "".join("<tr>" + "".join(celda(c) for c in f) + "</tr>" for f in filas)
     return f"<table class='{clase}'><thead><tr>{cabeza}</tr></thead><tbody>{cuerpo}</tbody></table>"
@@ -1897,10 +2005,232 @@ th{background:var(--fondo)}tbody tr:nth-child(even){background:#fafbfc}
 code{font-size:.9em;background:var(--fondo);padding:0 3px;border-radius:3px;word-break:break-all}
 dl{margin:6px 0}dt{font-weight:600;margin-top:6px}dd{margin:0 0 0 18px}
 ul{margin:6px 0 6px 20px;padding:0}
-@media print{body{padding:0;font-size:11pt;max-width:none}h2{page-break-after:avoid}
+.precios{background:var(--fondo);border:1px solid var(--linea);border-radius:8px;padding:8px 14px;margin:8px 0}
+.precios table{width:auto}.precios input{font:inherit;padding:2px 6px}
+.precios input.precio{text-align:right;font-variant-numeric:tabular-nums}
+input[aria-invalid=true]{outline:2px solid var(--mal)}
+.aviso-precios{color:var(--medio);font-weight:600}.aviso-precios:empty{display:none}
+td.num,td:has(> .costo),td:has(> strong > .costo){text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.costo{font-variant-numeric:tabular-nums}[hidden]{display:none !important}
+@media print{button,.precios .instrucciones,.precios table,.precios .controles,.aviso-precios,
+[data-sin-precio]{display:none !important}body{padding:0;font-size:11pt;max-width:none}h2{page-break-after:avoid}
 tr,.cifra{page-break-inside:avoid}.resumen{grid-template-columns:repeat(2,1fr)}}
 """
 
+
+# JS en línea del HTML (sin red ni recursos externos): recalcula cada ``span.costo`` con los precios
+# de los campos de la sección «Costo» y los guarda en la dirección (#precios=…&fecha=…). Las cuentas
+# y los formatos son los de ``costo_tokens``, ``_usd``, ``_usd_exacto`` y ``_frase_precios``
+# (tests/test_informe.py los compara con node). Sin JS, el HTML queda con lo calculado en Python.
+JS_COSTO = r"""
+(function () {
+  "use strict";
+  var MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
+               "octubre", "noviembre", "diciembre"];
+  function costoTokens(tokens, precios) {
+    if (!precios) return null;
+    var total = 0, modelos = Object.keys(tokens).sort();
+    for (var i = 0; i < modelos.length; i++) {
+      var t = tokens[modelos[i]];
+      if (!t[0] && !t[1]) continue;
+      var p = precios[modelos[i]];
+      if (!p) return null;
+      total += (t[0] * p[0] + t[1] * p[1]) / 1e6;
+    }
+    return Math.round(total * 1e8) / 1e8;
+  }
+  function miles(entero) { return entero.replace(/\B(?=(\d{3})+(?!\d))/g, "."); }
+  function usd(v) {
+    if (v === null) return "sin precio";
+    if (v === 0) return "USD 0,00";
+    if (Math.abs(v) >= 0.1) { var p = v.toFixed(2).split("."); return "USD " + miles(p[0]) + "," + p[1]; }
+    var d = Math.max(2, 2 - Math.floor(Math.log10(Math.abs(v))));
+    var t = v.toFixed(d).replace(/0+$/, "");
+    if ((t.split(".")[1] || "").length < 2) t = v.toFixed(2);
+    return "USD " + t.replace(".", ",");
+  }
+  function exacto(v) {
+    if (v === null) return "sin precio";
+    var p = v.toFixed(8).split("."), d = p[1].replace(/0+$/, "");
+    while (d.length < 2) d += "0";
+    return "USD " + miles(p[0]) + "," + d;
+  }
+  function textoCosto(datos, precios) {
+    var v = costoTokens(datos.t, precios);
+    if (v !== null && datos.d) v = Math.round(v / datos.d * 1e8) / 1e8;
+    return datos.x ? exacto(v) : usd(v);
+  }
+  function fechaLegible(f) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(f || "");
+    return m ? (+m[3]) + " de " + MESES[+m[2] - 1] + " de " + m[1] : "";
+  }
+  function frasePrecios(precios, fecha) {
+    var modelos = Object.keys(precios || {}).sort();
+    if (!modelos.length) return "Sin precios: los costos dicen «sin precio».";
+    var partes = modelos.map(function (m) {
+      return m + ": " + usd(precios[m][0]) + " entrada · " + usd(precios[m][1]) + " salida";
+    });
+    var f = fechaLegible(fecha);
+    return "Precios usados: " + partes.join("; ") + (f ? " (consultados el " + f + ")." : " (sin fecha de consulta).");
+  }
+  // Igual que aviso_precios de Python: modelos con tokens sin precio y con precio sin tokens.
+  function avisoPrecios(tokens, precios) {
+    var dados = Object.keys(precios || {});
+    if (!dados.length) return "";
+    var conTokens = Object.keys(tokens).filter(function (m) { return tokens[m][0] || tokens[m][1]; }).sort();
+    var faltan = conTokens.filter(function (m) { return !(m in precios); });
+    var sobran = dados.filter(function (m) { return conTokens.indexOf(m) < 0; }).sort();
+    var partes = [];
+    if (faltan.length) partes.push("Falta el precio de " + faltan.join(", ") + ".");
+    if (sobran.length) {
+      partes.push(sobran.join(", ") + (sobran.length === 1 ? " tiene" : " tienen")
+                  + " precio pero no tokens en esta medición: ¿el nombre está bien escrito?");
+    }
+    if (partes.length) partes.push("Modelos de esta medición: " + (conTokens.join(", ") || "ninguno") + ".");
+    return partes.join(" ");
+  }
+  // Un precio escrito en un campo: número desde 0 con punto o coma decimal (nada de «1e3» ni
+  // «0x10»). null si está vacío, NaN si no vale.
+  function numero(texto) {
+    texto = String(texto == null ? "" : texto).trim();
+    if (texto === "") return null;
+    return /^\d+([.,]\d+)?$/.test(texto) ? Number(texto.replace(",", ".")) : NaN;
+  }
+  // Un precio para el campo: con coma decimal y sin ceros sobrantes, como _num_entrada de Python.
+  function numEntrada(x) {
+    return x.toFixed(8).replace(/0+$/, "").replace(/\.$/, "").replace(".", ",");
+  }
+  // Lee «#precios=…&fecha=…». Un par roto (mal codificado o con un JSON que no es
+  // {modelo: [entrada, salida]}) no se usa y deja roto en true; nunca lanza.
+  function leerHash(hash) {
+    var leido = {precios: null, fecha: null, roto: false};
+    String(hash || "").replace(/^#/, "").split("&").forEach(function (par) {
+      var i = par.indexOf("=");
+      if (i <= 0) return;
+      var clave = par.slice(0, i), valor;
+      if (clave !== "precios" && clave !== "fecha") return;
+      try { valor = decodeURIComponent(par.slice(i + 1)); } catch (e) { leido.roto = true; return; }
+      if (clave === "fecha") {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(valor)) leido.fecha = valor; else leido.roto = true;
+        return;
+      }
+      try {
+        var p = JSON.parse(valor), ok = p !== null && typeof p === "object" && !Array.isArray(p);
+        if (ok) {
+          Object.keys(p).forEach(function (m) {
+            var v = p[m];
+            if (!Array.isArray(v) || v.length !== 2 || v.some(function (x) {
+              return typeof x !== "number" || !isFinite(x) || x < 0;
+            })) ok = false;
+          });
+        }
+        if (ok) leido.precios = p; else leido.roto = true;
+      } catch (e) { leido.roto = true; }
+    });
+    return leido;
+  }
+  function canonico(p) {
+    return JSON.stringify(Object.keys(p || {}).sort().map(function (m) { return [m, p[m]]; }));
+  }
+  var api = {costoTokens: costoTokens, usd: usd, exacto: exacto, textoCosto: textoCosto, frasePrecios: frasePrecios,
+             avisoPrecios: avisoPrecios, numero: numero, numEntrada: numEntrada, leerHash: leerHash};
+  if (typeof module !== "undefined") { module.exports = api; return; }
+
+  var seccion, origen = "informe";  // de dónde salen los precios: informe, enlace o enlace roto
+  function leerCampos() {
+    var precios = {}, malos = 0, incompletos = [], porModelo = {};
+    var campos = document.querySelectorAll("input.precio");
+    for (var i = 0; i < campos.length; i++) {
+      var c = campos[i], x = numero(c.value);
+      c.setAttribute("aria-invalid", isNaN(x) ? "true" : "false");
+      if (isNaN(x)) malos++;
+      (porModelo[c.dataset.modelo] = porModelo[c.dataset.modelo] || [null, null])[+c.dataset.lado] = x;
+    }
+    Object.keys(porModelo).forEach(function (m) {
+      var p = porModelo[m];
+      if (isNaN(p[0]) || isNaN(p[1])) return;
+      if (p[0] !== null && p[1] !== null) precios[m] = p;
+      else if (p[0] !== null || p[1] !== null) incompletos.push(m);
+    });
+    return {precios: precios, malos: malos, incompletos: incompletos.sort()};
+  }
+  function recalcular() {
+    var leido = leerCampos(), fecha = document.getElementById("precios-fecha").value;
+    var tokens = JSON.parse(seccion.getAttribute("data-tokens"));
+    var spans = document.querySelectorAll("span.costo");
+    for (var i = 0; i < spans.length; i++) {
+      spans[i].textContent = textoCosto(JSON.parse(spans[i].getAttribute("data-costo")), leido.precios);
+    }
+    var conPrecio = costoTokens(tokens, leido.precios) !== null;
+    document.querySelectorAll("[data-con-precio]").forEach(function (e) { e.hidden = !conPrecio; });
+    document.querySelectorAll("[data-sin-precio]").forEach(function (e) { e.hidden = conPrecio; });
+    document.getElementById("precios-texto").textContent = frasePrecios(leido.precios, fecha);
+    var originales = JSON.parse(seccion.getAttribute("data-originales"));
+    var distintos = canonico(leido.precios) !== canonico(originales)
+      || fecha !== seccion.getAttribute("data-fecha-original");
+    var avisos = [];
+    if (origen === "enlace" && distintos) avisos.push("Precios tomados del enlace, no los del informe generado.");
+    if (origen === "roto") avisos.push("El enlace traía precios ilegibles: se usan los del informe.");
+    if (leido.malos) avisos.push("Hay precios que no son válidos (números desde 0, con punto o coma decimal): no se usan.");
+    if (leido.incompletos.length) {
+      avisos.push("A " + leido.incompletos.join(", ") + " le falta el precio de entrada o el de salida: no se usa.");
+    }
+    var falta = avisoPrecios(tokens, leido.precios);
+    if (falta) avisos.push(falta);
+    document.getElementById("precios-aviso").textContent = avisos.join(" ");
+    var nota = document.getElementById("comando-nota");
+    if (nota) nota.hidden = !distintos;
+    // Los precios quedan en la dirección (tras #) para compartirla; sin precios ni fecha, sin #.
+    var hash = Object.keys(leido.precios).length || fecha
+      ? "#precios=" + encodeURIComponent(JSON.stringify(leido.precios))
+        + (fecha ? "&fecha=" + encodeURIComponent(fecha) : "")
+      : location.pathname + location.search;
+    if (history.replaceState) history.replaceState(null, "", hash);
+  }
+  function desdeDireccion() {
+    var h = leerHash(location.hash);
+    if (h.roto) { origen = "roto"; return; }  // un enlace dañado no cambia nada: quedan los del informe
+    if (h.precios) {
+      origen = "enlace";
+      document.querySelectorAll("input.precio").forEach(function (c) {
+        var p = h.precios[c.dataset.modelo];
+        c.value = p ? numEntrada(p[+c.dataset.lado]) : "";
+      });
+      // La fecha es la del enlace: sin ella, no se deja la del informe junto a otros precios.
+      document.getElementById("precios-fecha").value = h.fecha || "";
+    } else if (h.fecha) {
+      document.getElementById("precios-fecha").value = h.fecha;
+    }
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    seccion = document.getElementById("precios");
+    if (!seccion) return;
+    desdeDireccion();
+    document.querySelectorAll("input.precio, #precios-fecha").forEach(function (c) {
+      c.addEventListener("input", function () { origen = "editado"; recalcular(); });
+    });
+    document.getElementById("precios-enlace").addEventListener("click", function () {
+      recalcular();
+      var aviso = document.getElementById("precios-aviso");
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(location.href).then(function () {
+          aviso.textContent = "Enlace copiado.";
+        }, function () { aviso.textContent = "Copia la dirección de la barra del navegador."; });
+      } else {
+        aviso.textContent = "Copia la dirección de la barra del navegador.";
+      }
+    });
+    recalcular();
+  });
+})();
+"""
+
+
+def _script_costo(costo: dict[str, Any]) -> str:
+    """El JS del costo, solo si el informe tiene la sección de precios."""
+    if not costo.get("modelos"):
+        return ""
+    return "<script>" + JS_COSTO.replace("</", "<\\/") + "</script>"
 
 def _corpus_html(corpus: dict[str, Any]) -> str:
     partes = []
@@ -1921,8 +2251,96 @@ def _estado_html(estado: str) -> str:
     return f"<span class='{clase}'>{_e(NOMBRE_ESTADO.get(estado, estado))}</span>"
 
 
-def _costo_celda(c: dict[str, Any]) -> str:
-    return _usd(c["costo_usd"]) + (" <strong>(incompleto)</strong>" if c["costo_incompleto"] else "")
+def texto_costo(valor: float | None, exacto: bool = False) -> str:
+    """Un costo para leer: «sin precio» si no se pudo calcular (nunca 0); si no, con el formato del
+    informe (``_usd``) o exacto (``_usd_exacto``). El JS del HTML usa la misma regla."""
+    if valor is None:
+        return "sin precio"
+    return _usd_exacto(valor) if exacto else _usd(valor)
+
+
+def costo_html(por_modelo: dict[str, list[int]], precios: dict[str, list[float]] | None, *,
+               exacto: bool = False, dividir: int | None = None) -> str:
+    """El costo de unos tokens por modelo, en un ``<span>`` que el JS del HTML recalcula al cambiar los
+    precios (``data-costo``: tokens, divisor y formato). El texto inicial sale de ``precios``."""
+    valor = costo_tokens(por_modelo, precios)
+    if dividir:
+        valor = None if valor is None else round(valor / dividir, 8)
+    datos: dict[str, Any] = {"t": por_modelo}
+    if dividir:
+        datos["d"] = dividir
+    if exacto:
+        datos["x"] = 1
+    return (f"<span class=costo data-costo='{_e(json.dumps(datos, sort_keys=True))}'>"
+            f"{_e(texto_costo(valor, exacto))}</span>")
+
+
+def _costo_celda(c: dict[str, Any], precios: dict[str, list[float]] | None, exacto: bool = False) -> str:
+    return costo_html(c["por_modelo"], precios, exacto=exacto) + (
+        " <strong>(incompleto)</strong>" if c["costo_incompleto"] else "")
+
+
+def _num_entrada(valor: float | None) -> str:
+    """Un precio para el campo editable: con coma decimal, como el resto del informe, y sin ceros
+    sobrantes («0,35», «0»). Es ``numEntrada`` del JS."""
+    if valor is None:
+        return ""
+    return ((f"{float(valor):.8f}".rstrip("0").rstrip(".")) or "0").replace(".", ",")
+
+
+class Num(str):
+    """Celda numérica de ``_tabla``: alineada a la derecha y con cifras de ancho fijo."""
+
+
+def _atributo_json(datos: Any) -> str:
+    return _e(json.dumps(datos, sort_keys=True, ensure_ascii=False))
+
+
+def precios_html(costo: dict[str, Any]) -> str:
+    """La sección de precios: por modelo, los tokens pagados de la medición (a los que se aplica el
+    precio) y un par de campos (USD por millón de tokens, entrada y salida), más la fecha de
+    consulta. Al editarlos, el JS recalcula todos los costos, explica en ``#precios-aviso`` por qué
+    alguno dice «sin precio» y deja los precios en la dirección (tras #) para compartirla. Al
+    imprimir solo quedan la frase de los precios usados y los costos."""
+    precios = costo.get("precios") or {}
+    tokens = costo["total"]["por_modelo"]
+    con_tokens = modelos_con_tokens(tokens)
+    filas = []
+    for modelo in [*con_tokens, *(m for m in costo["modelos"] if m not in con_tokens)]:
+        par = precios.get(modelo) or [None, None]
+        campos = [f"<input class=precio type=text inputmode=decimal size=10 data-modelo='{_e(modelo)}' "
+                  f"data-lado={lado} aria-label='{_e(modelo)}, precio de {nombre}' "
+                  f"value='{_e(_num_entrada(par[lado]))}' placeholder='sin precio'>"
+                  for lado, nombre in ((0, "entrada"), (1, "salida"))]
+        if modelo in con_tokens:
+            uso: list[Any] = [Num(_num(tokens[modelo][0])), Num(_num(tokens[modelo][1]))]
+        else:
+            uso = [("<span class=suave>sin tokens en esta medición</span>", 2)]
+        filas.append([f"<code>{_e(modelo)}</code>", *uso, *campos])
+    fecha = costo.get("precios_fecha") or ""
+    texto = precios_legibles(precios) if precios else None
+    return (f"<div class=precios id=precios data-tokens='{_atributo_json(tokens)}' "
+            f"data-originales='{_atributo_json(precios)}' data-fecha-original='{_e(fecha)}'>"
+            "<h3>Precios (USD por millón de tokens)</h3>"
+            "<p class='suave instrucciones'>El costo es cada token pagado por el precio de su modelo. Cambia "
+            "los precios y las cifras se recalculan al instante; la dirección de la página guarda los precios "
+            "para compartirla. Usa punto o coma decimal; un campo vacío es «sin precio».</p>"
+            + _tabla(["Modelo", "Tokens de entrada", "Tokens de salida", "Precio de entrada", "Precio de salida"],
+                     filas)
+            + f"<p class=controles><label>Consultados el <input type=date id=precios-fecha value='{_e(fecha)}'>"
+            "</label> <button type=button id=precios-enlace>Copiar enlace con estos precios</button></p>"
+            f"<p id=precios-aviso class=aviso-precios role=status>{_e(costo.get('aviso_precios') or '')}</p>"
+            f"<p id=precios-texto>{_e(_frase_precios(texto, fecha))}</p></div>")
+
+
+PISTA_PRECIOS = "faltan los precios: ponlos en la sección <a href='#precios'>Costo</a>"
+
+
+def _frase_precios(texto: str | None, fecha: str | None) -> str:
+    if not texto:
+        return "Sin precios: los costos dicen «sin precio»."
+    return (f"Precios usados: {texto}"
+            + (f" (consultados el {fecha_legible(fecha, False)})." if fecha else " (sin fecha de consulta)."))
 
 
 def _lista_motivos_costo(motivos: list[str]) -> str:
@@ -1936,8 +2354,9 @@ def _marca(inf: dict[str, Any]) -> str:
     return " (provisional)" if inf["principal"]["provisional"] else ""
 
 
-def conclusion(inf: dict[str, Any]) -> str:
-    """La frase de arriba del informe (texto plano, sin HTML), en lenguaje del lector."""
+def conclusion(inf: dict[str, Any], html_costo: bool = False) -> str:
+    """La frase de arriba del informe, en lenguaje del lector: texto plano (consola) o, con
+    ``html_costo``, HTML escapado con el costo en un ``<span>`` que el JS recalcula."""
     p = inf["principal"]
     n, nrep = p["calificadas_en_todas"], p["repeticiones"]
     banco = p["preguntas_banco"]
@@ -1968,11 +2387,22 @@ def conclusion(inf: dict[str, Any]) -> str:
             frase += f" Las otras {_num(otras)} preguntas no cuentan; ver «Fuera de la precisión»."
         partes.append(frase)
     costo = inf["costo"]
-    partes.append(f"Medirlo costó {_usd(costo['total_usd'])} en total (bot y juez)"
-                  + ("; el costo está incompleto, así que el real puede ser mayor." if costo["incompleto"] else "."))
+    cola = "; está incompleto, así que el real puede ser mayor." if costo["incompleto"] else "."
+    if not html_costo and costo["total_usd"] is None:
+        faltan = [m for m in modelos_con_tokens(costo["total"]["por_modelo"]) if m not in (costo["precios"] or {})]
+        cola = (" (pon los precios con --precios o en la sección «Costo» del HTML)" if not costo["precios"]
+                else f" (falta el precio de {', '.join(faltan)}; ver el aviso de precios)") + cola
+    marca, pista = "\x00costo\x00", "\x00pista\x00"
+    partes.append("Costo total de la medición (bot y juez): "
+                  + (marca + pista if html_costo else texto_costo(costo["total_usd"])) + cola)
     if p["provisional"] and inf["valido"]:
         partes.append(texto_provisional(p["motivos_provisional"]))
-    return " ".join(partes)
+    texto = " ".join(partes)
+    if not html_costo:
+        return texto
+    oculto = " hidden" if costo["total_usd"] is not None else ""
+    return (_e(texto).replace(marca, costo_html(costo["total"]["por_modelo"], costo.get("precios")))
+            .replace(pista, f"<span data-sin-precio{oculto}> ({PISTA_PRECIOS})</span>"))
 
 
 def _frase(texto: str) -> str:
@@ -2130,7 +2560,7 @@ def html_informe(inf: dict[str, Any]) -> str:
 
     # Resumen
     w("<h2>Resumen: qué tan bien responde el bot hoy y cuánto costó medirlo</h2>")
-    w(f"<p class=conclusion>{_e(conclusion(inf))}</p>")
+    w(f"<p class=conclusion>{conclusion(inf, html_costo=True)}</p>")
     w("<div class=resumen>")
     rango_p = _rango(p["precision"]["ic95"])
     w(f"<div class=cifra><div class=que>Precisión: respuestas correctas{_e(marca)}</div><div class=valor>"
@@ -2140,10 +2570,19 @@ def html_informe(inf: dict[str, Any]) -> str:
     w(f"<div class=cifra><div class=que>Respuestas aceptables{_e(marca)}</div><div class=valor>"
       f"{_pct(p['aceptables']['valor'])}</div><div class=suave>correctas más parciales (solo fallan en claridad "
       f"o largo) · {_plural(p['calificadas_en_todas'], 'pregunta')}</div></div>")
-    w(f"<div class=cifra><div class=que>Costo total de la medición</div><div class=valor>{_usd(costo['total_usd'])}"
-      f"</div><div class=suave>bot {_usd(costo['bot']['pagado']['costo_usd'])} + juez "
-      f"{_usd(costo['juez']['pagado']['costo_usd'])}"
-      f"{'; segunda opinión sin costo por llamada (suscripción)' if costo['segunda_opinion'] else ''}</div>"
+    precios = costo.get("precios")
+    por_pregunta = (f" · {costo_html(costo['total']['por_modelo'], precios, dividir=costo['preguntas_corridas'])}"
+                    f" por pregunta ({_plural(costo['preguntas_corridas'], 'pregunta corrida', 'preguntas corridas')})"
+                    if costo["preguntas_corridas"] else "")
+    con_precio = costo["total_usd"] is not None
+    oculto_con, oculto_sin = ("", " hidden") if con_precio else (" hidden", "")
+    w(f"<div class=cifra><div class=que>Costo total de la medición</div><div class=valor>"
+      f"{costo_html(costo['total']['por_modelo'], precios)}</div>"
+      f"<div class=suave data-con-precio{oculto_con}>bot {costo_html(costo['bot']['pagado']['por_modelo'], precios)}"
+      f" + juez {costo_html(costo['juez']['pagado']['por_modelo'], precios)}{por_pregunta}</div>"
+      f"<div class=suave data-sin-precio{oculto_sin}>{PISTA_PRECIOS[:1].upper() + PISTA_PRECIOS[1:]}.</div>"
+      + ("<div class=suave>Segunda opinión: sin costo por llamada (suscripción).</div>"
+         if costo["segunda_opinion"] else "")
       + ("<div><strong>Incompleto:</strong> " + _e(_lista_motivos_costo(costo["motivos_incompleto"]))
          + "; el real puede ser mayor.</div>"
          if costo["incompleto"] else "") + "</div>")
@@ -2319,31 +2758,39 @@ def html_informe(inf: dict[str, Any]) -> str:
                       for x in inf["inestables"]]))
 
     # Costo (el detalle va al anexo)
-    w("<h2>Costo</h2><p class=suave>Lo pagado incluye cada intento (reintentos y llamadas fallidas). El detalle "
-      "(llamadas, tokens y de dónde sale cada cifra) está en el anexo.</p>")
+    w("<h2>Costo</h2><p class=suave>Lo pagado incluye cada intento (reintentos y llamadas fallidas): son sus "
+      "tokens por el precio de cada modelo. El detalle (llamadas, tokens y de dónde sale cada cifra) está en el "
+      "anexo.</p>")
+    w(precios_html(costo))
     por = costo["por_repeticion"]
     so = costo["segunda_opinion"]
+
+    def fuerte(c: dict[str, Any], dividir: int | None = None) -> str:
+        return (f"<strong>{costo_html(c['por_modelo'], precios, dividir=dividir)}</strong>"
+                + (" <strong>(incompleto)</strong>" if c["costo_incompleto"] else ""))
     if n > 1:
-        filas = [["Bot pagado", *[_costo_celda(c["bot"]["pagado"]) for c in por], _costo_celda(costo["bot"]["pagado"])],
-                 ["Juez pagado", *[_costo_celda(c["juez"]["pagado"]) for c in por],
-                  _costo_celda(costo["juez"]["pagado"])]]
+        filas = [["Bot pagado", *[_costo_celda(c["bot"]["pagado"], precios) for c in por],
+                  _costo_celda(costo["bot"]["pagado"], precios)],
+                 ["Juez pagado", *[_costo_celda(c["juez"]["pagado"], precios) for c in por],
+                  _costo_celda(costo["juez"]["pagado"], precios)]]
         if so:
             filas.append(["Segunda opinión", ("<span class=suave>con la suscripción</span>", n),
                           f"sin costo por llamada ({_plural(so['respuestas'], 'respuesta')})"])
-        filas.append(["<strong>Total</strong>", *[f"<strong>{_usd(c['total_usd'])}</strong>"
-                                                  + (" <strong>(incompleto)</strong>" if c["incompleto"] else "")
-                                                  for c in por],
-                      f"<strong>{_usd(costo['total_usd'])}</strong>" + (" <strong>(incompleto)</strong>"
-                                                                        if costo["incompleto"] else "")])
+        filas.append(["<strong>Total</strong>", *[fuerte(c["total"]) for c in por], fuerte(costo["total"])])
+        filas.append(["Por pregunta corrida", *[fuerte(c["total"], c["preguntas"] or None) for c in por],
+                      fuerte(costo["total"], costo["preguntas_corridas"] or None)])
         w(_tabla(["Componente", *nombres, "Total"], filas))
     else:
-        filas = [["Bot pagado", _costo_celda(costo["bot"]["pagado"])],
-                 ["Juez pagado", _costo_celda(costo["juez"]["pagado"])]]
+        filas = [["Bot pagado", _costo_celda(costo["bot"]["pagado"], precios)],
+                 ["Juez pagado", _costo_celda(costo["juez"]["pagado"], precios)]]
         if so:
             filas.append(["Segunda opinión", f"sin costo por llamada ({_plural(so['respuestas'], 'respuesta')})"])
-        filas.append(["<strong>Total</strong>", f"<strong>{_usd(costo['total_usd'])}</strong>"
-                      + (" <strong>(incompleto)</strong>" if costo["incompleto"] else "")])
+        filas.append(["<strong>Total</strong>", fuerte(costo["total"])])
+        filas.append(["Por pregunta corrida", fuerte(costo["total"], costo["preguntas_corridas"] or None)])
         w(_tabla(["Componente", "Costo"], filas))
+    w(f"<p class=suave>Por pregunta corrida: el total dividido entre las "
+      f"{_plural(costo['preguntas_corridas'], 'pregunta que corrió', 'preguntas que corrieron')}"
+      f"{' (todas las repeticiones)' if n > 1 else ''}.</p>")
     if costo["incompleto"]:
         w(f"<div class=aviso>El costo está <strong>incompleto</strong>: "
           f"{_e(_lista_motivos_costo(costo['motivos_incompleto']))}. El valor real puede ser mayor que el "
@@ -2397,7 +2844,6 @@ def html_informe(inf: dict[str, Any]) -> str:
 
     w("<h3>Configuración evaluada</h3>")
     opciones = conf.get("opciones") or {}
-    precios = precios_legibles(conf.get("precios"))
     filas = [
         ["Modelo del bot", f"{_e(conf['modelo'])} <span class=suave>({_e(conf['proveedor'])}"
                            f"{', respaldo ' + _e(conf['respaldo']) if conf['respaldo'] else ', sin respaldo'})</span>"],
@@ -2421,10 +2867,6 @@ def html_informe(inf: dict[str, Any]) -> str:
         ["Corpus que consulta el bot", _corpus_html(conf.get("corpus") or {})],
         ["Herramientas MCP en el registro", _e(f"{len(conf['herramientas_mcp'])}: " + ", ".join(conf["herramientas_mcp"]))
          if isinstance(conf.get("herramientas_mcp"), list) else "<span class=suave>no registrado</span>"],
-        ["Precios usados (USD por millón de tokens)",
-         (_e(precios) if precios else "<span class=suave>no registrados en la corrida</span>")
-         + (f" <span class=suave>· tabla del {_e(fecha_legible(conf['precios_fecha'], False))}</span>"
-            if conf.get("precios_fecha") else "")],
         ["Sesión", _e(conf["sesion"])],
         ["Juez", " · ".join(x for x in [
             f"{_e(conf['juez_modelo'])} <span class=suave>({_e(conf['juez_proveedor'])})</span>",
@@ -2454,28 +2896,18 @@ def html_informe(inf: dict[str, Any]) -> str:
     por_rep = por if n > 1 else []
 
     def exacto(c: dict[str, Any]) -> str:  # con la misma marca de incompleto que la tabla del cuerpo
-        return _usd_exacto(c["costo_usd"]) + (" <strong>(incompleto)</strong>" if c["costo_incompleto"] else "")
-
-    def total_exacto(valor: float, incompleto: bool) -> str:
-        return _usd_exacto(valor) + (" <strong>(incompleto)</strong>" if incompleto else "")
-
-    def respuestas_exacto(c: dict[str, Any]) -> str:
-        return total_exacto(c["total_en_respuestas_usd"], c["bot"]["en_respuestas"]["costo_incompleto"]
-                            or c["juez"]["en_respuestas"]["costo_incompleto"])
+        return _costo_celda(c, precios, exacto=True)
     filas = [
         ["Bot pagado", *[exacto(c["bot"]["pagado"]) for c in por_rep], exacto(costo["bot"]["pagado"])],
         ["Juez pagado", *[exacto(c["juez"]["pagado"]) for c in por_rep], exacto(costo["juez"]["pagado"])],
-        ["Total pagado", *[total_exacto(c["total_usd"], c["incompleto"]) for c in por_rep],
-         total_exacto(costo["total_usd"], costo["incompleto"])],
-        ["En las respuestas (bot + juez)", *[respuestas_exacto(c) for c in por_rep], respuestas_exacto(costo)],
+        ["Total pagado", *[exacto(c["total"]) for c in por_rep], exacto(costo["total"])],
+        ["En las respuestas (bot + juez)", *[exacto(c["en_respuestas"]) for c in por_rep],
+         exacto(costo["en_respuestas"])],
     ]
     w(_tabla(["Componente", *(nombres if n > 1 else []), "Total"], filas))
-    sin_precio = [f"el {quien} de {nombres[k]}" for k, c in enumerate(por)
-                  for quien, clave in (("bot", "bot"), ("juez", "juez")) if c[clave].get("sin_precio")]
-    if sin_precio:
-        w(f"<div class=aviso><strong>Corrido con --sin-precio:</strong> {_e(', '.join(sin_precio))}. Lo que no "
-          "tenía precio no se sumó: completa PRECIOS_LLM (bot) o la tabla de precios del juez y vuelve a correr "
-          "para tener el costo real.</div>")
+    w("<p class=suave>Tokens pagados por modelo (entrada / salida): "
+      + _e("; ".join(f"{m}: {_num(e)} / {_num(sal)}" for m, (e, sal) in costo["total"]["por_modelo"].items())
+           or "ninguno") + ".</p>")
     fuentes = {"libro": "libro de consumo", "corrida": "total registrado en la corrida o el juicio",
                "respuestas": "solo las respuestas vigentes (sin libro)"}
     filas = []
@@ -2525,6 +2957,10 @@ def html_informe(inf: dict[str, Any]) -> str:
     w(_tabla(["Repetición", "Resultado", "Comando para (re)verificar"], filas))
     if inf.get("comando"):
         w(f"<h3>Comando que generó este informe</h3><p><code>{_e(inf['comando'])}</code></p>")
+        if costo.get("modelos"):
+            w("<p class=suave id=comando-nota hidden><strong>Precios cambiados en esta página:</strong> los costos "
+              "que se ven usan los precios de la sección «Costo»; este comando e informe.json tienen los que se "
+              "usaron al armar el informe.</p>")
     m = p["metodo_ic"]
     w(f"<p class=suave>Intervalo de confianza: {_e(m['tipo'])}, {_num(m['remuestreos'])} remuestreos, semilla "
       f"{_e(m['semilla'])}. Esquema del JSON: {_e(inf['esquema'])}.</p>")
@@ -2532,7 +2968,7 @@ def html_informe(inf: dict[str, Any]) -> str:
     return ("<!DOCTYPE html>\n<html lang=es-CO><head><meta charset=utf-8>"
             "<meta name=viewport content='width=device-width, initial-scale=1'>"
             f"<title>{_e(inf['titulo'])}</title><style>{_ESTILO}</style></head><body>"
-            + "\n".join(partes) + "</body></html>\n")
+            + "\n".join(partes) + _script_costo(costo) + "</body></html>\n")
 
 
 # ---------------------------------------------------------------- archivos
@@ -2703,6 +3139,10 @@ def _comando(a: argparse.Namespace) -> str:
         partes += ["--banco", arg_ruta(a.banco)]
     if a.permitir_incompletas:
         partes.append("--permitir-incompletas")
+    if a.precios is not None:
+        partes += ["--precios", shlex.quote(json.dumps(a.precios, separators=(", ", ": ")))]
+    if a.fecha_precios:
+        partes += ["--fecha-precios", shlex.quote(a.fecha_precios)]
     return " ".join(partes)
 
 
@@ -2717,7 +3157,7 @@ def main(argv: list[str] | None = None) -> int:
                         help=f"de 1 a {MAX_REPETICIONES} carpetas de corridas juzgadas (repeticiones de lo mismo)")
     parser.add_argument("--salida", type=Path, required=True,
                         help="carpeta donde quedan informe.html e informe.json (fuera del repositorio o dentro de "
-                             "evaluacion/resultados/)")
+                             "evaluacion/resultados/ o evaluacion/datos/, que git ignora)")
     parser.add_argument("--titulo", default=TITULO, help="título del informe")
     parser.add_argument("--meta", type=float, default=conc.META,
                         help="meta de concordancia del juez, entre 0 y 1 (por defecto 0.85, es decir 85 %%)")
@@ -2726,17 +3166,31 @@ def main(argv: list[str] | None = None) -> int:
                              "preguntas que no corrieron")
     parser.add_argument("--permitir-incompletas", action="store_true",
                         help="arma el informe aunque alguna corrida o juicio no haya terminado (queda marcado)")
+    parser.add_argument("--precios", metavar="JSON",
+                        help="precios en USD por millón de tokens, '{\"gpt-oss-120b\": [E, S], "
+                             "\"jev-1.13.0\": [E, S]}' (E entrada, S salida): prellenan el HTML y dejan el "
+                             "costo en informe.json (sin ellos, solo tokens)")
+    parser.add_argument("--fecha-precios", metavar="AAAA-MM-DD", help="día en que se consultaron los precios")
     a = parser.parse_args(argv)
+    try:
+        a.precios = validar_precios(a.precios) if a.precios is not None else None
+        if a.fecha_precios is not None and not (re.fullmatch(r"\d{4}-\d{2}-\d{2}", a.fecha_precios)
+                                                and fecha_precios(a.fecha_precios)):
+            raise ErrorInforme(f"--fecha-precios va como AAAA-MM-DD (p. ej. 2026-12-10); llegó {a.fecha_precios!r}")
+    except ErrorInforme as exc:
+        print(f"No se pudo armar el informe: {exc}", file=sys.stderr)
+        return 2
     try:
         a.salida = validar_salida(a.salida)
     except ErrorCaptura:
         print(f"No se pudo armar el informe: el informe no puede quedar dentro del repositorio ({a.salida}), que es "
-              "público: usa una carpeta fuera de él o dentro de evaluacion/resultados/", file=sys.stderr)
+              "público: usa una carpeta fuera de él o dentro de evaluacion/resultados/ o evaluacion/datos/ (git las "
+              "ignora)", file=sys.stderr)
         return 2
     try:
         reps = [cargar_repeticion(r, a.banco) for r in a.corridas]
         informe = construir_informe(reps, titulo=a.titulo, permitir_incompletas=a.permitir_incompletas, meta=a.meta,
-                                    comando=_comando(a))
+                                    comando=_comando(a), precios=a.precios, precios_fecha=a.fecha_precios)
         ruta_json, ruta_html = escribir_informe(informe, a.salida)
     except ErrorInforme as exc:
         print(f"No se pudo armar el informe: {exc}", file=sys.stderr)
@@ -2773,6 +3227,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  Aviso: {aviso}")
     if costo["incompleto"]:
         print(f"  Costo incompleto: {_lista_motivos_costo(costo['motivos_incompleto'])}")
+    if costo.get("aviso_precios"):
+        print(f"  Aviso de precios (--precios): {costo['aviso_precios']}")
     print(f"  Abre el informe: {ruta_html.resolve()}")
     print(f"  Números en JSON: {ruta_json.resolve()}")
     return 0 if informe["valido"] and not p["repetir_antes_de_publicar"] else 1

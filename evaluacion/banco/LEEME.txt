@@ -16,7 +16,9 @@ El repositorio es público y el banco se versiona: las preguntas y los nombres d
 (por ejemplo, don Aurelio de la entrevista de ejemplo) son públicos. Nada de llaves, resultados ni
 datos privados. Formato y reglas: evaluacion/README.md. Guía de la corrida:
 evaluacion/GUIA_CORRIDA.txt. Los anexos (entrevista_ejemplo.txt) NO van aquí sino en
-evaluacion/anexos/ (ignorada por git).
+evaluacion/anexos/, y la copia de la API y el diccionario en evaluacion/datos/ (ignoradas por git).
+Configuración: copia .env.example a .env (si no lo tienes) y completa el bloque de evaluación; .env
+está ignorado en git, nunca lo subas ni lo pegues en un chat.
 
 Las que no entran en la precisión
 ---------------------------------

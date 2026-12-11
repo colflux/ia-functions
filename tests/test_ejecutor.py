@@ -469,7 +469,8 @@ def test_corrida_completa_json_csv_y_esquema_unico(entorno):
     r = _por_id(leido)
     assert set(r) == {"B01", "B31", "B35", "B06", "B13", "S10", "B52", "F01", "SAT1", "B36", "W01"}
     for fila in r.values():
-        for campo in ("tokens_entrada", "tokens_salida", "costo_usd", "latencia_s", "negativa_por_patron",
+        assert not any("costo" in k for k in fila)  # la corrida guarda solo tokens
+        for campo in ("tokens_entrada", "tokens_salida", "latencia_s", "negativa_por_patron",
                       "herramientas_ok", "enrutamiento_ok", "herramientas_usadas", "llamadas_llm"):
             assert campo in fila
     # tools_used del orquestador, con lo que añade el código
@@ -477,17 +478,16 @@ def test_corrida_completa_json_csv_y_esquema_unico(entorno):
     assert r["B31"]["herramientas_ok"] is True and r["B31"]["fuentes_ok"] is True
     assert r["B35"]["herramientas_usadas"] == ["buscar_documentos", "consultar_archivos_subidos"]  # consultar_tambien
     assert r["B35"]["herramientas_ok"] is True
-    # tokens, costo y latencia por pregunta
+    # tokens y latencia por pregunta
     assert r["B06"]["llamadas_llm"] == 2 and r["B06"]["tokens_entrada"] == 240 and r["B06"]["tokens_salida"] == 60
-    assert r["B06"]["costo_usd"] == pytest.approx((240 * 0.35 + 60 * 0.75) / 1e6)
     assert r["B06"]["proveedores"] == ["cerebras"] and r["B06"]["modelos"] == ["gpt-oss-120b"]
     # valores calculados desde la copia de la API
     assert r["B06"]["valores"] == {"3": True} and r["B06"]["enrutamiento_ok"] is True
     assert r["B13"]["texto_enviado"] == "háblame del sitio 105" and r["B13"]["valores"] == {"Monquetiva": True}
     assert leido["valores_calculados"]["B06"]["valores_esperados"] == [3]
-    # respuesta fija: sin llamadas, tokens 0, costo 0, sin error ni «sin usage»
+    # respuesta fija: sin llamadas, tokens 0, sin error ni «sin usage»
     assert r["B01"]["respuesta_fija"] and r["B01"]["llamadas_llm"] == 0
-    assert r["B01"]["tokens_total"] == 0 and r["B01"]["costo_usd"] == 0 and not r["B01"]["error"]
+    assert r["B01"]["tokens_total"] == 0 and not r["B01"]["error"]
     assert not r["B01"]["sin_usage"] and r["B01"]["herramientas_ok"] is True
     # negativa detectada y esperada
     assert r["F01"]["negativa_por_patron"] and r["F01"]["negativa_ok"] and not r["F01"]["rechazo_falso"]
@@ -505,8 +505,7 @@ def test_corrida_completa_json_csv_y_esquema_unico(entorno):
 def test_entorno_verificado_y_registrado_antes_de_preguntar(entorno):
     doc = _correr(entorno)
     ent = doc["entorno"]
-    assert ent["llm"] == {"proveedor": "cerebras", "modelo": "gpt-oss-120b", "respaldo": "", "llave": "presente",
-                          "precio_configurado": True, "precio_exigido": True}
+    assert ent["llm"] == {"proveedor": "cerebras", "modelo": "gpt-oss-120b", "respaldo": "", "llave": "presente"}
     assert ent["wiki_url_en_corrida"] == "" and ent["bucket"] == "vacío" and ent["sesion"] == "simulada"
     assert ent["wiki"]["filas"] == 12 and len(ent["wiki"]["search_index"]["sha256"]) == 64
     assert ent["wiki"]["search_index"]["last_modified"]
@@ -675,7 +674,7 @@ def test_saturado_no_cuenta_como_incorrecta_ni_como_rechazo(entorno):
     doc = _correr(entorno)
     r = _por_id(doc)["SAT1"]
     assert r["saturado"] and r["enrutamiento_ok"] is None and not r["rechazo_falso"]
-    assert r["llamadas"][0]["saturado"] and r["costo_usd"] == 0 and not r["error"]
+    assert r["llamadas"][0]["saturado"] and r["tokens_total"] == 0 and not r["error"]
     assert doc["saturados"] == ["SAT1"]
     assert "SAT1" not in doc["rechazo_falso"]["ids"]
     g = doc["global"]
@@ -889,36 +888,33 @@ def test_totales_del_bot_incluyen_todo_lo_que_corrio_y_los_turnos_previos(entorn
     # el turno previo de B52 no se mide en la pregunta, pero se paga
     assert b52["llamadas_llm"] == 1 and b52["llamadas_llm_previas"] >= 1
     assert b52["tokens_entrada_previos"] == 120 * b52["llamadas_llm_previas"]
-    assert b52["costo_previo_usd"] == pytest.approx(b52["llamadas_llm_previas"] * (120 * 0.35 + 30 * 0.75) / 1e6)
     t = doc["totales_bot"]
     assert t["preguntas"] == len(filas)
     assert t["llamadas_llm"] == sum(x["llamadas_llm"] + x["llamadas_llm_previas"] for x in filas)
     assert t["tokens_entrada"] == sum(x["tokens_entrada"] + x["tokens_entrada_previos"] for x in filas)
     assert t["tokens_salida"] == sum(x["tokens_salida"] + x["tokens_salida_previos"] for x in filas)
     assert t["tokens_total"] == t["tokens_entrada"] + t["tokens_salida"]
-    assert t["costo_usd"] == pytest.approx(sum(x["costo_usd"] + x["costo_previo_usd"] for x in filas), abs=1e-6)
-    assert not t["costo_incompleto"] and t["turnos_previos"]["llamadas_llm"] == b52["llamadas_llm_previas"]
+    assert not any("costo" in k for k in t) and t["turnos_previos"]["llamadas_llm"] == b52["llamadas_llm_previas"]
     # incluye la provisional (B36), que no está en la global
     assert t["llamadas_llm"] > doc["global"]["llamadas_llm"]
 
 
-def test_sin_precio_no_arranca_salvo_con_sin_precio(entorno, monkeypatch):
+def test_corre_sin_precios_y_no_registra_costo(entorno, monkeypatch):
+    # Los precios no condicionan la corrida: sin PRECIOS_LLM (ni fecha) corre igual y guarda solo tokens.
     monkeypatch.setattr(settings, "precios_llm", {})
-    with pytest.raises(EntornoInvalido, match="falta el precio del modelo «gpt-oss-120b» en PRECIOS_LLM"):
-        _correr(entorno)
-    assert ModeloFalso.vistos == []
-    monkeypatch.setattr(settings, "precios_llm", {"gpt-oss-120b": ["COMPLETAR", "COMPLETAR"]})
-    with pytest.raises(EntornoInvalido, match="falta el precio"):  # sin números tampoco vale
-        _correr(entorno)
-
-
-def test_sin_precio_el_costo_total_queda_incompleto(entorno, monkeypatch):
-    monkeypatch.setattr(settings, "precios_llm", {})
-    doc = _correr(entorno, sin_precio=True)
-    assert doc["entorno"]["llm"]["precio_exigido"] is False and doc["corrida"]["opciones"]["sin_precio"]
-    assert doc["totales_bot"]["pagado"]["costo_incompleto"]
-    assert doc["totales_bot"]["costo_incompleto"] and doc["global"]["costo_incompleto"]
-    assert _por_id(doc)["B52"]["costo_previo_usd"] is None
+    monkeypatch.delenv("PRECIOS_LLM_FECHA", raising=False)
+    doc = _correr(entorno)
+    assert ModeloFalso.vistos and doc["corrida"]["estado"] == "completa"
+    assert "sin_precio" not in doc["corrida"]["opciones"] and "precios" not in doc["configuracion"]
+    assert "precio_exigido" not in doc["entorno"]["llm"] and doc["avisos"] == []
+    texto = json.dumps(doc) + (Path(doc["_carpeta"]) / "consumo_bot.jsonl").read_text(encoding="utf-8")
+    assert not re.search(r'"[a-z_]*(costo|precio)[a-z_]*":', texto)  # ninguna clave de costo ni precio
+    assert doc["totales_bot"]["pagado"]["por_modelo"] == {"gpt-oss-120b": [doc["totales_bot"]["pagado"]["tokens_entrada"],
+                                                                            doc["totales_bot"]["pagado"]["tokens_salida"]]}
+    # la opción --sin-precio ya no existe
+    from evaluacion import ejecutar as modulo
+    with pytest.raises(SystemExit):
+        modulo.main(["--sin-precio"])
 
 
 def test_linea_de_comandos_muestra_total_del_bot_y_falta_de_insumo(entorno, monkeypatch, capsys):
@@ -929,9 +925,11 @@ def test_linea_de_comandos_muestra_total_del_bot_y_falta_de_insumo(entorno, monk
                         "--sesion", "simulada", "--pausa", "0", "--salida", str(entorno["tmp"] / "resultados"),
                         "--corrida", "cli"]) == 0
     salida = capsys.readouterr().out
-    assert re.search(r"Costo pagado del bot: USD 0,0\d+ \(el que cuenta; contrástalo con el panel de Cerebras\)",
+    assert re.search(r"Consumo pagado del bot \(consumo_bot\.jsonl, .*el panel de Cerebras\): \d+ llamadas? "
+                     r"cobradas? al modelo, [\d.]+ tokens de entrada y [\d.]+ de salida", salida)
+    assert re.search(r"Detalle: preguntas medidas [\d.]+ \+ [\d.]+ tokens \(entrada \+ salida\) · todo lo que corrió",
                      salida)
-    assert re.search(r"Detalle: preguntas medidas USD 0,0\d+ · todo lo que corrió", salida)
+    assert "El costo en dólares lo calcula el informe" in salida and "USD" not in salida
     assert "rechazos falsos" not in salida
     falta = next(l for l in salida.splitlines() if "Falta de insumo (aparte, fuera de la precisión):" in l)
     assert "B35 (corrió)" in falta and "RC2 (no corrió)" in falta
@@ -961,9 +959,9 @@ def test_resumen_con_errores_del_banco_de_una_corrida_usa_la_misma_redaccion(cap
     errores = [{"id": "B99", "pieza": "copia_api", "motivo": MOTIVO_B99}]
     doc = {"_carpeta": "/tmp/x", "corrida": {"id": "x", "estado": "completa"}, "ejecutadas": 0,
            "global": {"enrutamiento_ok": 0, "con_chequeo": 0, "latencia_p50_s": None, "latencia_p95_s": None,
-                      "costo_usd": 0.0},
-           "totales_bot": {"costo_usd": 0.0, "llamadas_llm": 0, "tokens_entrada": 0, "tokens_salida": 0,
-                           "costo_incompleto": False, "consumo_perdido": [], "pagado": None},
+                      "tokens_entrada": 0, "tokens_salida": 0},
+           "totales_bot": {"llamadas_llm": 0, "tokens_entrada": 0, "tokens_salida": 0,
+                           "consumo_perdido": [], "pagado": None},
            "configuracion": {"prompt_origen": "produccion", "prompt_sha256": "a" * 64, "top_k": 8, "min_score": 0.78},
            "entorno": {"llm": {"proveedor": "cerebras", "modelo": "m"}}, "saturados": [], "errores": {},
            "provisionales": {"ids": []}, "omitidas_por_pieza": {}, "falta_insumo": [], "errores_banco": errores}
@@ -1024,12 +1022,11 @@ def test_pregunta_con_error_conserva_lo_consumido_y_marca_consumo_perdido(entorn
     assert e["error"].startswith("RuntimeError") and e["consumo_perdido"] is True
     # la primera llamada se pagó y se conserva; la que falló no se sabe
     assert e["llamadas_llm"] == 2 and e["tokens_entrada"] == 120
-    assert e["costo_usd"] == pytest.approx((120 * 0.35 + 30 * 0.75) / 1e6)  # hay precio: no es None
-    assert not doc["totales_bot"]["costo_incompleto"] and doc["totales_bot"]["consumo_perdido"] == ["RTMO", "EXP1"]
+    assert e["tokens_salida"] == 30 and doc["totales_bot"]["consumo_perdido"] == ["RTMO", "EXP1"]
     libro = [json.loads(l) for l in (Path(doc["_carpeta"]) / "consumo_bot.jsonl").read_text().splitlines()]
     exp = [l for l in libro if l["pregunta"] == "EXP1"]
-    assert [(l["ok"], l["consumo_perdido"], l["costo_usd"] is None) for l in exp] == [
-        (True, False, False), (False, True, True)]
+    assert [(l["ok"], l["consumo_perdido"], l["tokens_entrada"]) for l in exp] == [
+        (True, False, 120), (False, True, 0)]
     assert doc["totales_bot"]["pagado"]["consumo_perdido"] == 2  # EXP1 y RTMO (sin respuesta a tiempo)
 
 
@@ -1038,7 +1035,8 @@ def test_libro_de_consumo_una_linea_por_llamada_con_turnos_previos_y_rechazos(en
     carpeta = Path(doc["_carpeta"])
     libro = [json.loads(l) for l in (carpeta / "consumo_bot.jsonl").read_text(encoding="utf-8").splitlines()]
     assert all(set(l) >= {"fecha", "componente", "proveedor", "modelo", "pregunta", "turno", "intento",
-                          "tokens_entrada", "tokens_salida", "costo_usd", "ok"} for l in libro)
+                          "tokens_entrada", "tokens_salida", "ok"} for l in libro)
+    assert not any("costo_usd" in l for l in libro)  # solo tokens
     assert {l["componente"] for l in libro} == {"bot"} and {l["intento"] for l in libro} == {1}
     filas = doc["resultados"]
     assert len(libro) == sum(x["llamadas_llm"] + x["llamadas_llm_previas"] for x in filas)
@@ -1046,9 +1044,11 @@ def test_libro_de_consumo_una_linea_por_llamada_con_turnos_previos_y_rechazos(en
     b52 = [(l["turno"], l["medido"]) for l in libro if l["pregunta"] == "B52"]
     assert b52[0] == (1, False) and b52[-1] == (2, True)
     sat = [l for l in libro if l["pregunta"] == "SAT1"]
-    assert sat and not sat[0]["ok"] and sat[0]["causa"] == "HTTP 429" and sat[0]["costo_usd"] == 0
+    assert sat and not sat[0]["ok"] and sat[0]["causa"] == "HTTP 429" and sat[0]["tokens_entrada"] == 0
     t = doc["totales_bot"]
-    assert t["pagado"]["llamadas"] == len(libro) and t["pagado"]["costo_usd"] == pytest.approx(t["costo_usd"], abs=1e-6)
+    assert t["pagado"]["llamadas"] == len(libro)
+    assert (t["pagado"]["tokens_entrada"], t["pagado"]["tokens_salida"]) == (t["tokens_entrada"], t["tokens_salida"])
+    assert t["pagado"]["por_modelo"] == {"gpt-oss-120b": [t["tokens_entrada"], t["tokens_salida"]]}
     # G1-3: las clases de totales_bot cuadran con el libro (sin repeticiones, son las mismas llamadas)
     for clase in ("llamadas_cobradas", "llamadas_rechazadas", "llamadas_consumo_desconocido"):
         assert t[clase] == t["pagado"][clase], clase
@@ -1086,7 +1086,6 @@ def test_repetir_saturadas_e_interrumpidas_no_borran_lo_pagado(entorno):
 
 
 def test_configuracion_registra_lo_que_debe_ser_igual_entre_repeticiones(entorno, monkeypatch):
-    monkeypatch.setenv("PRECIOS_LLM_FECHA", "2026-12-10")
     monkeypatch.setattr("evaluacion.ejecutar.estado_git", lambda: {"commit": "a" * 40, "sucio": False})
     doc = _correr(entorno)
     conf = doc["configuracion"]
@@ -1099,7 +1098,7 @@ def test_configuracion_registra_lo_que_debe_ser_igual_entre_repeticiones(entorno
     assert conf["herramientas_registro"] == doc["entorno"]["mcp"]["herramientas_registro"]
     assert conf["corpus_sha256"] == "c0" * 32 and conf["corpus_fragmentos"] == {"dictionary": 30, "documents": 14}
     assert doc["entorno"]["corpus"]["fragmentos"] == 44
-    assert conf["precios"] == {"gpt-oss-120b": [0.35, 0.75]} and conf["precios_fecha"] == "2026-12-10"
+    assert "precios" not in conf and "precios_fecha" not in conf  # los precios van en el informe
     assert conf["git"] == {"commit": "a" * 40, "sucio": False}
 
 
@@ -1150,12 +1149,14 @@ def test_error_del_sistema_en_espanol(entorno, monkeypatch, capsys):
     assert "No se pudo leer o escribir /resultados/x: no hay permiso" in err and "Permission" not in err
 
 
-def test_estado_git_solo_lee_y_sin_git_es_none():
+def test_estado_git_solo_lee_y_sin_git_es_none(monkeypatch):
     import subprocess
     from evaluacion.ejecutar import estado_git
     vistos = []
+    monkeypatch.setenv("CEREBRAS_API_KEY", "llave-que-git-no-debe-ver")
 
     def correr(cmd, **k):
+        assert "CEREBRAS_API_KEY" not in k["env"] and "PATH" in k["env"]  # entorno mínimo, sin llaves
         vistos.append(cmd)
         salida = "b" * 40 + "\n" if "rev-parse" in cmd else " M archivo.py\n"
         return subprocess.CompletedProcess(cmd, 0, stdout=salida)
@@ -1167,15 +1168,6 @@ def test_estado_git_solo_lee_y_sin_git_es_none():
         raise FileNotFoundError("git")
 
     assert estado_git(correr=sin_git) is None
-
-
-@pytest.mark.parametrize("valor,texto", [
-    (0, "USD 0,00"), (1234.5, "USD 1.234,50"), (0.25, "USD 0,25"), (0.0123, "USD 0,0123"),
-    (0.000123456, "USD 0,000123"), (None, "sin dato"),
-])
-def test_dinero_con_formato_colombiano(valor, texto):
-    from evaluacion.ejecutar import _usd
-    assert _usd(valor) == texto
 
 
 # ── ronda 2: turnos previos, sin respuesta a tiempo, repetir, detener y consola ──
@@ -1251,8 +1243,8 @@ def test_sin_respuesta_a_tiempo_dos_veces_es_falla_del_bot(entorno):
     libro = [json.loads(l) for l in (carpeta / "consumo_bot.jsonl").read_text(encoding="utf-8").splitlines()]
     assert sorted({l["intento"] for l in libro if l["pregunta"] == "EXP1"}) == [1, 2]
     rtmo = [l for l in libro if l["pregunta"] == "RTMO"]
-    assert [(l["intento"], l["ok"], l["consumo_perdido"], l["costo_usd"]) for l in rtmo] == [
-        (1, False, True, None), (2, False, True, None)]
+    assert [(l["intento"], l["ok"], l["consumo_perdido"]) for l in rtmo] == [
+        (1, False, True), (2, False, True)]
 
 
 def test_ctrl_c_durante_una_llamada_queda_en_el_libro(entorno):
@@ -1262,7 +1254,7 @@ def test_ctrl_c_durante_una_llamada_queda_en_el_libro(entorno):
     carpeta = entorno["tmp"] / "resultados" / "prueba"
     libro = [json.loads(l) for l in (carpeta / "consumo_bot.jsonl").read_text(encoding="utf-8").splitlines()]
     [cortada] = [l for l in libro if l["pregunta"] == "CC1"]
-    assert cortada["consumo_perdido"] and cortada["causa"] == "interrumpida (Ctrl+C)" and cortada["costo_usd"] is None
+    assert cortada["consumo_perdido"] and cortada["causa"] == "interrumpida (Ctrl+C)"
     assert leer_corrida(carpeta)["corrida"]["estado"] == "interrumpida"
 
 
@@ -1290,22 +1282,16 @@ def test_401_402_403_404_detienen_la_corrida_sin_seguir_gastando(entorno, monkey
     assert [x["id"] for x in doc["resultados"]] == ["DET"] and doc["resultados"][0]["saturado"]
 
 
-def test_aviso_si_mas_del_20_por_ciento_tiene_la_misma_falla_y_si_falta_la_fecha_del_precio(entorno, monkeypatch):
+def test_aviso_si_mas_del_20_por_ciento_tiene_la_misma_falla(entorno, monkeypatch):
     monkeypatch.delenv("PRECIOS_LLM_FECHA", raising=False)
     _agregar_preguntas(entorno, RECHAZOS + "  - {id: R400b, tipo: proyecto, texto: rechaza400 otra, "
                                            "respuesta_esperada: x}\n")
     doc = _correr(entorno, solo=["R400", "R400b", "B01", "B06", "F01"])
     avisos = leer_corrida(Path(doc["_carpeta"]))["avisos"]
-    assert any("PRECIOS_LLM_FECHA está vacía" in a for a in avisos)
+    assert not any("PRECIOS" in a or "precio" in a for a in avisos)  # sin fecha de precios no se avisa nada
     assert any("2 de 5 preguntas (40,0 %) fallaron con la misma causa («HTTP 400»)" in a for a in avisos)
-    monkeypatch.setenv("PRECIOS_LLM_FECHA", "COMPLETAR")
-    doc = _correr(entorno, solo=["B01"], corrida="sin-completar")
-    assert doc["avisos"] == ["PRECIOS_LLM_FECHA está sin completar (dice COMPLETAR): el costo no dice de qué día es "
-                             "el precio del modelo. Anota en ~/colflux-eval/eval.env el día en que consultaste el "
-                             "precio (AAAA-MM-DD)."]
-    monkeypatch.setenv("PRECIOS_LLM_FECHA", "2026-12-10")
     doc = _correr(entorno, solo=["R400", "B01", "B06", "F01"], corrida="otra")
-    assert doc["avisos"] == []  # una sola falla no avisa, y la fecha está
+    assert doc["avisos"] == []  # una sola falla no avisa
 
 
 def test_consola_siguiente_paso_y_costos(entorno, monkeypatch, capsys):
@@ -1321,16 +1307,17 @@ def test_consola_siguiente_paso_y_costos(entorno, monkeypatch, capsys):
     assert "SATURADO (el proveedor no atendió o no respondió a tiempo; fuera de la precisión): 2 preguntas" in salida
     assert "RTMO (sin respuesta a tiempo)" in salida
     assert "Aviso: no se conoce el consumo de 2 llamadas" in salida
-    assert "Aviso: PRECIOS_LLM_FECHA está vacía" in salida
+    assert "PRECIOS_LLM" not in salida and "USD" not in salida
     # llamadas pagadas = solo las cobradas (cuadran con los tokens); las rechazadas van aparte
     doc = leer_corrida(entorno["tmp"] / "resultados" / "cons")
     p = doc["totales_bot"]["pagado"]
     assert (p["llamadas"], p["llamadas_cobradas"], p["llamadas_rechazadas"], p["llamadas_consumo_desconocido"]) \
         == (6, 3, 1, 2)
     assert p["tokens_entrada"] == 120 * p["llamadas_cobradas"] and p["tokens_salida"] == 30 * p["llamadas_cobradas"]
+    pagado = next(l for l in salida.splitlines() if "Consumo pagado del bot" in l)
+    assert pagado.endswith("Cerebras): 3 llamadas cobradas al modelo, 360 tokens de entrada y 90 de salida; además, "
+                           "1 llamada rechazada por el proveedor sin cobro.")
     detalle = next(l for l in salida.splitlines() if "Detalle:" in l)
-    assert ("(consumo_bot.jsonl): 3 llamadas cobradas al modelo, 360 tokens de entrada y 90 de salida; además, "
-            "1 llamada rechazada por el proveedor sin cobro.") in detalle
     assert "con turnos previos, en prueba y falta de insumo" in detalle and "provisional" not in salida
     siguiente = salida.split("Siguiente paso:")[1]
     carpeta = str(entorno["tmp"] / "resultados" / "cons")
@@ -1338,14 +1325,17 @@ def test_consola_siguiente_paso_y_costos(entorno, monkeypatch, capsys):
     assert f"python -m evaluacion.ejecutar --reanudar {carpeta} --repetir-saturadas" in siguiente
     assert "Si es la última repetición, comprueba que los datos de la API no cambiaron" in siguiente
     assert f".venv/bin/python -m evaluacion.verificar_copia --copia {entorno['copia']} --corrida {carpeta}" in siguiente
-    assert f"( . ~/colflux-eval/juez.env && .venv/bin/python -m evaluacion.juez --judge {carpeta} )" in siguiente
+    assert f"\n     .venv/bin/python -m evaluacion.juez --judge {carpeta}\n" in siguiente
+    assert "( ." not in siguiente and "~/" not in siguiente
     assert "corrida.json" not in siguiente
 
 
 def test_rutas_para_mostrar_dentro_y_fuera_de_docker():
     from evaluacion.ejecutar import REPO, ruta_para_mostrar
     assert ruta_para_mostrar(REPO / "evaluacion" / "resultados" / "A0-r1") == "evaluacion/resultados/A0-r1"
-    assert ruta_para_mostrar("/datos/copia_api.json") == "~/colflux-eval/datos/copia_api.json"
+    # la copia queda en evaluacion/datos/: la misma ruta dentro del contenedor (/app) y fuera
+    assert ruta_para_mostrar("evaluacion/datos/copia_api.json") == "evaluacion/datos/copia_api.json"
+    assert ruta_para_mostrar(REPO / "evaluacion" / "datos" / "copia_api.json") == "evaluacion/datos/copia_api.json"
     assert ruta_para_mostrar("/otra/carpeta") == "/otra/carpeta"
 
 
@@ -1367,7 +1357,7 @@ def test_ayuda_sin_marcas_y_con_la_ruta_de_la_copia(capsys):
         modulo._opciones(["--help"])
     ayuda = capsys.readouterr().out
     assert "``" not in ayuda and "::" not in ayuda
-    assert "--banco evaluacion/banco/ \\\n        --copia-api ~/colflux-eval/datos/copia_api.json" in ayuda
+    assert "--banco evaluacion/banco/ \\\n        --copia-api evaluacion/datos/copia_api.json" in ayuda
     assert "--salida SALIDA" in ayuda and "carpeta donde se crea la carpeta de la corrida" in ayuda
     assert "falla técnica" in ayuda
 

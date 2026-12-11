@@ -118,18 +118,10 @@ def huella_corpus() -> dict[str, Any]:
     return huella
 
 
-def _precio_valido(precio: Any) -> bool:
-    return (isinstance(precio, (list, tuple)) and len(precio) == 2
-            and all(isinstance(x, (int, float)) and not isinstance(x, bool) and x >= 0 for x in precio))
-
-
 def verificar(preguntas: list[Pregunta], *, sesion_simulada: bool, registro_herramientas,
-              anexos=None, obtener_indice: Callable[[str], tuple[bytes, str | None]] | None = None,
-              exigir_precio: bool = True) -> Entorno:
-    """Comprueba todo lo que la corrida necesita para ``preguntas`` (las seleccionadas).
-
-    ``exigir_precio``: sin el precio del modelo del bot en PRECIOS_LLM la corrida no arranca
-    (el costo quedaría vacío); ``False`` solo con ``--sin-precio``."""
+              anexos=None, obtener_indice: Callable[[str], tuple[bytes, str | None]] | None = None) -> Entorno:
+    """Comprueba todo lo que la corrida necesita para ``preguntas`` (las seleccionadas). Los precios
+    no se piden: la corrida registra tokens y el costo lo calcula el informe."""
     from app.bootstrap import container
     from app.config import settings
     from app.db.session import EMBEDDING_DIM, _dimension_actual, get_connection
@@ -157,22 +149,14 @@ def verificar(preguntas: list[Pregunta], *, sesion_simulada: bool, registro_herr
         llave = getattr(settings, f"{proveedor}_api_key", "")
         reg["llm"]["llave"] = "presente" if llave else "ausente"
         if not llave:
-            faltas.append(f"falta la llave {proveedor.upper()}_API_KEY del proveedor (variable de entorno)")
-    precio = settings.precios_llm.get(modelo) if modelo else None
-    reg["llm"]["precio_configurado"] = _precio_valido(precio)
-    reg["llm"]["precio_exigido"] = exigir_precio
-    if exigir_precio and not reg["llm"]["precio_configurado"]:
-        faltas.append(f"falta el precio del modelo «{modelo}» en PRECIOS_LLM (USD por millón de tokens, "
-                      f'[entrada, salida], p. ej. {{"{modelo}": [0.35, 0.75]}}): sin él no se sabe cuánto '
-                      "cuesta la corrida. Agrégalo en eval.env con el precio vigente del proveedor, o corre "
-                      "con --sin-precio si de verdad quieres medir sin costo")
+            faltas.append(f"falta la llave {proveedor.upper()}_API_KEY del proveedor en el .env")
 
     # Herramientas auxiliares del chequeo automático: un formato inválido falla aquí, antes de gastar
     try:
         reg["herramientas_auxiliares"] = describir_auxiliares()
     except ValueError as exc:
         reg["herramientas_auxiliares"] = None
-        faltas.append(f"{exc} Corrige {VAR_AUXILIARES} en eval.env, o bórrala para usar las de siempre")
+        faltas.append(f"{exc} Corrige {VAR_AUXILIARES} (en el entorno o el .env), o bórrala para usar las de siempre")
 
     # Wiki: vacía durante la corrida (se sincronizó antes)
     reg["wiki_url_en_corrida"] = settings.wiki_url or ""
@@ -191,9 +175,9 @@ def verificar(preguntas: list[Pregunta], *, sesion_simulada: bool, registro_herr
     reg["embeddings"] = {"modelo": modelo_emb, "dimension": EMBEDDING_DIM, "modelo_explicito": explicito,
                          "dimension_explicita": dim_env is not None}
     if not explicito:
-        faltas.append("falta fijar EMBEDDING_MODEL (el de producción) de forma explícita")
+        faltas.append("falta fijar EMBEDDING_MODEL (el de producción) de forma explícita (environment: de evaluacion/compose.eval.yml)")
     if dim_env is None:
-        faltas.append("falta exportar EMBEDDING_DIM (la dimensión del modelo de producción)")
+        faltas.append("falta EMBEDDING_DIM (la dimensión del modelo de producción; environment: de evaluacion/compose.eval.yml)")
     try:
         with get_connection() as conn:
             dim_bd = _dimension_actual(conn)

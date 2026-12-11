@@ -4,8 +4,8 @@ Una corrida deja, en su carpeta de ``evaluacion/resultados/<corrida>/``:
 
 - ``corrida.json``: todo (entorno verificado, selección, métricas globales, por categoría y
   provisionales, y el resultado de cada pregunta). Su clave ``esquema`` vale ``ESQUEMA``.
-  ``avisos``: lista de textos para la persona (PRECIOS_LLM_FECHA vacía o sin completar; más del
-  20 % de las filas con la misma falla del bot). ``corrida.estado``: en_curso, completa, parcial, interrumpida o
+  ``avisos``: lista de textos para la persona (más del 20 % de las filas con la misma falla del
+  bot). ``corrida.estado``: en_curso, completa, parcial, interrumpida o
   detenida; con «detenida» (el proveedor respondió 401, 402, 403 o 404) ``corrida.detencion``
   trae ``{"codigo_http", "pregunta", "motivo"}``.
 - ``preguntas.csv``: una fila por pregunta ejecutada, columnas ``COLUMNAS_PREGUNTA``.
@@ -18,6 +18,9 @@ Una corrida deja, en su carpeta de ``evaluacion/resultados/<corrida>/``:
   de los turnos previos). Es la
   fuente de lo pagado: ``totales_bot.pagado`` se suma desde aquí. Campos de cada línea:
   ``LINEA_LIBRO``.
+
+La corrida registra solo tokens (por llamada, por pregunta y por modelo), nunca costos: el precio
+de cada modelo se pone en el informe (``evaluacion/informe.py``), que calcula el costo.
 
 Quien lea una corrida (el juez) usa ``leer_corrida`` y ``ResultadoPregunta.desde_dict``.
 Este módulo solo depende de la biblioteca estándar.
@@ -41,18 +44,17 @@ ARCHIVO_RESUMEN_CSV = "resumen.csv"
 ARCHIVO_AVANCE = "avance.jsonl"
 ARCHIVO_CONSUMO_BOT = "consumo_bot.jsonl"
 
-# Campos de cada línea del libro de consumo (``consumo_bot.jsonl``). ``costo_usd`` es None si el
-# modelo no tiene precio en PRECIOS_LLM o si el consumo de la llamada se perdió
-# (``consumo_perdido``: la llamada lanzó un error y no se sabe cuánto se facturó). ``ok`` es
+# Campos de cada línea del libro de consumo (``consumo_bot.jsonl``): tokens, sin costo.
+# ``consumo_perdido``: la llamada lanzó un error y no se sabe cuánto se facturó. ``ok`` es
 # False si el proveedor rechazó la llamada (``causa``: «HTTP 429», «sin respuesta a tiempo»...),
 # si falló o si se cortó con Ctrl+C («interrumpida (Ctrl+C)», con ``consumo_perdido``).
 # ``cobro``: cómo cuenta la llamada en lo pagado (``COBRO_*``, ver ``cobro_de``).
 LINEA_LIBRO = ("fecha", "componente", "corrida", "proveedor", "modelo", "pregunta", "turno", "medido",
-               "intento", "tokens_entrada", "tokens_salida", "costo_usd", "ok", "causa", "estimado",
+               "intento", "tokens_entrada", "tokens_salida", "ok", "causa", "estimado",
                "consumo_perdido", "cobro")
 
 # Las tres clases de llamada del libro, que no se mezclan al contar:
-# - cobrada: el modelo respondió y su consumo (tokens y costo) se conoce. Son las únicas que
+# - cobrada: el modelo respondió y su consumo (tokens) se conoce. Son las únicas que
 #   cuadran con los tokens y con el panel del proveedor.
 # - rechazada sin cobro: el proveedor la rechazó (HTTP 429, 503, 400...) sin atenderla: 0 tokens.
 # - consumo desconocido: lanzó un error, se cortó con Ctrl+C o quedó sin respuesta a tiempo (o
@@ -65,8 +67,9 @@ COBRO_DESCONOCIDO = "consumo_desconocido"
 def cobro_de(linea: dict[str, Any]) -> str:
     """La clase de una línea de un libro de consumo (``COBRO_*``). Usa ``cobro`` si la línea lo
     trae; si no (un libro anterior a ese campo, o el del juez), la deduce: ``consumo_perdido`` →
-    consumo desconocido; ``ok``, o con tokens o costo (el juez anota ``ok`` False cuando el modelo
-    contestó algo inválido, y esa llamada se cobró) → cobrada; si no, rechazada sin cobro."""
+    consumo desconocido; ``ok``, o con tokens (o con costo, en un libro anterior a quitarlo; el juez
+    anota ``ok`` False cuando el modelo contestó algo inválido, y esa llamada se cobró) → cobrada;
+    si no, rechazada sin cobro."""
     if linea.get("cobro") in (COBRO_COBRADA, COBRO_RECHAZADA, COBRO_DESCONOCIDO):
         return linea["cobro"]
     if linea.get("consumo_perdido"):
@@ -84,6 +87,20 @@ def cobro_de_llamada(llamada: dict[str, Any]) -> str:
     return cobro_de({"ok": not (llamada.get("saturado") or perdido), "consumo_perdido": perdido,
                      "tokens_entrada": llamada.get("tokens_entrada"), "tokens_salida": llamada.get("tokens_salida"),
                      "costo_usd": None if perdido else llamada.get("costo_usd")})
+
+
+def tokens_por_modelo(lineas: list[dict[str, Any]], modelo_por_defecto: str | None = None) -> dict[str, list[int]]:
+    """Tokens ``[entrada, salida]`` de las llamadas cobradas, por modelo (lo que el informe multiplica
+    por el precio de cada uno). Una línea sin modelo cuenta para ``modelo_por_defecto`` (o
+    «desconocido»)."""
+    por: dict[str, list[int]] = {}
+    for x in lineas:
+        if cobro_de(x) != COBRO_COBRADA:
+            continue
+        par = por.setdefault(str(x.get("modelo") or modelo_por_defecto or "desconocido"), [0, 0])
+        par[0] += int(x.get("tokens_entrada") or 0)
+        par[1] += int(x.get("tokens_salida") or 0)
+    return dict(sorted(por.items()))
 
 
 def _entero(valor: Any) -> int:
@@ -128,13 +145,12 @@ def clases_llamadas(filas: list[dict[str, Any]]) -> dict[str, int]:
 
 @dataclass
 class LlamadaLLM:
-    """Una llamada al modelo: solo tokens, proveedor, modelo, latencia y costo (nunca el texto)."""
+    """Una llamada al modelo: solo tokens, proveedor, modelo y latencia (nunca el texto ni el costo)."""
     proveedor: str = ""
     modelo: str = ""
     tokens_entrada: int = 0
     tokens_salida: int = 0
     latencia_s: float = 0.0
-    costo_usd: float | None = None
     estimado: bool = False   # el proveedor no informó el usage y los tokens son una estimación
     sin_usage: bool = False  # la respuesta no trajo consumo
     saturado: bool = False   # ningún proveedor atendió
@@ -182,7 +198,6 @@ class ResultadoPregunta:
     tokens_entrada: int = 0
     tokens_salida: int = 0
     tokens_total: int = 0
-    costo_usd: float | None = 0.0  # None: alguna llamada no tiene precio configurado
     tokens_estimados: bool = False
     sin_usage: bool = False
     latencia_s: float = 0.0       # de respond() completo, herramientas incluidas
@@ -191,7 +206,6 @@ class ResultadoPregunta:
     llamadas_llm_previas: int = 0
     tokens_entrada_previos: int = 0
     tokens_salida_previos: int = 0
-    costo_previo_usd: float | None = 0.0  # None: alguna llamada previa no tiene precio configurado
     # De esas llamadas previas, cuántas rechazó el proveedor sin cobrar y cuántas tienen consumo
     # desconocido (las demás son cobradas). Una fila vieja sin estos campos se deduce
     # (``clases_llamadas``).
@@ -217,7 +231,7 @@ class ResultadoPregunta:
     # más el ejecutor la cuenta como falla del bot.
     sin_respuesta_a_tiempo: int = 0
     # Alguna llamada de la pregunta (o de sus turnos previos) lanzó un error y su consumo no se
-    # conoce. Distinto de ``costo_usd`` None, que es falta de precio.
+    # conoce.
     consumo_perdido: bool = False
     inicio: str = ""
 
@@ -234,17 +248,17 @@ COLUMNAS_PREGUNTA = [
     "id", "tipo", "provisional", "sesion", "turnos_previos", "texto_enviado", "respuesta",
     "herramientas_usadas", "fuentes", "saturado", "error", "negativa_por_patron", "revisar_a_mano",
     "rechazo_falso", "herramientas_ok", "negativa_ok", "valores_ok", "fuentes_ok", "enrutamiento_ok",
-    "respuesta_fija", "llamadas_llm", "tokens_entrada", "tokens_salida", "tokens_total", "costo_usd",
+    "respuesta_fija", "llamadas_llm", "tokens_entrada", "tokens_salida", "tokens_total",
     "tokens_estimados", "sin_usage", "latencia_s", "latencia_llm_s", "proveedores", "modelos",
     "propuesta_pendiente", "falta_insumo", "llamadas_llm_previas", "tokens_entrada_previos",
-    "tokens_salida_previos", "costo_previo_usd", "fallo_bot", "causa_saturado", "consumo_perdido",
+    "tokens_salida_previos", "fallo_bot", "causa_saturado", "consumo_perdido",
     "intento", "sin_respuesta_a_tiempo",
 ]
 
 METRICAS = [
     "preguntas", "con_chequeo", "enrutamiento_ok", "precision_enrutamiento", "saturadas", "errores",
     "fallos_bot", "rechazos_falsos", "base_rechazo", "tasa_rechazo_falso", "negativas_a_revisar", "respuestas_fijas",
-    "llamadas_llm", "tokens_entrada", "tokens_salida", "tokens_total", "costo_usd", "costo_incompleto",
+    "llamadas_llm", "tokens_entrada", "tokens_salida", "tokens_total",
     "latencia_p50_s", "latencia_p95_s",
 ]
 COLUMNAS_RESUMEN = ["ambito", *METRICAS]
@@ -302,6 +316,17 @@ def motivo_error_so(exc: OSError) -> str:
 
     nombre = errno.errorcode.get(exc.errno or 0, "")
     return _ERRORES_SO.get(nombre) or (exc.strerror or type(exc).__name__)
+
+
+# Lo único del entorno que reciben los subprocesos de git: el paquete carga el .env (con llaves) en
+# el entorno y git no necesita ninguna (lista blanca, como segunda_opinion.entorno_para_claude).
+VARIABLES_GIT = frozenset({"PATH", "HOME", "LANG", "LC_ALL", "TZ", "TMPDIR", "SYSTEMROOT"})
+
+
+def entorno_git(entorno: dict[str, str] | None = None) -> dict[str, str]:
+    """El entorno mínimo para correr git: ``VARIABLES_GIT`` y las ``LC_*``, sin llaves."""
+    entorno = dict(os.environ if entorno is None else entorno)
+    return {k: v for k, v in entorno.items() if k in VARIABLES_GIT or k.startswith("LC_")}
 
 
 def mensaje_error_so(exc: OSError, que_hacer: str = "Revisa la ruta y los permisos.") -> str:
@@ -376,7 +401,6 @@ class LibroConsumo:
             "pregunta": self._contexto.get("pregunta"), "turno": self._contexto.get("turno"),
             "medido": self._contexto.get("medido"), "intento": self._contexto.get("intento"),
             "tokens_entrada": int(llamada.tokens_entrada or 0), "tokens_salida": int(llamada.tokens_salida or 0),
-            "costo_usd": None if llamada.consumo_perdido else llamada.costo_usd,
             "ok": not (llamada.saturado or llamada.consumo_perdido),
             "causa": llamada.causa, "estimado": bool(llamada.estimado),
             "consumo_perdido": bool(llamada.consumo_perdido),
@@ -411,14 +435,13 @@ def leer_libro(ruta: Path) -> list[dict[str, Any]]:
 def sumar_libro(lineas: list[dict[str, Any]]) -> dict[str, Any]:
     """Lo pagado según el libro, con las llamadas separadas por clase (``cobro_de``):
 
-    - ``llamadas_cobradas``: con consumo conocido; los tokens y el costo son solo de estas. Es la
+    - ``llamadas_cobradas``: con consumo conocido; los tokens son solo de estas. Es la
       cifra de «llamadas pagadas».
     - ``llamadas_rechazadas``: el proveedor las rechazó sin cobrar (0 tokens).
     - ``llamadas_consumo_desconocido`` (= ``consumo_perdido``): pudieron cobrarse y no se sabe
       cuánto; no entran en la suma y dejan el costo incompleto para quien lo muestre.
     - ``llamadas``: todos los intentos (las tres clases juntas); no es lo pagado.
-
-    ``costo_incompleto``: alguna llamada cobrada sin precio configurado."""
+    - ``por_modelo``: los tokens de las cobradas por modelo (``tokens_por_modelo``)."""
     cobradas = [x for x in lineas if cobro_de(x) == COBRO_COBRADA]
     desconocidas = sum(1 for x in lineas if cobro_de(x) == COBRO_DESCONOCIDO)
     entrada = sum(int(x.get("tokens_entrada") or 0) for x in cobradas)
@@ -432,7 +455,6 @@ def sumar_libro(lineas: list[dict[str, Any]]) -> dict[str, Any]:
         "tokens_entrada": entrada,
         "tokens_salida": salida,
         "tokens_total": entrada + salida,
-        "costo_usd": round(sum(float(x["costo_usd"]) for x in cobradas if x.get("costo_usd") is not None), 8),
-        "costo_incompleto": any(x.get("costo_usd") is None for x in cobradas),
+        "por_modelo": tokens_por_modelo(lineas),
         "consumo_perdido": desconocidas,
     }

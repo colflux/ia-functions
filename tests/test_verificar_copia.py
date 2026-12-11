@@ -191,7 +191,7 @@ def test_ayuda_sin_marcas(capsys):
     with pytest.raises(SystemExit):
         ver.main(["--help"])
     ayuda = capsys.readouterr().out
-    assert "``" not in ayuda and "::" not in ayuda and "~/colflux-eval/datos/copia_api.json \\\n" in ayuda
+    assert "``" not in ayuda and "::" not in ayuda and ".venv/bin/python -m evaluacion.verificar_copia --copia evaluacion/datos/copia_api.json \\\n" in ayuda
 
 
 def test_ruta_fuera_de_la_lista_blanca_en_la_copia_no_se_pide(doble, tmp_path):

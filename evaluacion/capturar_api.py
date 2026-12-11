@@ -14,10 +14,17 @@ Cada ruta guarda ``{"estado": <código>, "cuerpo": <JSON o texto>}``; una respue
 200 no aborta la captura. El archivo sigue el formato de ``evaluacion/copia_api.py``
 (``fecha``, ``base_url``, ``sha256`` y ``respuestas`` por ruta).
 
-    python -m evaluacion.capturar_api --salida ~/colflux-eval/datos/copia_api.json \\
-        --base-url https://<api pública> [--banco evaluacion/banco/] [--datos] [--pausa 1]
+    .venv/bin/python -m evaluacion.capturar_api --salida evaluacion/datos/copia_api.json \\
+        [--banco evaluacion/banco/] [--datos] [--pausa 1] [--base-url https://<api pública>]
 
-La copia debe quedar fuera del repositorio o en ``evaluacion/resultados/`` (ignorada por git).
+La dirección sale de ``EVAL_API_PUBLICA_URL`` (bloque «Evaluación» del ``.env`` de la raíz) si no
+se pasa ``--base-url``; nunca de ``BACKEND_API_BASE_URL``, que es del stack local. Se rechaza una
+dirección local (localhost, 127.0.0.1, host.docker.internal...): la copia es de la API pública.
+Si no responde ninguna ruta de datos, o fallan más de la mitad (sin respuesta o HTTP 5xx), la
+copia no se escribe y termina con código 2.
+
+La copia debe quedar en ``evaluacion/datos/`` o ``evaluacion/resultados/`` (ignoradas por git) o
+fuera del repositorio.
 La API pública usa la base compartida: captura en un horario de poco uso.
 """
 
@@ -48,16 +55,22 @@ Solo hace GET, sin llaves ni cabecera de autorización, por esta lista blanca (n
 Consulta: solo nivel, gas, sitio, categoria, desde, hasta, vereda, municipio, departamento, vista,
 limite y offset, una vez cada una y con valores simples (letras, dígitos y «_ . , : -»).
 
-    .venv/bin/python -m evaluacion.capturar_api --salida ~/colflux-eval/datos/copia_api.json \\
-        --base-url https://<api pública> --banco evaluacion/banco/ [--datos] [--pausa 1]
+    .venv/bin/python -m evaluacion.capturar_api --salida evaluacion/datos/copia_api.json \\
+        --banco evaluacion/banco/ [--datos] [--pausa 1]
 
-La copia debe quedar fuera del repositorio (que es público) o en evaluacion/resultados/.
+La dirección es EVAL_API_PUBLICA_URL del .env de la raíz (o --base-url): la API pública, http o
+https, sin «/api» ni barra final; nunca localhost ni host.docker.internal. Si no responde
+ninguna ruta de datos o fallan más de la mitad, no escribe la copia (código 2).
+La copia debe quedar en evaluacion/datos/ (ignorada por git; el repositorio es público).
 La API pública usa la base compartida: captura en un horario de poco uso. Usa la misma copia en
 las 3 repeticiones.
 """
 
 RAIZ = Path(__file__).resolve().parent.parent
 RESULTADOS = Path(__file__).resolve().parent / "resultados"
+DATOS = Path(__file__).resolve().parent / "datos"
+# Carpetas del repositorio que git ignora (.gitignore): lo único del repositorio donde se escribe.
+CARPETAS_IGNORADAS = (RESULTADOS, DATOS)
 
 # Lista blanca de rutas (solo la parte de la ruta; la consulta la validan CLAVES_CONSULTA y
 # VALOR_CONSULTA en ``ruta_permitida``).
@@ -89,6 +102,14 @@ VISTAS_DATOS = ("submuestra_gei", "unidad_muestreo", "clima", "mom", "cos", "bio
 LIMITE_DATOS = 5
 TIMEOUT_S = 30.0
 DIAGNOSTICO_MAX = 500
+VARIABLE_URL = "EVAL_API_PUBLICA_URL"
+# Hosts del propio equipo o del stack local: nunca son la API pública.
+HOSTS_LOCALES = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1", "host.docker.internal",
+                           "gateway.docker.internal"})
+# Rutas que sin llaves no dan datos (401 esperado): no cuentan para saber si la API respondió.
+RUTAS_SIN_DATOS = frozenset({"/api/auth/me/"})
+# Más de esta fracción de rutas de datos sin respuesta o con HTTP 5xx: la copia no sirve.
+MAX_FALLIDAS = 0.5
 
 
 class ErrorCaptura(RuntimeError):
@@ -123,30 +144,55 @@ def consulta_permitida(consulta: str) -> bool:
     return len(claves) == len(set(claves))
 
 
-def normalizar_base(url: str) -> str:
+def normalizar_base(url: str, origen: str = "--base-url") -> str:
+    """``http(s)://<host>`` sin ruta ni barra final. ``origen`` nombra de dónde salió la dirección
+    en los mensajes (``--base-url`` o la variable del .env)."""
     base = (url or "").strip().rstrip("/")
     partes = urlsplit(base)
     if partes.scheme not in ("http", "https") or not partes.netloc or partes.path or partes.query:
-        raise ErrorCaptura("--base-url debe ser http(s)://<host> sin «/api», sin ruta y sin barra final")
+        raise ErrorCaptura(f"{origen} debe ser http(s)://<host> sin «/api», sin ruta y sin barra final")
     if partes.username or partes.password:
-        raise ErrorCaptura("--base-url no admite credenciales")
+        raise ErrorCaptura(f"{origen} no admite credenciales")
     return base
 
 
+def exigir_publica(base: str, origen: str) -> None:
+    """Rechaza una dirección del propio equipo o del stack local: la copia es de la API pública."""
+    host = (urlsplit(base).hostname or "").lower()
+    if host in HOSTS_LOCALES or host.endswith(".localhost"):
+        raise ErrorCaptura(f"{origen} apunta a «{host}», que es local (el stack de desarrollo), no la API "
+                           f"pública con datos reales. Pon la API pública en {VARIABLE_URL} del .env de la raíz "
+                           "(no cambies BACKEND_API_BASE_URL, que es del stack local)")
+
+
+def rutas_fallidas(respuestas: dict[str, Any]) -> tuple[list[str], int]:
+    """(rutas de datos sin respuesta o con HTTP 5xx, total de rutas de datos). /api/auth/me/ no
+    cuenta: sin llaves su 401 es lo esperado."""
+    datos = {r: x for r, x in respuestas.items() if urlsplit(r).path not in RUTAS_SIN_DATOS}
+    fallidas = [r for r, x in datos.items() if x.get("estado") is None or x["estado"] >= 500]
+    return fallidas, len(datos)
+
+
+def exigir_respuestas(respuestas: dict[str, Any], base: str, origen: str) -> None:
+    """La copia no se escribe si no respondió ninguna ruta de datos o fallaron más de la mitad."""
+    fallidas, total = rutas_fallidas(respuestas)
+    if total and (len(fallidas) == total or len(fallidas) > MAX_FALLIDAS * total):
+        raise ErrorCaptura(f"{len(fallidas)} de {total} rutas de datos sin respuesta o con error del servidor "
+                           f"desde {base} ({origen}): la copia no se escribió. Revisa {VARIABLE_URL} en el .env "
+                           "de la raíz (la API pública, sin «/api» ni barra final) y que la API esté arriba, y "
+                           "repite el comando")
+
+
 def validar_salida(salida: Path, que: str = "la copia") -> Path:
-    """Fuera del repositorio o dentro de evaluacion/resultados/ (ignorada por git). ``que``
-    nombra lo que se guarda en el mensaje de error («la copia», «la corrida»...)."""
+    """Fuera del repositorio o dentro de evaluacion/resultados/ o evaluacion/datos/ (ignoradas por
+    git). ``que`` nombra lo que se guarda en el mensaje de error («la copia», «la corrida»...)."""
     destino = Path(salida).expanduser().resolve()
-    try:
-        destino.relative_to(RAIZ)
-    except ValueError:
+    if not destino.is_relative_to(RAIZ):  # fuera del repositorio
         return destino
-    try:
-        destino.relative_to(RESULTADOS.resolve())
-    except ValueError as exc:
-        raise ErrorCaptura(f"{que} no puede quedar dentro del repositorio ({destino}), que es público: usa "
-                           "una ruta fuera de él o evaluacion/resultados/") from exc
-    return destino
+    if any(destino.is_relative_to(c.resolve()) for c in CARPETAS_IGNORADAS):
+        return destino
+    raise ErrorCaptura(f"{que} no puede quedar dentro del repositorio ({destino}), que es público: usa "
+                       "evaluacion/datos/ o evaluacion/resultados/ (git las ignora) o una ruta fuera de él")
 
 
 def _cuerpo(respuesta: httpx.Response) -> Any:
@@ -237,20 +283,30 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m evaluacion.capturar_api", description=AYUDA,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--salida", type=Path, required=True,
-                        help="archivo de la copia (fuera del repo o en evaluacion/resultados/)")
-    parser.add_argument("--base-url", default=os.environ.get("BACKEND_API_BASE_URL", ""),
-                        help="API pública, sin «/api» ni barra final (por defecto BACKEND_API_BASE_URL)")
+                        help="archivo de la copia (en evaluacion/datos/, en evaluacion/resultados/ o fuera del "
+                             "repositorio)")
+    parser.add_argument("--base-url",
+                        help=f"API pública, sin «/api» ni barra final (por defecto {VARIABLE_URL} del .env)")
     parser.add_argument("--banco", type=Path, help="añade las rutas que citan las preguntas del banco")
     parser.add_argument("--ruta", action="append", default=[], help="ruta extra de la lista blanca (repetible)")
     parser.add_argument("--datos", action="store_true",
                         help=f"añade /api/proyectos/<id>/datos/ de cada proyecto y vista (límite {LIMITE_DATOS})")
     parser.add_argument("--pausa", type=float, default=1.0, help="segundos entre peticiones (por defecto 1)")
     a = parser.parse_args(argv)
+    origen = "--base-url" if a.base_url is not None else f"{VARIABLE_URL} del .env"
+    url = a.base_url if a.base_url is not None else os.environ.get(VARIABLE_URL, "")
     try:
         validar_salida(a.salida)
+        if not url.strip() or url.strip() == "COMPLETAR":
+            raise ErrorCaptura(f"falta {VARIABLE_URL}: pon la API pública (http o https, sin «/api» ni barra "
+                               "final) en el bloque «Evaluación» del .env de la raíz, o pásala con --base-url")
+        base = normalizar_base(url, origen)
+        exigir_publica(base, origen)
         rutas = [*RUTAS_BASE, *(_rutas_del_banco(a.banco) if a.banco else []), *a.ruta]
-        doc = capturar(a.base_url, rutas, datos=a.datos, pausa_s=a.pausa,
+        print(f"Se captura de {base} ({origen}).", file=sys.stderr)
+        doc = capturar(base, rutas, datos=a.datos, pausa_s=a.pausa,
                        al_pedir=lambda r, x: print(f"  {describir_peticion(r, x)}", file=sys.stderr))
+        exigir_respuestas(doc["respuestas"], base, origen)
         destino = escribir(doc, a.salida)
     except (ErrorCaptura, ValueError) as exc:
         print(f"No se pudo capturar la copia de la API: {exc}", file=sys.stderr)

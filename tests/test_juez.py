@@ -191,8 +191,7 @@ def test_dato_lleva_valores_y_parametros_calculados(corrida):
     assert criterios == ["exactitud", "unidades", "alcance", "claridad"]
 
 
-def test_resumen_tasas_criterios_provisionales_y_costo(corrida, monkeypatch):
-    monkeypatch.setattr(juez, "costo_usd", lambda m, e, s: (e * 0.042) / 1e6 if m == "jev-1.13.0" else None)
+def test_resumen_tasas_criterios_provisionales_y_tokens(corrida, monkeypatch):
     ev = Evaluador({"exactitud": 0.95, "alcance": 0.9, "claridad": 0.9})
     doc = _juzgar(corrida, ev)
     s = doc["resumen"]
@@ -203,17 +202,13 @@ def test_resumen_tasas_criterios_provisionales_y_costo(corrida, monkeypatch):
     assert s["por_criterio"]["herramienta"] == {"aplica": 1, "cumple": 1, "tasa": 1.0}
     assert s["falta_insumo"] == ["J08"] and s["fallidas"] == []
     assert s["consumo"]["llamadas"] == 5 and s["consumo"]["tokens_entrada"] == 5000
-    assert s["consumo"]["costo_usd"] == pytest.approx(5000 * 0.042 / 1e6) and s["consumo"]["costo_incompleto"] is False
-    assert s["consumo_pagado"]["llamadas"] == 5 and s["consumo_pagado"]["costo_usd"] == s["consumo"]["costo_usd"]
+    assert s["consumo_pagado"]["llamadas"] == 5 and s["consumo_pagado"]["tokens_entrada"] == 5000
+    assert s["consumo_pagado"]["por_modelo"] == {"jev-1.13.0": [5000, s["consumo_pagado"]["tokens_salida"]]}
+    # el juicio guarda solo tokens: el costo lo calcula el informe
+    assert not re.search(r'"[a-z_]*(costo|precio)[a-z_]*":', json.dumps(doc))
     assert doc["completa"] is True and doc["juez"] == {"proveedor": "typesafe", "modelo": "jev-1.13.0",
                                                         "modelos_devueltos": ["jev-1.13.0"],
-                                                        "por_criterio": False, "sin_precio": False}
-
-
-def test_sin_precio_el_costo_queda_incompleto(corrida, monkeypatch):
-    monkeypatch.setattr(juez, "costo_usd", lambda m, e, s: None)
-    s = _juzgar(corrida, Evaluador())["resumen"]
-    assert s["consumo"]["costo_incompleto"] is True and s["consumo"]["costo_usd"] == 0
+                                                        "por_criterio": False}
 
 
 def test_falla_del_juez_es_failed_y_se_reanuda_solo_eso(corrida):
@@ -281,9 +276,9 @@ def test_sin_llave_aborta_antes_de_juzgar(corrida, monkeypatch, capsys):
     assert not list(corrida.parent.glob("corrida.juez.*"))
     assert juez.main(["--judge", str(corrida)]) == 2
     err = capsys.readouterr().err
-    assert err == ("No se pudo juzgar: falta TYPESAFE_API_KEY. Pon la llave de TypeSafe en ~/colflux-eval/juez.env "
-                   "y corre el juez cargándolo solo para ese comando (los paréntesis):\n"
-                   f"    ( . ~/colflux-eval/juez.env && .venv/bin/python -m evaluacion.juez --judge {corrida.parent} )\n")
+    assert err == ("No se pudo juzgar: falta TYPESAFE_API_KEY. Pon la llave de TypeSafe en el .env de la raíz del repositorio "
+                   "(nunca la pegues en un chat) y repite el comando:\n"
+                   f"    .venv/bin/python -m evaluacion.juez --judge {corrida.parent}\n")
 
 
 # ------------------------------------------------------------ adaptador de JEV
@@ -351,12 +346,10 @@ def test_jev_modelo_fijado_y_logger_silenciado(monkeypatch):
 
 # ------------------------------------------------------------ correcciones de la ronda 1
 
-def _jev_simulado(monkeypatch, evaluador, precio=0.042):
+def _jev_simulado(monkeypatch, evaluador):
     """JEV de verdad no se arma: la llave es falsa y el evaluador es el simulado."""
     monkeypatch.setenv("TYPESAFE_API_KEY", LLAVE)
     monkeypatch.setattr(juez, "EvaluadorJev", lambda *a, **k: evaluador)
-    monkeypatch.setattr(juez, "costo_usd",
-                        lambda m, e, s: (e * precio) / 1e6 if m == "jev-1.13.0" else None)
 
 
 def test_fuera_de_alcance_sin_marca_espera_negativa():
@@ -459,32 +452,36 @@ def test_mensaje_de_banco_invalido(corrida, tmp_path):
         _juzgar(corrida, Evaluador())
 
 
-def test_sin_precio_aborta_y_sin_precio_lo_registra(corrida, monkeypatch, capsys):
+def test_corre_sin_precios_y_sin_sin_precio(corrida, monkeypatch, capsys):
+    # Los precios no condicionan el juez: sin PRECIOS_LLM corre (código 0) y guarda solo tokens.
+    monkeypatch.delenv("PRECIOS_LLM", raising=False)
     ev = Evaluador()
     _jev_simulado(monkeypatch, ev)
-    monkeypatch.setattr(juez, "costo_usd", lambda m, e, s: None)
-    assert juez.main(["--judge", str(corrida), "--pausa", "0"]) == 2
-    assert "no tiene precio en PRECIOS_LLM" in capsys.readouterr().err and ev.llamadas == []
-    assert juez.main(["--judge", str(corrida), "--pausa", "0", "--sin-precio"]) == 0
+    assert juez.main(["--judge", str(corrida), "--pausa", "0"]) == 0
+    salida = capsys.readouterr()
+    assert ev.llamadas and "precio" not in salida.err.lower() and "USD" not in salida.out
+    assert "El costo en dólares lo calcula el informe con el precio del modelo." in salida.out
     doc = json.loads((corrida.parent / "corrida.juez.json").read_text(encoding="utf-8"))
-    assert doc["juez"]["sin_precio"] is True and doc["resumen"]["consumo"]["costo_incompleto"] is True
-    assert "costo sin calcular (--sin-precio)" in capsys.readouterr().out
+    assert "sin_precio" not in doc["juez"] and doc["resumen"]["fallidas"] == []
+    with pytest.raises(SystemExit):  # la opción --sin-precio ya no existe
+        juez.main(["--judge", str(corrida), "--sin-precio"])
 
 
-def test_precio_por_modelo_pedido_y_se_registra_el_devuelto(corrida, monkeypatch):
+def test_se_registra_el_modelo_pedido_y_el_devuelto(corrida, monkeypatch):
     ev = Evaluador(modelo="jev-1.13.0-20261201")  # TypeSafe devuelve otro nombre
     _jev_simulado(monkeypatch, ev)
     doc = juez.juzgar_corrida(corrida, CFG, dormir=lambda s: None)
     j01 = _por_id(doc)["J01"]
     assert (j01["modelo"], j01["modelo_devuelto"]) == ("jev-1.13.0", "jev-1.13.0-20261201")
-    assert j01["costo_usd"] == pytest.approx(1000 * 0.042 / 1e6)
+    assert j01["tokens_entrada"] == 1000 and "costo_usd" not in j01
     assert doc["juez"]["modelos_devueltos"] == ["jev-1.13.0-20261201"]
-    assert doc["resumen"]["consumo"]["costo_incompleto"] is False
+    # los tokens van por el modelo pedido (el que tiene precio), no por el nombre devuelto
+    assert list(doc["resumen"]["consumo_pagado"]["por_modelo"]) == ["jev-1.13.0"]
 
 
 def test_consola_por_fila_formato_y_codigo(corrida, monkeypatch, capsys):
     ev = Evaluador(fallas=[juez_jev.ErrorEvaluador("TypeSafeRateLimitError (HTTP 429)")])
-    _jev_simulado(monkeypatch, ev, precio=40)
+    _jev_simulado(monkeypatch, ev)
     assert juez.main(["--judge", str(corrida), "--pausa", "0"]) == 1
     salida = capsys.readouterr()
     assert "  J01: FAILED (TypeSafeRateLimitError (HTTP 429))" in salida.err
@@ -495,9 +492,11 @@ def test_consola_por_fila_formato_y_codigo(corrida, monkeypatch, capsys):
                   "En prueba (preguntas del banco en prueba; no entran en la cifra) 1: J09\n",
                   "Sin pregunta o sin respuesta esperada en el banco 1: J99\n"):
         assert linea in salida.out
-    assert "umbral 0,5\n" in salida.out and "correctas 75,0 %" in salida.out and "USD 0,16\n" in salida.out
+    assert "umbral 0,5\n" in salida.out and "correctas 75,0 %" in salida.out and "USD" not in salida.out
+    assert re.search(r"Consumo del juez \(filas vigentes\): 4 llamadas, 4\.000 tokens de entrada y [\d.]+ de salida\. "
+                     "El costo en dólares", salida.out)
     assert ("Quedó 1 sin juzgar. Repite el mismo comando: solo vuelve a juzgar esa:\n"
-            f"    ( . ~/colflux-eval/juez.env && .venv/bin/python -m evaluacion.juez --judge {corrida.parent} )\n"
+            f"    .venv/bin/python -m evaluacion.juez --judge {corrida.parent}\n"
             ) in salida.out
     for basura in ("None", "['", "0.8"):
         assert basura not in salida.out
@@ -510,7 +509,7 @@ def test_consola_por_fila_formato_y_codigo(corrida, monkeypatch, capsys):
         "(en el contenedor, como en el paso 10 de la GUIA):\n"
         f"    python -m evaluacion.ejecutar --reanudar {corrida.parent} --repetir-saturadas\n"
         "  Luego vuelve a correr el juez (solo juzga las que cambiaron):\n"
-        f"    ( . ~/colflux-eval/juez.env && .venv/bin/python -m evaluacion.juez --judge {corrida.parent} )")
+        f"    .venv/bin/python -m evaluacion.juez --judge {corrida.parent}")
     assert "J01: JUZGADA" in salida.err and "J02" not in salida.err  # solo vuelve a juzgar la FAILED
 
 
@@ -545,12 +544,6 @@ def test_max_deja_pendientes_y_codigo_1(corrida, monkeypatch, capsys):
 def test_formato_colombiano():
     assert juez.numero_co(12345.678, 1) == "12.345,7" and juez.numero_co(5000) == "5.000"
     assert juez.porcentaje_co(0.75) == "75,0 %" and juez.porcentaje_co(None) == "sin datos"
-    # Igual que el informe: 2 decimales desde USD 0,10; por debajo, 3 cifras significativas.
-    assert juez.usd_co(0.18942) == "USD 0,19" and juez.usd_co(1234.5) == "USD 1.234,50"
-    assert juez.usd_co(0.1) == "USD 0,10" and juez.usd_co(0.0999999) == "USD 0,10"
-    assert juez.usd_co(0.0123456) == "USD 0,0123" and juez.usd_co(0.05) == "USD 0,05"
-    assert juez.usd_co(0.00001) == "USD 0,00001" and juez.usd_co(0.000042) == "USD 0,000042"
-    assert juez.usd_co(0) == "USD 0,00" and juez.usd_co(None) == "sin precio"
     assert juez.lista_co("FAILED", ["S01", "S02"]) == "FAILED 2: S01, S02"
     assert juez.lista_co("falta de insumo", []) == "falta de insumo: ninguna"
 
@@ -567,7 +560,6 @@ def _libro(corrida):
 
 
 def test_libro_de_consumo_cuenta_llamadas_fallidas_y_sobrevive_rehacer(corrida, monkeypatch):
-    monkeypatch.setattr(juez, "costo_usd", lambda m, e, s: (e * 0.042) / 1e6 if m == "jev-1.13.0" else None)
     # J01: primera llamada válida y la segunda sin probabilidad (por criterio): dos líneas, FAILED.
     salidas = [_respuesta({"exactitud": 0.9}, entrada=700, modelo="jev-x"), _respuesta({}, entrada=300),
                *[_respuesta(dict.fromkeys(rubrica.CRITERIOS, 0.9)) for _ in range(20)]]
@@ -579,9 +571,9 @@ def test_libro_de_consumo_cuenta_llamadas_fallidas_y_sobrevive_rehacer(corrida, 
     assert [(x["ok"], x["tokens_entrada"], x["modelo"], x["modelo_devuelto"]) for x in j01] == [
         (True, 700, "jev-1.13.0", "jev-x"), (False, 300, "jev-1.13.0", "jev-1.13.0")]
     assert set(j01[0]) == {"fecha", "componente", "proveedor", "modelo", "modelo_devuelto", "pregunta",
-                           "tokens_entrada", "tokens_salida", "costo_usd", "ok", "causa", "consumo_perdido"}
+                           "tokens_entrada", "tokens_salida", "ok", "causa", "consumo_perdido"}
     assert j01[0]["consumo_perdido"] is False and j01[0]["causa"] is None
-    assert j01[0]["componente"] == "juez" and j01[0]["costo_usd"] == pytest.approx(700 * 0.042 / 1e6)
+    assert j01[0]["componente"] == "juez"
     fila = _por_id(doc)["J01"]
     assert fila["outcome"] == juez.FAILED and (fila["llamadas"], fila["tokens_entrada"]) == (2, 1000)
     pagado = doc["resumen"]["consumo_pagado"]
@@ -597,7 +589,10 @@ def test_libro_con_linea_cortada_marca_incompleto(corrida):
     (corrida.parent / juez.LIBRO_CONSUMO).write_text('{"componente": "juez", "costo_usd": 0.1, "ok": true}\n{"comp',
                                                      encoding="utf-8")
     pagado = _juzgar(corrida, Evaluador(), cfg=juez.Config(pausa_s=0, max_llamadas=0))["resumen"]["consumo_pagado"]
-    assert pagado["lineas_ilegibles"] == 1 and pagado["costo_incompleto"] is True and pagado["llamadas"] == 1
+    assert pagado["lineas_ilegibles"] == 1 and pagado["llamadas"] == 1
+    # el informe lo marca incompleto por la línea ilegible
+    c, _ = informe._pagado(informe.consumo_juez({"resumen": {}}), None, 0, pagado, False, "jev-1.13.0")
+    assert c["motivos_incompleto"] == ["libro_ilegible"]
 
 
 def test_jev_invalida_expone_el_consumo():
@@ -640,10 +635,11 @@ def test_fallo_del_bot_es_incorrecta_sin_llamar(corrida):
 
 def test_csv_neutraliza_formulas():
     filas = [{"id": "=1+1", "tipo": "proyecto", "outcome": "JUZGADA", "motivo": "-cmd", "modelo": "@x",
-              "llamadas": 1, "costo_usd": -0.5}, {"id": "+A", "motivo": "normal"}]
+              "llamadas": 1, "tokens_entrada": -5}, {"id": "+A", "motivo": "normal"}]
     texto = juez.csv_juez(filas)
     assert "'=1+1" in texto and "'-cmd" in texto and "'@x" in texto and "'+A" in texto
-    assert ",normal," in texto and ",-0.5" in texto  # los números no se tocan
+    assert ",normal," in texto and ",-5," in texto  # los números no se tocan
+    assert "costo" not in texto.splitlines()[0]  # el CSV lleva tokens, no costo
 
 
 # ------------------------------------------------------------ reanudación con la huella de la respuesta
@@ -758,13 +754,12 @@ from evaluacion import informe  # noqa: E402  (solo para leer los campos que con
 
 
 def _comando(corrida):
-    return f"( . ~/colflux-eval/juez.env && .venv/bin/python -m evaluacion.juez --judge {corrida.parent} )"
+    return f".venv/bin/python -m evaluacion.juez --judge {corrida.parent}"
 
 
 def _jev_con_cliente(monkeypatch, cliente, por_criterio=False):
     """El EvaluadorJev real con un cliente doble: nunca se arma el SDK de TypeSafe."""
     monkeypatch.setenv("TYPESAFE_API_KEY", LLAVE)
-    monkeypatch.setattr(juez, "costo_usd", lambda m, e, s: (e * 0.042) / 1e6 if m == "jev-1.13.0" else None)
     monkeypatch.setattr(juez_jev, "TypeSafeClient", lambda **kw: pytest.fail("no debe armar el SDK real"))
     monkeypatch.setattr(juez, "EvaluadorJev",
                         lambda *a, **k: juez_jev.EvaluadorJev("jev-1.13.0", cliente=cliente, por_criterio=por_criterio))
@@ -803,7 +798,7 @@ def test_cliente_real_no_se_arma_con_llave_de_plantilla(monkeypatch):
 
 @pytest.mark.parametrize("error, codigo, causa, revisar", [
     (TypeSafeAuthenticationError(401, {"eco": "texto"}, httpx2.Headers(), "401"), 401, "llave inválida",
-     "Revisa TYPESAFE_API_KEY en ~/colflux-eval/juez.env"),
+     "Revisa TYPESAFE_API_KEY en el .env de la raíz del repositorio"),
     (TypeSafeAPIError(402, {}, httpx2.Headers(), "402"), 402, "sin crédito", "Recarga crédito en el panel de TypeSafe"),
     (TypeSafePermissionDeniedError(403, {}, httpx2.Headers(), "403"), 403, "sin permiso",
      "que la llave tenga permiso para el modelo «jev-1.13.0»"),
@@ -843,26 +838,26 @@ def test_llamada_que_pudo_cobrarse_queda_como_consumo_perdido(corrida, monkeypat
     assert len(perdida) == 1
     assert perdida[0] | {"fecha": None} == {
         "fecha": None, "componente": "juez", "proveedor": "typesafe", "modelo": "jev-1.13.0",
-        "modelo_devuelto": None, "pregunta": "J01", "tokens_entrada": 0, "tokens_salida": 0, "costo_usd": None,
+        "modelo_devuelto": None, "pregunta": "J01", "tokens_entrada": 0, "tokens_salida": 0,
         "ok": False, "causa": causa, "consumo_perdido": True}
     doc = json.loads((corrida.parent / "corrida.juez.json").read_text(encoding="utf-8"))
     fila = _por_id(doc)["J01"]
-    assert fila["outcome"] == juez.FAILED and fila["consumo_perdido"] is True and fila["costo_usd"] == 0.0
+    assert fila["outcome"] == juez.FAILED and fila["consumo_perdido"] is True
     consumo, pagado = doc["resumen"]["consumo"], doc["resumen"]["consumo_pagado"]
-    assert consumo["costo_incompleto"] is True and consumo["consumo_perdido"] == 1
-    assert pagado["consumo_perdido"] == 1 and pagado["costo_incompleto"] is False  # no falta precio
+    assert consumo["consumo_perdido"] == 1 and pagado["consumo_perdido"] == 1
     assert pagado["llamadas"] == 5 and pagado["llamadas_fallidas"] == 0
     assert "secreto" not in json.dumps(doc) and "texto enviado" not in (corrida.parent / juez.LIBRO_CONSUMO).read_text()
     assert "incompleto: no se conoce el consumo de 1 llamada que pudo cobrarse" in salida
     # El informe lee los mismos campos: el costo del juez queda incompleto por consumo perdido.
     assert informe.consumo_juez(doc)["motivos_incompleto"] == ["consumo_perdido"]
     assert informe.consumo_libro(_libro(corrida))["motivos_incompleto"] == ["consumo_perdido"]
-    pagado_informe, _ = informe._pagado(informe.consumo_juez(doc), None, 0, pagado, False)
+    pagado_informe, _ = informe._pagado(informe.consumo_juez(doc), None, 0, pagado, False, "jev-1.13.0")
     assert pagado_informe["motivos_incompleto"] == ["consumo_perdido"]
     # Al rejuzgarla bien, la fila vigente ya no está incompleta; lo pagado sigue sin conocerse.
     assert juez.main(["--judge", str(corrida), "--pausa", "0"]) == 0
     doc = json.loads((corrida.parent / "corrida.juez.json").read_text(encoding="utf-8"))
-    assert doc["resumen"]["consumo"]["costo_incompleto"] is False
+    assert doc["resumen"]["consumo"]["consumo_perdido"] == 0
+    assert informe.consumo_juez(doc)["motivos_incompleto"] == []
     assert doc["resumen"]["consumo_pagado"]["consumo_perdido"] == 1
     assert "no se conoce el consumo de 1 llamada" in capsys.readouterr().out
 
@@ -874,7 +869,7 @@ def test_rechazo_sin_cobro_no_es_consumo_perdido(corrida, monkeypatch, error):
     doc = _juzgar(corrida, None)
     assert _por_id(doc)["J01"]["outcome"] == juez.FAILED and not _por_id(doc)["J01"]["consumo_perdido"]
     assert not any(x["consumo_perdido"] for x in _libro(corrida))
-    assert doc["resumen"]["consumo"]["costo_incompleto"] is False
+    assert doc["resumen"]["consumo"]["consumo_perdido"] == 0
     assert doc["resumen"]["consumo_pagado"]["consumo_perdido"] == 0
 
 
@@ -884,8 +879,8 @@ def test_ctrl_c_a_mitad_de_la_llamada_deja_linea_de_consumo_perdido(corrida, mon
     _jev_con_cliente(monkeypatch, cliente, por_criterio=True)
     assert juez.main(["--judge", str(corrida), "--pausa", "0", "--por-criterio"]) == 130
     lineas = _libro(corrida)
-    assert [(x["pregunta"], x["ok"], x["consumo_perdido"], x["causa"], x["costo_usd"] is None) for x in lineas] == [
-        ("J01", True, False, None, False), ("J01", False, True, "interrumpida (Ctrl+C)", True)]
+    assert [(x["pregunta"], x["ok"], x["consumo_perdido"], x["causa"], x["tokens_entrada"]) for x in lineas] == [
+        ("J01", True, False, None, 700), ("J01", False, True, "interrumpida (Ctrl+C)", 0)]
     doc = json.loads((corrida.parent / "corrida.juez.json").read_text(encoding="utf-8"))
     assert "J01" not in _por_id(doc) and doc["resumen"]["fallidas"] == []  # queda sin juzgar, no FAILED
     assert doc["resumen"]["consumo_pagado"]["consumo_perdido"] == 1
@@ -918,21 +913,21 @@ def test_ayuda_sin_marcas_de_formato(capsys):
     ayuda = capsys.readouterr().out
     for marca in ("``", "**", ":func:", ":class:", ".. "):
         assert marca not in ayuda
-    assert "( . ~/colflux-eval/juez.env && .venv/bin/python -m evaluacion.juez" in ayuda
+    assert "    .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/<corrida>\n" in ayuda
+    assert "( ." not in ayuda and "~/" not in ayuda and "Variables (en el .env" in ayuda
     assert "401" in ayuda and "COMPLETAR" in ayuda
 
 
 # ------------------------------------------------------------ corrección final G1
 
-def _precio_jev(monkeypatch):
+def _llave_jev(monkeypatch):
     monkeypatch.setenv("TYPESAFE_API_KEY", LLAVE)
-    monkeypatch.setattr(juez, "costo_usd", lambda m, e, s: (e * 0.042) / 1e6 if m == "jev-1.13.0" else None)
 
 
 def test_cliente_de_typesafe_que_no_se_arma_es_error_de_arranque(corrida, monkeypatch, capsys):
     """G1-1: con una TYPESAFE_BASE_URL inválida el SDK no se deja armar. No hubo petición: código 2,
     ni filas FAILED ni líneas de consumo perdido, y el mensaje dice qué revisar."""
-    _precio_jev(monkeypatch)
+    _llave_jev(monkeypatch)
     monkeypatch.setenv("TYPESAFE_BASE_URL", "no-es-una-url")
     armados = []
 
@@ -946,13 +941,13 @@ def test_cliente_de_typesafe_que_no_se_arma_es_error_de_arranque(corrida, monkey
     assert armados == ["no-es-una-url"]  # una sola vez, antes de la primera pregunta
     assert err == ("No se pudo juzgar: no se pudo armar el cliente de TypeSafe (ValueError); no se hizo ninguna "
                    "llamada. Revisa TYPESAFE_BASE_URL (déjala vacía para usar la de TypeSafe) y TYPESAFE_API_KEY "
-                   f"en ~/colflux-eval/juez.env y repite el comando:\n    {_comando(corrida)}\n")
+                   f"en el .env de la raíz del repositorio y repite el comando:\n    {_comando(corrida)}\n")
     assert LLAVE not in err
     assert not list(corrida.parent.glob("corrida.juez.*")) and not (corrida.parent / juez.LIBRO_CONSUMO).exists()
 
 
 def test_cliente_de_typesafe_se_arma_una_sola_vez_para_todo_el_juicio(corrida, monkeypatch):
-    _precio_jev(monkeypatch)
+    _llave_jev(monkeypatch)
     cliente = Cliente(*[_ok() for _ in range(20)])
     armados = []
     monkeypatch.setattr(juez_jev, "TypeSafeClient", lambda **kw: armados.append(kw) or cliente)
@@ -971,13 +966,13 @@ def test_pagado_en_total_separa_cobradas_rechazadas_y_consumo_desconocido(corrid
             pagado["llamadas_consumo_desconocido"]) == (5, 4, 0, 1)
     linea = next(x for x in capsys.readouterr().out.splitlines() if "Pagado en total" in x)
     assert linea.startswith("  Pagado en total según consumo_juez.jsonl: 4 llamadas cobradas, "
-                            "1 con consumo desconocido, USD ")
+                            "1 con consumo desconocido, ") and "tokens de entrada" in linea and "USD" not in linea
     assert "(incompleto: no se conoce el consumo de 1 llamada que pudo cobrarse" in linea
     # Una cobrada con respuesta inválida y una rechazada sin cobro, con los términos del informe.
     texto = juez._llamadas_pagadas({**pagado, "llamadas_cobradas_sin_respuesta_valida": 1, "llamadas_rechazadas": 2})
     assert texto == "4 llamadas cobradas (1 sin respuesta válida), 2 rechazadas sin cobro, 1 con consumo desconocido"
     # El informe lee las mismas clases del resumen cuando no tiene el libro.
-    pagado_informe, _ = informe._pagado({"motivos_incompleto": []}, None, 0, pagado, False)
+    pagado_informe, _ = informe._pagado({"motivos_incompleto": []}, None, 0, pagado, False, "jev-1.13.0")
     assert (pagado_informe["llamadas_cobradas"], pagado_informe["llamadas_rechazadas"],
             pagado_informe["llamadas_consumo_desconocido"]) == (4, 0, 1)
 
@@ -985,3 +980,49 @@ def test_pagado_en_total_separa_cobradas_rechazadas_y_consumo_desconocido(corrid
 def test_pagado_en_total_de_un_resumen_viejo_sin_clases():
     texto = juez._llamadas_pagadas({"llamadas": 6, "llamadas_fallidas": 1, "consumo_perdido": 2})
     assert texto == "4 llamadas cobradas (1 sin respuesta válida), 2 con consumo desconocido"
+
+
+# ------------------------------------------------------------ llave y configuración desde el .env
+
+_LEER_CONFIG = """
+import os
+from pathlib import Path
+from evaluacion import juez
+cfg = juez.Config.desde_entorno()
+try:
+    juez._comprobar_listo(cfg, Path("evaluacion/resultados/r1"))
+except juez.ErrorJuez as exc:
+    print("ERROR", exc)
+else:
+    print(os.environ["TYPESAFE_API_KEY"], cfg.modelo_efectivo, cfg.pausa_s)
+"""
+
+
+def _juez_con_env(tmp_path, **extra):
+    """Arma la configuración del juez en un proceso aparte, con un .env de prueba (nunca el real):
+    cwd en un directorio temporal y EVAL_ARCHIVO_ENV apuntando a su .env. app.config también lee
+    ese .env (cwd) y no debe rechazar las variables del juez que no son suyas."""
+    import os
+    import subprocess
+    import sys
+    entorno = {k: v for k, v in os.environ.items()
+               if k not in ("TYPESAFE_API_KEY", "JUEZ_MODELO", "JUEZ_PAUSA_S", "PRECIOS_LLM", "PRECIOS_LLM_FECHA")}
+    entorno.update({"EVAL_ARCHIVO_ENV": str(tmp_path / ".env"), "PYTHONPATH": str(juez.REPO), **extra})
+    r = subprocess.run([sys.executable, "-c", _LEER_CONFIG], cwd=tmp_path, env=entorno,
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    return r.stdout.strip()
+
+
+def test_el_juez_toma_la_llave_del_env_y_el_entorno_manda(tmp_path):
+    (tmp_path / ".env").write_text(
+        "TYPESAFE_API_KEY=llave-del-archivo-de-prueba\nJUEZ_MODELO=jev-1.13.0\nJUEZ_PAUSA_S=0.25\n", encoding="utf-8")
+    # Del .env: llave, modelo y pausa; sin precios (no los pide)
+    assert _juez_con_env(tmp_path) == "llave-del-archivo-de-prueba jev-1.13.0 0.25"
+    # Lo que ya está en el entorno manda sobre el archivo
+    assert _juez_con_env(tmp_path, TYPESAFE_API_KEY="llave-del-entorno-de-prueba", JUEZ_PAUSA_S="2") == \
+        "llave-del-entorno-de-prueba jev-1.13.0 2.0"
+    # Sin .env (EVAL_ARCHIVO_ENV vacía) no hay llave: el mensaje manda al .env, sin subshell
+    salida = _juez_con_env(tmp_path, EVAL_ARCHIVO_ENV="")
+    assert salida.startswith("ERROR falta TYPESAFE_API_KEY. Pon la llave de TypeSafe en el .env de la raíz")
+    assert "( ." not in salida and "~/" not in salida

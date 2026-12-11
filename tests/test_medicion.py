@@ -115,7 +115,7 @@ def test_error_que_no_es_del_proveedor_queda_como_consumo_perdido():
     with pytest.raises(RuntimeError):
         medido.converse([], [])
     [llamada] = medido.tomar()
-    assert llamada.consumo_perdido and llamada.causa == "RuntimeError" and llamada.costo_usd is None
+    assert llamada.consumo_perdido and llamada.causa == "RuntimeError"
 
 
 def test_sin_cadena_de_proveedores_falla_en_vez_de_callar():
@@ -129,14 +129,14 @@ def test_sin_cadena_de_proveedores_falla_en_vez_de_callar():
     (openai.APIStatusError("x", response=httpx.Response(502, request=PETICION), body=None), "HTTP 502"),
 ])
 def test_sin_respuesta_a_tiempo_y_502_de_la_pasarela_son_consumo_perdido(origen, causa):
-    # Pudieron llegar al modelo y cobrarse: costo desconocido (no 0) y la llamada no cuenta como ok.
+    # Pudieron llegar al modelo y cobrarse: consumo desconocido (no 0) y la llamada no cuenta como ok.
     interno = FailoverProvider([Rechaza(_desde(origen))])
     medido = LLMMedido(interno)
     observar_rechazos(interno, medido)
     medido.converse([], [])
     [llamada] = medido.tomar()
     assert llamada.saturado and llamada.causa == causa and not llamada.fallo_bot
-    assert llamada.consumo_perdido and llamada.costo_usd is None
+    assert llamada.consumo_perdido
 
 
 def test_un_429_no_es_consumo_perdido():
@@ -145,7 +145,7 @@ def test_un_429_no_es_consumo_perdido():
     observar_rechazos(interno, medido)
     medido.converse([], [])
     [llamada] = medido.tomar()
-    assert not llamada.consumo_perdido and llamada.costo_usd == 0.0
+    assert not llamada.consumo_perdido
 
 
 def test_ctrl_c_durante_una_llamada_queda_anotado_antes_de_propagarse():
@@ -154,4 +154,4 @@ def test_ctrl_c_durante_una_llamada_queda_anotado_antes_de_propagarse():
     with pytest.raises(KeyboardInterrupt):
         medido.converse([], [])
     [llamada] = anotadas
-    assert llamada.consumo_perdido and llamada.causa == CAUSA_INTERRUMPIDA and llamada.costo_usd is None
+    assert llamada.consumo_perdido and llamada.causa == CAUSA_INTERRUMPIDA

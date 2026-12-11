@@ -132,48 +132,42 @@ def test_totales_del_bot_suman_todo_lo_que_corrio_y_los_turnos_previos():
     sel = seleccionar(banco)
     filas = [
         {"id": "P1", "tipo": "proyecto", "llamadas_llm": 2, "tokens_entrada": 100, "tokens_salida": 10,
-         "tokens_total": 110, "costo_usd": 0.5, "llamadas_llm_previas": 3, "tokens_entrada_previos": 50,
-         "tokens_salida_previos": 5, "costo_previo_usd": 0.25},
+         "tokens_total": 110, "llamadas_llm_previas": 3, "tokens_entrada_previos": 50,
+         "tokens_salida_previos": 5},
         {"id": "M08", "tipo": "datos", "provisional": True, "llamadas_llm": 1, "tokens_entrada": 7,
-         "tokens_salida": 3, "tokens_total": 10, "costo_usd": 0.125},
+         "tokens_salida": 3, "tokens_total": 10},
     ]
     t = resumen_corrida(banco, sel, filas)["totales_bot"]
     assert t == {"preguntas": 2, "llamadas_llm": 6, "llamadas_cobradas": 6, "llamadas_rechazadas": 0,
                  "llamadas_consumo_desconocido": 0, "tokens_entrada": 157, "tokens_salida": 18,
-                 "tokens_total": 175, "costo_usd": 0.875, "costo_incompleto": False,
-                 "consumo_perdido": [], "pagado": None,
-                 "turnos_previos": {"llamadas_llm": 3, "tokens_entrada": 50, "tokens_salida": 5, "costo_usd": 0.25}}
-    # sin precio en un turno previo o en una pregunta: incompleto
-    filas[0]["costo_previo_usd"] = None
-    assert resumen_corrida(banco, sel, filas)["totales_bot"]["costo_incompleto"]
-    filas[0]["costo_previo_usd"] = 0.0
-    filas[1]["costo_usd"] = None
-    assert resumen_corrida(banco, sel, filas)["totales_bot"]["costo_incompleto"]
+                 "tokens_total": 175, "consumo_perdido": [], "pagado": None,
+                 "turnos_previos": {"llamadas_llm": 3, "tokens_entrada": 50, "tokens_salida": 5}}
+    # la corrida guarda solo tokens: el costo lo calcula el informe
+    assert not any("costo" in k for k in t)
 
 
-def test_consumo_perdido_va_aparte_de_la_falta_de_precio_y_pagado_sale_del_libro():
+def test_consumo_perdido_va_aparte_y_pagado_sale_del_libro_con_tokens_por_modelo():
     banco = b()
     sel = seleccionar(banco)
     filas = [{"id": "P1", "tipo": "proyecto", "error": "RuntimeError: x", "llamadas_llm": 1, "tokens_entrada": 10,
-              "tokens_salida": 2, "tokens_total": 12, "costo_usd": 0.5, "consumo_perdido": True}]
+              "tokens_salida": 2, "tokens_total": 12, "consumo_perdido": True}]
     libro = [
-        {"pregunta": "P1", "intento": 1, "tokens_entrada": 10, "tokens_salida": 2, "costo_usd": 0.5, "ok": True},
-        {"pregunta": "P1", "intento": 1, "tokens_entrada": 0, "tokens_salida": 0, "costo_usd": None, "ok": False,
+        {"pregunta": "P1", "intento": 1, "modelo": "gpt-oss-120b", "tokens_entrada": 10, "tokens_salida": 2,
+         "ok": True},
+        {"pregunta": "P1", "intento": 1, "tokens_entrada": 0, "tokens_salida": 0, "ok": False,
          "consumo_perdido": True},
         # un intento descartado (--repetir-saturadas) que se pagó igual
-        {"pregunta": "W1", "intento": 1, "tokens_entrada": 40, "tokens_salida": 4, "costo_usd": 0.25, "ok": True},
-        {"pregunta": "W1", "intento": 1, "tokens_entrada": 0, "tokens_salida": 0, "costo_usd": 0.0, "ok": False,
-         "causa": "HTTP 429"},
+        {"pregunta": "W1", "intento": 1, "modelo": "gpt-oss-120b", "tokens_entrada": 40, "tokens_salida": 4,
+         "ok": True},
+        {"pregunta": "W1", "intento": 1, "tokens_entrada": 0, "tokens_salida": 0, "ok": False, "causa": "HTTP 429"},
     ]
     t = resumen_corrida(banco, sel, filas, libro)["totales_bot"]
-    assert t["costo_incompleto"] is False and t["consumo_perdido"] == ["P1"]
+    assert t["consumo_perdido"] == ["P1"]
     # llamadas = todos los intentos; pagadas = solo las cobradas (las que cuadran con los tokens)
     assert t["pagado"] == {"fuente": "consumo_bot.jsonl", "llamadas": 4, "llamadas_cobradas": 2,
                            "llamadas_rechazadas": 1, "llamadas_consumo_desconocido": 1,
-                           "tokens_entrada": 50, "tokens_salida": 6, "tokens_total": 56, "costo_usd": 0.75,
-                           "costo_incompleto": False, "consumo_perdido": 1}
-    libro.append({"pregunta": "W1", "tokens_entrada": 5, "tokens_salida": 1, "costo_usd": None, "ok": True})
-    assert resumen_corrida(banco, sel, filas, libro)["totales_bot"]["pagado"]["costo_incompleto"] is True
+                           "tokens_entrada": 50, "tokens_salida": 6, "tokens_total": 56,
+                           "por_modelo": {"gpt-oss-120b": [50, 6]}, "consumo_perdido": 1}
 
 
 def test_fallo_bot_cuenta_como_incorrecta_y_no_como_saturado():
@@ -208,13 +202,13 @@ def test_preguntas_csv_protege_las_celdas_que_parecen_formulas():
     from evaluacion.esquema import csv_preguntas
     filas = [{"id": "P1", "tipo": "proyecto", "respuesta": "=HYPERLINK(\"http://x\")", "texto_enviado": "+1+1",
               "herramientas_usadas": ["-x", "y"], "fallo_bot": "@SUM(A1)", "causa_saturado": "\tHTTP 429",
-              "error": "\rboom", "costo_usd": -0.5, "tokens_total": 12, "falta_insumo": "normal"}]
+              "error": "\rboom", "tokens_entrada": -5, "tokens_total": 12, "falta_insumo": "normal"}]
     [leida] = list(csv.DictReader(io.StringIO(csv_preguntas(filas))))
     assert leida["respuesta"] == "'=HYPERLINK(\"http://x\")" and leida["texto_enviado"] == "'+1+1"
     assert leida["herramientas_usadas"] == "'-x; y" and leida["fallo_bot"] == "'@SUM(A1)"
     assert leida["causa_saturado"] == "'\tHTTP 429" and leida["error"] == "'\rboom"
     # los números y el texto normal no cambian
-    assert leida["costo_usd"] == "-0.5" and leida["tokens_total"] == "12" and leida["falta_insumo"] == "normal"
+    assert leida["tokens_entrada"] == "-5" and leida["tokens_total"] == "12" and leida["falta_insumo"] == "normal"
 
 
 def test_libro_separa_cobradas_rechazadas_sin_cobro_y_consumo_desconocido():
@@ -228,10 +222,10 @@ def test_libro_separa_cobradas_rechazadas_sin_cobro_y_consumo_desconocido():
     with tempfile.TemporaryDirectory() as tmp:
         libro = LibroConsumo(Path(tmp) / "consumo_bot.jsonl", corrida="x")
         libro.anotar(LlamadaLLM(proveedor="cerebras", modelo="m", tokens_entrada=100, tokens_salida=20,
-                                costo_usd=0.001))
-        libro.anotar(LlamadaLLM(saturado=True, costo_usd=0.0, causa="HTTP 429"))
-        libro.anotar(LlamadaLLM(saturado=True, costo_usd=0.0, causa="HTTP 400", fallo_bot=True))
-        libro.anotar(LlamadaLLM(saturado=True, costo_usd=None, causa="sin respuesta a tiempo", consumo_perdido=True))
+                                ))
+        libro.anotar(LlamadaLLM(saturado=True, causa="HTTP 429"))
+        libro.anotar(LlamadaLLM(saturado=True, causa="HTTP 400", fallo_bot=True))
+        libro.anotar(LlamadaLLM(saturado=True, causa="sin respuesta a tiempo", consumo_perdido=True))
         libro.anotar(LlamadaLLM(consumo_perdido=True, causa="RuntimeError"))
         lineas = leer_libro(libro.ruta)
     assert [x["cobro"] for x in lineas] == [COBRO_COBRADA, COBRO_RECHAZADA, COBRO_RECHAZADA, COBRO_DESCONOCIDO,
@@ -241,8 +235,9 @@ def test_libro_separa_cobradas_rechazadas_sin_cobro_y_consumo_desconocido():
     assert (t["llamadas"], t["llamadas_cobradas"], t["llamadas_rechazadas"], t["llamadas_consumo_desconocido"]) \
         == (5, 1, 2, 2)
     assert t["llamadas_cobradas"] + t["llamadas_rechazadas"] + t["llamadas_consumo_desconocido"] == t["llamadas"]
-    assert t["tokens_entrada"] == 100 and t["tokens_salida"] == 20 and t["costo_usd"] == 0.001
-    assert t["consumo_perdido"] == 2 and not t["costo_incompleto"]
+    assert t["tokens_entrada"] == 100 and t["tokens_salida"] == 20 and t["por_modelo"] == {"m": [100, 20]}
+    assert t["consumo_perdido"] == 2 and not any("costo" in k for k in t)
+    assert not any("costo" in x for x in lineas)  # el libro guarda solo tokens
     # un libro sin el campo «cobro» (anterior, o el del juez): se deduce; una llamada que el juez
     # anota con ok False pero con tokens se cobró
     viejas = [{k: v for k, v in x.items() if k != "cobro"} for x in lineas]

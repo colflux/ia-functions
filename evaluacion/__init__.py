@@ -1,104 +1,58 @@
 """Banco de evaluación del asistente: cargador, chequeos automáticos y formato de resultados.
 
-Al importar el paquete (antes de que cualquier módulo importe app.config) se valida PRECIOS_LLM,
-si está definida: con un valor que no es JSON (p. ej. «COMPLETAR» de la plantilla) la
-configuración de la app fallaría con una traza larga. En su lugar se explica qué corregir y se
-sale con código 2. Sin la variable no hace nada.
+Al importar el paquete (antes de que cualquier módulo importe app.config) se carga el ``.env`` de
+la raíz del repositorio, el mismo de producción (``docker-compose.yml`` con ``env_file: .env`` y
+``app/config.py`` con ``env_file = ".env"``): las llaves de la evaluación (bloque «Evaluación» de
+``.env.example``) viven ahí. Solo se agregan las variables que el entorno no trae: el entorno real
+manda sobre el archivo (como en pydantic-settings y en compose). Sin el archivo no hace nada (p. ej.
+dentro del contenedor, donde compose ya pasó el ``.env`` como ``env_file``). ``EVAL_ARCHIVO_ENV``
+cambia el archivo; vacía, no se carga ninguno (las pruebas la dejan vacía para no leer nunca el
+``.env`` real).
 
-El mensaje depende de quién corre: el juez (``python -m evaluacion.juez``) carga
-~/colflux-eval/juez.env, con el precio de JEV; los demás módulos, ~/colflux-eval/eval.env, con
-el precio del modelo del bot. Si no se puede saber qué módulo corre, menciona ambos.
+Los precios no se piden aquí ni en la corrida ni en el juez: se ponen en el informe.
 """
 
 from __future__ import annotations
 
-import json
 import os
-import sys
 from pathlib import Path
+from typing import MutableMapping
 
-VARIABLE_PRECIOS = "PRECIOS_LLM"
-MODULO_JUEZ = "evaluacion.juez"
-_INICIO = "No se pudo empezar: PRECIOS_LLM no es un JSON válido (¿quedó «COMPLETAR»?)."
-_EJEMPLO_BOT = "PRECIOS_LLM='{\"gpt-oss-120b\": [0.35, 0.75]}'"
-_EJEMPLO_JUEZ = "PRECIOS_LLM='{\"jev-1.13.0\": [<precio de entrada>, 0]}'"
-_UNIDAD = "USD por millón de tokens, [entrada, salida], con punto decimal"
-MENSAJE_PRECIOS_BOT = (f"{_INICIO} Ejemplo: {_EJEMPLO_BOT} ({_UNIDAD}). Corrige ~/colflux-eval/eval.env.")
-MENSAJE_PRECIOS_JUEZ = (f"{_INICIO} Forma: {_EJEMPLO_JUEZ} ({_UNIDAD}; la salida de JEV va en 0). "
-                        "Corrige ~/colflux-eval/juez.env.")
-MENSAJE_PRECIOS = (f"{_INICIO} Para el bot: {_EJEMPLO_BOT} en ~/colflux-eval/eval.env. Para el juez: "
-                   f"{_EJEMPLO_JUEZ} en ~/colflux-eval/juez.env ({_UNIDAD}; la salida de JEV va en 0). "
-                   "Corrige el archivo que cargaste.")
+# python-dotenv: dependencia de pydantic-settings (requirements.txt), el mismo lector de .env de app/config.py.
+from dotenv import dotenv_values
 
-# Opciones del intérprete que llevan su valor en el elemento siguiente (p. ej. «-W ignore»).
-_OPCIONES_CON_VALOR = frozenset({"-W", "-X", "-Q"})
+RAIZ_REPO = Path(__file__).resolve().parent.parent
+ARCHIVO_ENV = RAIZ_REPO / ".env"
+VARIABLE_ARCHIVO_ENV = "EVAL_ARCHIVO_ENV"
+# Guardias que solo valen si vienen del entorno (compose de la evaluación o la línea de comandos),
+# nunca del archivo: el .env es el mismo del stack local y de producción, y una
+# EVAL_BASE_DESECHABLE=1 pegada ahí daría por desechable la base de ese .env.
+SOLO_DEL_ENTORNO = frozenset({"EVAL_BASE_DESECHABLE", VARIABLE_ARCHIVO_ENV})
 
 
-def _es_numero(valor: object) -> bool:
-    return isinstance(valor, (int, float)) and not isinstance(valor, bool) and valor >= 0
-
-
-def precios_validos(valor: str) -> bool:
-    """El texto de PRECIOS_LLM tiene la forma ``{"modelo": [entrada, salida]}`` (USD por millón de
-    tokens, números no negativos)."""
-    try:
-        datos = json.loads(valor)
-    except ValueError:
-        return False
-    return isinstance(datos, dict) and all(
-        isinstance(modelo, str) and modelo.strip() and isinstance(par, list) and len(par) == 2
-        and all(_es_numero(x) for x in par)
-        for modelo, par in datos.items()
-    )
-
-
-def modulo_en_ejecucion(orig_argv: list[str] | None = None, argv: list[str] | None = None) -> str | None:
-    """El módulo que corre (p. ej. «evaluacion.juez»), o None si no se puede saber.
-
-    Este paquete se importa mientras Python todavía busca el módulo de ``-m`` (``sys.argv[0]``
-    vale «-m» en ese momento y ``__main__`` aún no es el módulo), así que se lee la línea de
-    comandos original (``sys.orig_argv``). Con un archivo («python evaluacion/juez.py») se
-    deduce de su ruta; con ``-c``, la consola o pytest no se sabe."""
-    orig = list(getattr(sys, "orig_argv", None) or []) if orig_argv is None else list(orig_argv)
-    argv = list(sys.argv) if argv is None else list(argv)
-    i = 1
-    while i < len(orig):
-        a = orig[i]
-        if a == "-m":
-            return orig[i + 1] if i + 1 < len(orig) else None
-        if a.startswith("-m") and not a.startswith("--"):
-            return a[2:] or None
-        if a == "-c" or a == "-" or not a.startswith("-"):
-            break
-        i += 2 if a in _OPCIONES_CON_VALOR else 1
-    script = argv[0] if argv else ""
-    if script and script not in ("-c", "-m", "-") and script.endswith(".py"):
-        ruta = Path(script)
-        if ruta.parent.name == "evaluacion":
-            return f"evaluacion.{ruta.stem}"
-    return None
-
-
-def mensaje_precios(modulo: str | None) -> str:
-    """El mensaje para PRECIOS_LLM inválida según quién corre: el juez (juez.env, ejemplo de JEV),
-    otro módulo de la evaluación (eval.env, ejemplo del bot) o, si no se sabe, ambos."""
-    if modulo == MODULO_JUEZ:
-        return MENSAJE_PRECIOS_JUEZ
-    if modulo and modulo.startswith("evaluacion.") and modulo != "evaluacion.__main__":
-        return MENSAJE_PRECIOS_BOT
-    return MENSAJE_PRECIOS
-
-
-def validar_precios_del_entorno(entorno: dict[str, str] | None = None, modulo: str | None = None) -> str | None:
-    """El mensaje de error si PRECIOS_LLM está definida y no sirve; None si sirve o no está.
-    ``modulo``: quién corre (ver ``mensaje_precios``)."""
+def ruta_env(entorno: MutableMapping[str, str] | None = None) -> Path | None:
+    """El ``.env`` que se carga: el de ``EVAL_ARCHIVO_ENV`` si está definida (None si vacía) o el de
+    la raíz del repositorio."""
     entorno = os.environ if entorno is None else entorno
-    if VARIABLE_PRECIOS not in entorno:
-        return None
-    return None if precios_validos(entorno[VARIABLE_PRECIOS]) else mensaje_precios(modulo)
+    if VARIABLE_ARCHIVO_ENV in entorno:
+        valor = entorno[VARIABLE_ARCHIVO_ENV].strip()
+        return Path(valor) if valor else None
+    return ARCHIVO_ENV
 
 
-_error_precios = validar_precios_del_entorno(modulo=modulo_en_ejecucion())
-if _error_precios:
-    print(_error_precios, file=sys.stderr)
-    raise SystemExit(2)
+def cargar_env(ruta: Path | None, entorno: MutableMapping[str, str] | None = None) -> list[str]:
+    """Agrega al entorno las variables del ``.env`` que el entorno no trae (el entorno manda) y
+    devuelve sus nombres. Sin archivo, no hace nada. Las de ``SOLO_DEL_ENTORNO`` nunca se toman
+    del archivo."""
+    entorno = os.environ if entorno is None else entorno
+    if ruta is None or not ruta.is_file():
+        return []
+    cargadas = []
+    for nombre, valor in dotenv_values(ruta, interpolate=False).items():
+        if valor is not None and nombre not in entorno and nombre not in SOLO_DEL_ENTORNO:
+            entorno[nombre] = valor
+            cargadas.append(nombre)
+    return cargadas
+
+
+cargar_env(ruta_env())
