@@ -61,6 +61,15 @@ Cómo agregar o cambiar preguntas
 
 Al escribir o revisar preguntas
 -------------------------------
+- El banco mide al bot contra lo que entregan la API y sus herramientas, no contra decisiones de
+  producto que no son del frente de IA (decisión de Juan, 2026-12-11). Si una herramienta oculta,
+  recorta o no expone algo (p. ej. listar_sitios no ofrece los lugares sin mediciones;
+  consultar_mediciones no da la condición de luz), la esperada no lo exige: exige que el bot use
+  bien lo que recibe y no invente lo que no recibe. Cada pregunta así lleva un comentario con la
+  decisión que respeta (archivo y función) y la fecha; lo que haya que discutir se socializa con
+  el equipo (nota «Banco y decisiones de producto» del vault). Excepción: cuando hay una regla de
+  negocio decidida (p. ej. solo con sesión se descarga, S02), la esperada sigue la regla y el
+  código que la incumple es un hallazgo del producto.
 - valores_esperados: números sin separador de miles (1234, no «1.234» ni «1,234»), y los
   decimales como número YAML con punto (421.5). Ojo: en YAML 12.000 es 12,0, no doce mil. Un
   esperado de 100 o más con decimales también acepta el entero redondeado (1234.56 ↔ «1.235»).

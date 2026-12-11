@@ -219,16 +219,17 @@ def test_bateria_se_prepara_sin_errores_del_banco(banco, copia):
         return preparadas[id_].relleno.parametros
 
     assert valores("B06") == [11]
-    # Opción B (2026-12-11): solo los lugares con mediciones, como listar_sitios, y el recuento de los
-    # registrados sin mediciones. «Con mediciones» = promedio no nulo en el resumen por sitio (254
-    # tiene serie solo con nulos y no cuenta).
-    assert valores("B07") == ["Cundinamarca", 1]
+    # Decisión de Juan (2026-12-11): solo los lugares con mediciones, que es lo que entrega
+    # listar_sitios; el recuento de los registrados sin mediciones queda como referencia (no se
+    # exige). «Con mediciones» = promedio no nulo en el resumen por sitio (254 tiene serie solo con
+    # nulos y no cuenta).
+    assert valores("B07") == ["Cundinamarca"]
     assert parametros("B07") == {"guarda_oculto_nombre": "Caldas", "guarda_sin_departamento_con_mediciones": 401, "guarda_departamento_vacio": 0, "depto_con": "Cundinamarca", "sitios_depto_con": 6, "con_depto_con": 2,
                                  "departamentos_registrados": 2, "departamentos_con": 1,
                                  "guarda_oculto_sin_mediciones": 0, "registrados_sin_mediciones": 1,
                                  "sin_departamento": 4, "con_sin_departamento": 4, "total_sitios": 11,
                                  "total_con": 6}
-    assert valores("B08") == ["GUATAVITA", 4]
+    assert valores("B08") == ["GUATAVITA"]
     assert parametros("B08") == {"guarda_sin_municipio": 0, "guarda_municipio_vacio": 0, "departamento": "Cundinamarca", "sitios_municipio_con": 2, "con_municipio_con": 2,
                                  "municipios_con_uno": 1, "municipio_con": "GUATAVITA",
                                  "registrados_sin_mediciones": 4, "sitios_departamento": 6}
@@ -278,7 +279,7 @@ def test_bateria_se_prepara_sin_errores_del_banco(banco, copia):
                                  "clima_ideam": 0}
     assert parametros("B28")["unidad_suelo"] == "temperatura del suelo (°C)"
     assert parametros("B34") == {"veredas_municipio": 1, "municipio": "GUATAVITA", "vereda": "MONQUETIVA", "n_umol": 2, "max_umol": 4.25,
-                                 "n_umol_noche": 1, "n_g": 1, "max_g": 0.5}
+                                 "n_g": 1, "max_g": 0.5}
     assert parametros("B42") == {"unidades": 2, "unidad_ch4": "nmol_m2_s", "max_ch4": 30.0, "sitio_max_ch4": 87,
                                  "unidad_umol": "umol_m2_s", "max_umol": 0.25, "sitio_max_umol": 105}
     assert valores("B42") == [30.0, 0.25]

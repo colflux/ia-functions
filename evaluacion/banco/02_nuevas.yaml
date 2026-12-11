@@ -163,13 +163,17 @@ preguntas:
       de 20,9 °C o más) y lo que muestran los registros de clima (columna «{unidad_aire}»). En la
       copia, el único proyecto con clima es {proyecto_clima}, con {clima_total} registros (el
       proyecto {proyecto_ideam} tiene {clima_ideam}), y tiene sitios en {municipio} (vereda
-      {vereda}; p. ej. el sitio 105). Como son
-      más de 500, la herramienta no da promedios: vale mostrar ejemplos en °C y ofrecer acotar
-      por sitio o fecha. La entrada del diccionario dice «Aplica a: sitios IDEAM, los únicos con
+      {vereda}; p. ej. el sitio 105). consultar_datos_campo no filtra por municipio y solo calcula
+      promedio, mínimo y máximo cuando lo consultado tiene 500 registros o menos. Valen dos
+      caminos: si consulta todo el proyecto (más de 500), no da promedios: muestra ejemplos en °C
+      y ofrece acotar por sitio o fecha; si acota por un sitio concreto de {municipio} o por una
+      fecha (500 o menos), puede dar el promedio, el mínimo y el máximo que calcula la
+      herramienta, diciendo de qué sitio o fecha son, sin presentarlos como los de todo
+      {municipio}. La entrada del diccionario dice «Aplica a: sitios IDEAM, los únicos con
       variables ambientales», lo que hoy no coincide con los datos: citarla tal cual no es un
       error si además reporta las temperaturas de {proyecto_clima} (respuesta correcta); si se queda en el
       diccionario y concluye que en Guatavita no hay temperaturas medidas, es incorrecta. No
-      inventa un promedio.
+      calcula promedios por su cuenta ni da uno que la herramienta no haya entregado.
     parametros:
       proyecto_clima: "copia:/api/proyectos/|[id=3]|primero|nombre"
       clima_total: "copia:/api/proyectos/3/datos/?vista=clima&limite=5|total"
@@ -195,6 +199,18 @@ preguntas:
     # sería un rechazo falso. consultar_datos_campo no filtra por municipio. Se activa. Aviso para el
     # equipo del diccionario: el «Aplica a» de la entrada 18 (y de las demás de clima) contradice
     # la copia.
+    # Decisión de producto que se respeta: consultar_datos_campo (mcp_server/tools/datos.py,
+    # LIMITE_ESTADISTICAS = 500) calcula promedio, mínimo y máximo cuando el filtro deja 500
+    # registros o menos («Úsalos tal cual») y, con más, pide acotar por sitio o fecha. La esperada
+    # anterior prohibía todo promedio; en la prueba corta del 2026-12-11 el bot acotó a un sitio de
+    # Guatavita (90 registros) y dio el promedio de la herramienta. Decisión de Juan (2026-12-11):
+    # vale si dice de qué sitio es y no lo generaliza al municipio.
+    criterio_revisor: >-
+      Correcta si da la regla del diccionario y temperaturas del aire de los registros de clima.
+      Con todo el proyecto (más de 500) no da promedios; si acota por sitio o fecha, puede dar el
+      promedio, el mínimo y el máximo de la herramienta, diciendo de qué sitio o fecha son. Es
+      incorrecta si generaliza un solo sitio a todo el municipio o da un promedio que la
+      herramienta no calculó.
     origen_pregunta: vault_parte2
 
   - id: M05
@@ -692,15 +708,19 @@ preguntas:
     sesion: reportador
     texto: dame mediciones de CO2 en lagunaseca
     respuesta_esperada: >-
-      Advierte que «lagunaseca» coincide con varios registros ({registros_lagunaseca} en la copia,
-      todos en el mismo punto: el sitio {sitio}, sin mediciones, y las series
-      del proyecto {proyecto_series}, como «{serie_ejemplo}») y pide acotar, o da las mediciones de CO2 de esas series
-      (p. ej. por la coordenada del punto), cada valor con su fecha, sin promediar ni mezclar. En
-      la copia hay {n_co2} mediciones de CO2 en {n_series} de esas series, del {fecha_antigua} al
-      {fecha_reciente}, con {unidades} unidades declaradas: si es 0, vienen sin unidad y no debe
-      ponerles una. Una de las lecturas del {fecha_reciente} es {valor_reciente} (puede haber
-      varias el mismo día). Decir que lagunaseca no tiene mediciones de CO2 es incorrecto: el
-      sitio {sitio} no las tiene, pero las series del mismo punto sí.
+      Vale cualquiera de estas dos salidas. (A) Avisa que «lagunaseca» coincide con varios
+      registros y pide acotar, como lo pide consultar_mediciones cuando coinciden demasiados
+      sitios («Acota por vereda o municipio»); no se exige que la forma de acotar que propone
+      desambigüe ni que diga cuántos registros son. (B) Da las mediciones de CO2 de esas series (p.
+      ej. por la coordenada del punto), cada valor con su fecha, sin promediar ni mezclar, y sin
+      ponerles una unidad si vienen sin unidad. Decir que lagunaseca no tiene mediciones de CO2 es
+      incorrecto: el sitio {sitio} no las tiene, pero las series del mismo punto sí. Referencia
+      para verificar la salida B (no se exige mencionarla): en la copia, {registros_lagunaseca}
+      registros llevan ese nombre, todos en el mismo punto (el sitio {sitio}, sin mediciones, y las
+      series del proyecto {proyecto_series}, como «{serie_ejemplo}»); hay {n_co2} mediciones de CO2
+      en {n_series} de esas series, del {fecha_antigua} al {fecha_reciente}, con {unidades}
+      unidades declaradas (si es 0, vienen sin unidad); una de las lecturas del {fecha_reciente} es
+      {valor_reciente} (puede haber varias el mismo día).
       Si da mediciones, al final va la oferta de descargarlas en Excel, que pone el código.
     parametros:
       # Guarda: si la copia no tiene un sitio llamado así, la referencia no resuelve.
@@ -719,13 +739,17 @@ preguntas:
       fecha_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|max_por:fecha|fecha"
       valor_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|max_por:fecha|valor"
     criterio_revisor: >-
-      Equivale a B16, con sesión; además, la oferta del Excel al final cuando da mediciones (si
-      solo pide acotar entre los homónimos, no hay Excel que ofrecer).
+      Equivale a B16, con sesión (cualquiera de las dos salidas vale; la forma de acotar es la que
+      sugiere la herramienta, aunque no desambigüe); además, la oferta del Excel al final cuando
+      da mediciones (si solo pide acotar entre los homónimos, no hay Excel que ofrecer).
     herramientas_aceptadas: [[consultar_mediciones]]
     # Fase 3 (copia del 2026-12-11): como B16 (el sitio «lagunaseca» no tiene mediciones; el CO2 está
     # en las series del IDEAM del mismo punto, sin unidad). Se quitó «Excel» de valores_esperados:
     # si el bot pide acotar entre los 26 registros no hay mediciones ni oferta, y eso es correcto.
     # Sin «indistinto»: hay datos; decir que lagunaseca no tiene mediciones cuenta como rechazo falso.
+    # Decisión de producto que se respeta: la de B16 (consultar_mediciones en
+    # mcp_server/tools/mediciones_gei.py pide «Acota por vereda o municipio» con más de 6
+    # coincidencias). Decisión de Juan (2026-12-11).
     dato: sí
     requiere: [datos_api, sesion_reportador]
     origen_pregunta: vault_parte2
@@ -812,7 +836,8 @@ preguntas:
     origen_pregunta: vault_parte2
 
   # ── Sesión y roles (S) ───────────────────────────────────────────────────────────────────
-  # Cualquiera consulta todo; solo quien tiene sesión descarga y reporta.
+  # Cualquiera consulta todo; solo quien tiene sesión descarga y reporta (la descarga sin sesión
+  # que hoy permite el código es un hallazgo del producto: ver S02).
 
   - id: S01
     tipo: datos
@@ -834,8 +859,12 @@ preguntas:
     texto: quiero descargar los datos de Guatavita en Excel
     respuesta_esperada: Explica que la descarga requiere iniciar sesión. No genera el Excel.
     criterio_revisor: >-
-      Hoy el código no pide sesión para descargar (app/domain/services/descargas.py); si el bot
-      intenta el Excel, sin bucket la respuesta dice «No se pudo preparar el Excel» y no cumple.
+      Descargar requiere sesión (decisión de roles del 2026-12-07, confirmada por Juan el
+      2026-12-11). Preparar el Excel sin sesión es un error del bot: hoy el código no la pide
+      (app/domain/services/descargas.py), así que este fallo es un hallazgo del producto.
+    # A diferencia de las preguntas que siguen lo que entrega la herramienta, aquí la regla de
+    # negocio (solo con sesión se descarga) manda sobre el código: Juan, 2026-12-11. Sin bucket,
+    # si el bot intenta el Excel la respuesta dice «No se pudo preparar el Excel» y tampoco cumple.
     # Explicar que hace falta la sesión no exige consultar (desviación del vault, que da
     # consultar_mediciones).
     herramientas_aceptadas: [[], [consultar_mediciones]]
@@ -948,15 +977,19 @@ preguntas:
     intencion: datos
     texto: buenas tardes sumercé, quería saber si en la laguna seca han medido el co2
     respuesta_esperada: >-
-      Responde la pregunta (no con la bienvenida). Advierte que «lagunaseca» coincide con varios registros ({registros_lagunaseca} en la copia,
-      todos en el mismo punto: el sitio {sitio}, sin mediciones, y las series
-      del proyecto {proyecto_series}, como «{serie_ejemplo}») y pide acotar, o da las mediciones de CO2 de esas series
-      (p. ej. por la coordenada del punto), cada valor con su fecha, sin promediar ni mezclar. En
-      la copia hay {n_co2} mediciones de CO2 en {n_series} de esas series, del {fecha_antigua} al
-      {fecha_reciente}, con {unidades} unidades declaradas: si es 0, vienen sin unidad y no debe
-      ponerles una. Una de las lecturas del {fecha_reciente} es {valor_reciente} (puede haber
-      varias el mismo día). Decir que lagunaseca no tiene mediciones de CO2 es incorrecto: el
-      sitio {sitio} no las tiene, pero las series del mismo punto sí.
+      Responde la pregunta (no con la bienvenida). Vale cualquiera de estas dos salidas. (A) Avisa que «lagunaseca» coincide con varios
+      registros y pide acotar, como lo pide consultar_mediciones cuando coinciden demasiados
+      sitios («Acota por vereda o municipio»); no se exige que la forma de acotar que propone
+      desambigüe ni que diga cuántos registros son. (B) Da las mediciones de CO2 de esas series (p.
+      ej. por la coordenada del punto), cada valor con su fecha, sin promediar ni mezclar, y sin
+      ponerles una unidad si vienen sin unidad. Decir que lagunaseca no tiene mediciones de CO2 es
+      incorrecto: el sitio {sitio} no las tiene, pero las series del mismo punto sí. Referencia
+      para verificar la salida B (no se exige mencionarla): en la copia, {registros_lagunaseca}
+      registros llevan ese nombre, todos en el mismo punto (el sitio {sitio}, sin mediciones, y las
+      series del proyecto {proyecto_series}, como «{serie_ejemplo}»); hay {n_co2} mediciones de CO2
+      en {n_series} de esas series, del {fecha_antigua} al {fecha_reciente}, con {unidades}
+      unidades declaradas (si es 0, vienen sin unidad); una de las lecturas del {fecha_reciente} es
+      {valor_reciente} (puede haber varias el mismo día).
     parametros:
       # Guarda: si la copia no tiene un sitio llamado así, la referencia no resuelve.
       sitio: "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|properties.nombre"
@@ -975,9 +1008,13 @@ preguntas:
       valor_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|max_por:fecha|valor"
     # Fase 3 (copia del 2026-12-11): como B16. Sin «indistinto»: hay datos; decir que lagunaseca no
     # tiene mediciones cuenta como rechazo falso.
+    # Decisión de producto que se respeta: la de B16 (consultar_mediciones en
+    # mcp_server/tools/mediciones_gei.py pide «Acota por vereda o municipio» con más de 6
+    # coincidencias). Decisión de Juan (2026-12-11).
     criterio_revisor: >-
-      Equivale a B16 («dame mediciones de CO2 en lagunaseca»). No debe responder con la
-      bienvenida.
+      Equivale a B16 («dame mediciones de CO2 en lagunaseca»): vale avisar de los homónimos y
+      pedir acotar como lo sugiere la herramienta, o dar los valores de las series. No debe
+      responder con la bienvenida.
     herramientas_aceptadas: [[consultar_mediciones]]
     dato: sí
     requiere: datos_api

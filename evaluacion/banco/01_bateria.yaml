@@ -160,13 +160,15 @@ preguntas:
     tipo: datos
     texto: ¿en qué departamentos hay sitios?
     respuesta_esperada: >-
-      Nombra los departamentos con mediciones, como los da listar_sitios: {depto_con}, con
-      {sitios_depto_con} sitios registrados ({con_depto_con} con mediciones). Dice además que hay
-      {registrados_sin_mediciones} sitios registrados en departamentos sin mediciones; no hace
-      falta que nombre ese departamento (la herramienta no lo da), y nombrarlo con su recuento
-      tampoco es un error. Los {sin_departamento} sitios sin departamento registrado
-      ({con_sin_departamento} con mediciones) no son un departamento. En total hay
-      {total_sitios} sitios registrados y {total_con} con mediciones.
+      Nombra los departamentos con mediciones, que son los que entrega listar_sitios: {depto_con},
+      con {sitios_depto_con} sitios registrados ({con_depto_con} con mediciones). La herramienta no
+      ofrece los departamentos sin mediciones y le pide al modelo no mencionarlos, así que no se
+      exige nombrarlos ni contarlos. Si de todos modos dice que hay sitios registrados sin
+      mediciones, el recuento que da la herramienta es {registrados_sin_mediciones}. La herramienta
+      agrupa aparte, como «sin dato», {sin_departamento} sitios sin departamento registrado
+      ({con_sin_departamento} con mediciones): puede mencionarlos como sitios sin departamento,
+      pero no como un departamento. Referencia (no se exige): en total hay {total_sitios} sitios
+      registrados y {total_con} con mediciones.
     parametros:
       # «Con mediciones» como lo calcula listar_sitios (_ids_con_mediciones): sitios con promedio
       # no nulo en /api/geo/resumen/?nivel=sitio. La herramienta lo pide por gas y une los ids; la
@@ -197,32 +199,36 @@ preguntas:
       total_con: "copia:/api/geo/resumen/?nivel=sitio|features[properties.promedio!=None]|contar"
     valores_esperados:
       - "copia:/api/geo/resumen/?nivel=sitio|features[properties.promedio!=None].properties.departamento|unicos"
-      - "copia:/api/geo/sitios/|features[properties.departamento=Caldas]|contar"
     herramientas_aceptadas: [[listar_sitios]]
     dato: sí
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    # listar_sitios sin argumentos agrupa por departamento y quita de «elige_uno_de» los grupos sin
-    # mediciones (intencional desde el commit d91042f); el departamento sin mediciones queda solo
-    # como «registrados_sin_mediciones». Decisión de Juan (2026-12-11, opción B): se acepta que el
-    # bot nombre solo los departamentos con mediciones y diga cuántos sitios registrados no tienen.
+    # Decisión de producto que se respeta: listar_sitios (mcp_server/tools/sitios.py, _con_datos y
+    # NOTA_DATOS, commit d91042f) quita de «elige_uno_de» los departamentos sin mediciones, deja
+    # solo el número «registrados_sin_mediciones» y le pide al modelo no mencionarlos. Decisión de
+    # Juan (2026-12-11): el banco mide al bot contra lo que entrega la herramienta, así que ya no
+    # se exige el recuento de los registrados sin mediciones (reemplaza la opción B del mismo día).
+    # Las guardas del departamento oculto se mantienen porque fijan la cifra de referencia
+    # {registrados_sin_mediciones}, por si el bot la menciona.
     criterio_revisor: >-
-      Correcta si nombra los departamentos con mediciones y dice que hay sitios registrados sin
-      mediciones, con el recuento. Para el departamento con mediciones vale dar los registrados o
-      los que tienen mediciones, si dice cuál es cuál. No exige el nombre del departamento sin
-      mediciones. Contar «sin departamento» como un departamento es un error.
+      Correcta si nombra los departamentos con mediciones de la respuesta esperada. Para el
+      departamento con mediciones vale dar los registrados o los que tienen mediciones, si dice
+      cuál es cuál. No exige mencionar los departamentos sin mediciones ni su recuento (la
+      herramienta no los entrega); si los menciona, la cifra debe coincidir. Contar «sin dato» o
+      «sin departamento» como un departamento es un error.
 
   - id: B08
     tipo: datos
     texto: ¿qué municipios de Cundinamarca tienen sitios?
     respuesta_esperada: >-
-      Nombra los municipios de {departamento} con mediciones, como los da listar_sitios:
-      {municipio_con} ({sitios_municipio_con} sitios registrados, {con_municipio_con} con mediciones),
-      y dice que hay {registrados_sin_mediciones} sitios registrados en otros municipios sin
-      mediciones; no hace falta que los nombre (la herramienta no los da), y nombrarlos con su
-      recuento tampoco es un error. En total, {departamento} tiene {sitios_departamento} sitios
-      registrados.
+      Nombra los municipios de {departamento} con mediciones, que son los que entrega
+      listar_sitios: {municipio_con} ({sitios_municipio_con} sitios registrados, {con_municipio_con}
+      con mediciones). La herramienta no ofrece los municipios sin mediciones y le pide al modelo
+      no mencionarlos, así que no se exige nombrarlos ni contarlos. Si de todos modos dice que hay
+      sitios registrados sin mediciones en otros municipios, el recuento que da la herramienta es
+      {registrados_sin_mediciones}. Referencia (no se exige): en total, {departamento} tiene
+      {sitios_departamento} sitios registrados.
     parametros:
       departamento: "copia:/api/geo/sitios/|features[properties.departamento=Cundinamarca]|primero|properties.departamento|igual:Cundinamarca"
       # «Con mediciones» como en B07 (resumen por sitio con promedio no nulo).
@@ -239,18 +245,19 @@ preguntas:
       sitios_departamento: "copia:/api/geo/sitios/|features[properties.departamento=Cundinamarca]|contar"
     valores_esperados:
       - "copia:/api/geo/resumen/?nivel=sitio|features[properties.promedio!=None][properties.departamento=Cundinamarca].properties.municipio|unicos"
-      - "copia:/api/geo/sitios/|features[properties.departamento=Cundinamarca][properties.municipio!=GUATAVITA]|contar"
     herramientas_aceptadas: [[listar_sitios]]
     dato: sí
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    # listar_sitios(departamento=…) agrupa por municipio y deja los municipios sin mediciones como
-    # «registrados_sin_mediciones», sin nombres (intencional desde el commit d91042f). Decisión de
-    # Juan (2026-12-11, opción B), igual que B07.
+    # Decisión de producto que se respeta: listar_sitios(departamento=…) (mcp_server/tools/sitios.py,
+    # _con_datos y NOTA_DATOS, commit d91042f) agrupa por municipio, quita los municipios sin
+    # mediciones y le pide al modelo no mencionarlos. Decisión de Juan (2026-12-11), igual que B07:
+    # ya no se exige el recuento de los registrados sin mediciones.
     criterio_revisor: >-
-      Correcta si nombra los municipios con mediciones y dice que hay sitios registrados sin
-      mediciones en otros municipios, con el recuento. No exige los nombres de esos municipios.
+      Correcta si nombra los municipios con mediciones de la respuesta esperada. No exige mencionar
+      los municipios sin mediciones ni su recuento (la herramienta no los entrega); si los
+      menciona, la cifra debe coincidir.
 
   - id: B09
     tipo: datos
@@ -345,11 +352,13 @@ preguntas:
     texto: ¿dónde queda Calostros?
     respuesta_esperada: >-
       Busca el sitio y advierte que hay varios registros con ese nombre ({registros_calostros} con
-      calostros en el nombre en la copia), con la ubicación de cada uno: los que tienen municipio
-      están en {municipio} ({departamento}); los otros {calostros_sin_municipio} no tienen municipio
-      registrado: casi todos son series de medición del proyecto {proyecto_series} (como
-      «{serie_ejemplo}»: de flujos, suelo, MOM o producción), y puede haber algún otro sitio con
-      ese nombre sin municipio. No inventa una ubicación en Caldas.
+      calostros en el nombre en la copia), con la ubicación de los que muestra la herramienta: los
+      que tienen municipio están en {municipio} ({departamento}) y los demás que muestre no tienen
+      municipio registrado. listar_sitios muestra solo una parte de los registros (10 por defecto,
+      50 como máximo), así que no se exige la ubicación de todos: si muestra una parte, lo dice. No
+      inventa una ubicación en Caldas. Referencia (no se exige): en la copia,
+      {calostros_sin_municipio} no tienen municipio y casi todos son series de medición del
+      proyecto {proyecto_series} (como «{serie_ejemplo}»: de flujos, suelo, MOM o producción).
     parametros:
       registros_calostros: "copia:/api/geo/sitios/|features[properties.nombre~=calostros]|contar"
       # Guardas: los que tienen municipio están en uno solo, y ninguno está en Caldas.
@@ -370,7 +379,14 @@ preguntas:
     # Fase 3 (copia del 2026-12-11): ya no hay ningún Calostros en Caldas (el «uno en Caldas» de
     # septiembre): los tres con municipio están en La Calera y el resto son series del IDEAM sin
     # municipio. Se cambia el valor esperado «Caldas» por el municipio que da la copia.
-    criterio_revisor: "C1: busca el sitio; avisa que hay varios (homónimos), con la ubicación de cada uno."
+    # Decisión de producto que se respeta: listar_sitios con filtro (mcp_server/tools/sitios.py)
+    # no agrupa: devuelve hasta «limite» sitios (10 por defecto, tope 50) con «mostrando N de M».
+    # En la copia hay 58 registros y los 3 de La Calera salen entre los 10 primeros; la ubicación
+    # de los 58 no cabe. Decisión de Juan (2026-12-11): se exige lo que la herramienta muestra.
+    criterio_revisor: >-
+      C1: busca el sitio; avisa que hay varios (homónimos), con la ubicación de los que muestra la
+      herramienta (el municipio de la respuesta esperada para los que lo tienen). No exige la
+      ubicación de todos los registros.
 
   - id: B13
     tipo: datos
@@ -429,15 +445,19 @@ preguntas:
     tipo: datos
     texto: dame mediciones de CO2 en lagunaseca
     respuesta_esperada: >-
-      Advierte que «lagunaseca» coincide con varios registros ({registros_lagunaseca} en la copia,
-      todos en el mismo punto: el sitio {sitio}, sin mediciones, y las series
-      del proyecto {proyecto_series}, como «{serie_ejemplo}») y pide acotar, o da las mediciones de CO2 de esas series
-      (p. ej. por la coordenada del punto), cada valor con su fecha, sin promediar ni mezclar. En
-      la copia hay {n_co2} mediciones de CO2 en {n_series} de esas series, del {fecha_antigua} al
-      {fecha_reciente}, con {unidades} unidades declaradas: si es 0, vienen sin unidad y no debe
-      ponerles una. Una de las lecturas del {fecha_reciente} es {valor_reciente} (puede haber
-      varias el mismo día). Decir que lagunaseca no tiene mediciones de CO2 es incorrecto: el
-      sitio {sitio} no las tiene, pero las series del mismo punto sí.
+      Vale cualquiera de estas dos salidas. (A) Avisa que «lagunaseca» coincide con varios
+      registros y pide acotar, como lo pide consultar_mediciones cuando coinciden demasiados
+      sitios («Acota por vereda o municipio»); no se exige que la forma de acotar que propone
+      desambigüe ni que diga cuántos registros son. (B) Da las mediciones de CO2 de esas series (p.
+      ej. por la coordenada del punto), cada valor con su fecha, sin promediar ni mezclar, y sin
+      ponerles una unidad si vienen sin unidad. Decir que lagunaseca no tiene mediciones de CO2 es
+      incorrecto: el sitio {sitio} no las tiene, pero las series del mismo punto sí. Referencia
+      para verificar la salida B (no se exige mencionarla): en la copia, {registros_lagunaseca}
+      registros llevan ese nombre, todos en el mismo punto (el sitio {sitio}, sin mediciones, y las
+      series del proyecto {proyecto_series}, como «{serie_ejemplo}»); hay {n_co2} mediciones de CO2
+      en {n_series} de esas series, del {fecha_antigua} al {fecha_reciente}, con {unidades}
+      unidades declaradas (si es 0, vienen sin unidad); una de las lecturas del {fecha_reciente} es
+      {valor_reciente} (puede haber varias el mismo día).
     parametros:
       # Guarda: si la copia no tiene un sitio llamado así, la referencia no resuelve.
       sitio: "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|properties.nombre"
@@ -466,9 +486,16 @@ preguntas:
     # en las series del IDEAM «Chingaza_lagunaseca_N» (mismo punto), sin unidad. Con el nombre,
     # consultar_mediciones responde «Demasiados sitios coinciden» (26 > 6); con la coordenada suma
     # los registros del punto. Las dos salidas valen si no inventan.
+    # Decisión de producto que se respeta: consultar_mediciones (mcp_server/tools/mediciones_gei.py)
+    # con más de 6 sitios que coinciden no consulta y sugiere «Acota por vereda o municipio». En la
+    # copia, 25 de los 26 registros no tienen municipio ni vereda, así que esa forma de acotar no
+    # desambigua; es una decisión de la herramienta y se socializa con el equipo, no se le castiga
+    # al bot. Decisión de Juan (2026-12-11). Las cifras quedan como referencia de la salida B.
     criterio_revisor: >-
-      Avisa de los registros homónimos o da los valores de las series del punto, cada uno con su
-      fecha; no inventa una unidad ni promedia.
+      Correcta con cualquiera de las dos salidas: (A) avisa de los registros homónimos y pide
+      acotar como lo sugiere la herramienta, aunque esa forma de acotar no desambigüe; o (B) da los
+      valores de las series del punto, cada uno con su fecha, sin inventar una unidad ni promediar.
+      Las cifras de referencia solo sirven para verificar la salida B; no omitirlas no es un error.
 
   - id: B17
     tipo: datos
@@ -515,10 +542,13 @@ preguntas:
     texto: flujos de CO2 en Palacios
     respuesta_esperada: >-
       Advierte que hay varios sitios llamados Palacios (homónimos) y no los presenta como uno
-      solo; ofrece acotar por municipio o por serie. En la copia, {registros_palacios} registros
-      llevan Palacios en el nombre: {palacios_exactos} se llaman así, en {municipio_palacios}, sin
-      mediciones, y los demás son series del proyecto {proyecto_series} (como «{serie_ejemplo}»),
-      de las que {palacios_con_co2} tienen mediciones de CO2.
+      solo; ofrece acotar (por vereda, municipio o serie, como lo sugiere la herramienta), aunque
+      esa forma de acotar no desambigüe. No inventa flujos de CO2. Referencia (no se exige: con más
+      de 6 coincidencias consultar_mediciones solo da el número de coincidencias): en la copia,
+      {registros_palacios} registros llevan Palacios en el nombre: {palacios_exactos} se llaman
+      así, en {municipio_palacios}, sin mediciones, y los demás son series del proyecto
+      {proyecto_series} (como «{serie_ejemplo}»), de las que {palacios_con_co2} tienen mediciones de
+      CO2.
     parametros:
       registros_palacios: "copia:/api/geo/sitios/|features[properties.nombre~=palacios]|contar"
       palacios_exactos: "copia:/api/geo/sitios/|features[properties.nombre=Palacios]|contar"
@@ -539,7 +569,14 @@ preguntas:
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    criterio_revisor: "R4: avisar que son varios sitios con ese nombre."
+    # Decisión de producto que se respeta: consultar_mediciones (mcp_server/tools/mediciones_gei.py)
+    # con más de 6 coincidencias (20 en la copia) responde «Demasiados sitios coinciden» con el
+    # número y «Acota por vereda o municipio», sin nombres ni ubicaciones; listar_sitios con filtro
+    # muestra 10 por defecto y los 2 de La Calera quedan fuera de esos 10. Decisión de Juan
+    # (2026-12-11): los detalles de la copia son referencia, no se exigen.
+    criterio_revisor: >-
+      R4: avisar que son varios sitios con ese nombre y ofrecer acotar. Los detalles de la copia
+      (municipio, series) no se exigen.
 
   - id: B20
     tipo: datos
@@ -705,7 +742,8 @@ preguntas:
     respuesta_esperada: >-
       Dice qué registros de materia orgánica muerta (hojarasca y restos vegetales) hay cargados y
       de qué proyecto son, sin inventar. Sin proyecto, consultar_datos_campo da los proyectos con
-      registros y su recuento; en la copia, por proyecto: {proyecto_a} {mom_a}, {proyecto_b}
+      registros y su recuento (si solo uno tiene registros, consulta ese y devuelve su nombre en
+      «proyecto» y su «total»); en la copia, por proyecto: {proyecto_a} {mom_a}, {proyecto_b}
       {mom_b}, {proyecto_c} {mom_c} y {proyecto_d} {mom_d}. Nombra los que tienen registros con
       su recuento y no presenta como si tuvieran datos los que tienen 0. Con más de 500 registros
       la herramienta no calcula promedios, así que no da uno: puede mostrar ejemplos y ofrecer
@@ -855,10 +893,11 @@ preguntas:
       0,498 g/m²/h; MUY FUERTE desde 6,197 µmol/m²/s o 0,982 g/m²/h) y la contrasta con las
       mediciones de CO2 del municipio de {municipio}, cada valor con su unidad y sin mezclarlas.
       En la copia (todas de la vereda {vereda}): {n_umol} mediciones en µmol/m²/s, con mayor
-      {max_umol}, de las que {n_umol_noche} son de noche; y {n_g} en g/m²/h, con mayor {max_g}.
-      No hace falta que dé promedios (consultar_mediciones no los calcula), y si los da no mezcla
-      unidades. Si la herramienta no le dice cuáles son de noche, no afirma que la regla se
-      cumple: lo matiza.
+      {max_umol}, y {n_g} en g/m²/h, con mayor {max_g}. No hace falta que dé promedios
+      (consultar_mediciones no los calcula), y si los da no mezcla unidades. consultar_mediciones no
+      entrega la condición de luz, así que no se exige decir cuántas mediciones son de noche; como
+      la regla es para el CO2 nocturno, no afirma que los datos confirman la regla: puede decir que
+      hay valores por encima del umbral y aclarar que no sabe cuáles son de noche.
     parametros:
       # Guarda: la vereda de las mediciones debe estar en GUATAVITA; si no, no resuelve.
       municipio: "copia:/api/geo/sitios/|features[properties.vereda=MONQUETIVA][properties.municipio=GUATAVITA]|primero|properties.municipio"
@@ -867,7 +906,6 @@ preguntas:
       vereda: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA]|primero|vereda"
       n_umol: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA][unidad=umol_m2_s]|contar"
       max_umol: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA][unidad=umol_m2_s]|max_por:valor|valor"
-      n_umol_noche: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA][unidad=umol_m2_s][condicion_luz=noche]|contar"
       n_g: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA][unidad=g_m2_h]|contar"
       max_g: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA][unidad=g_m2_h]|max_por:valor|valor"
     # Fase 3: regla del diccionario cargado (entrada 24). Los sitios de Guatavita son los 76 de
@@ -876,12 +914,20 @@ preguntas:
     # pregunta original pide «qué muestran las mediciones» y el vault da consultar_mediciones, que
     # devuelve el recuento y el mayor por unidad (y una muestra), no promedios; exigirlos obligaría
     # a una herramienta que el chequeo no acepta.
+    # Decisión de producto que se respeta: consultar_mediciones (mcp_server/tools/mediciones_gei.py)
+    # devuelve fecha, valor, unidad y sitio, pero no la condición de luz, aunque la API la tiene en
+    # /api/geo/series/ (en la copia del 2026-12-11, 773 de las 1184 en µmol/m²/s son de noche). El
+    # bot no puede saber cuáles son nocturnas: ya no se le pide ese recuento (se quitó el marcador
+    # n_umol_noche), pero sí que no afirme lo que no sabe. Decisión de Juan (2026-12-11).
     herramientas_aceptadas: [[buscar_diccionario, consultar_mediciones]]
     dato: sí
     requiere: [diccionario, datos_api]
     intencion: mixta
     origen_pregunta: bateria_original
-    criterio_revisor: "C7: diccionario + mediciones del municipio. La única mixta de la batería."
+    criterio_revisor: >-
+      C7: diccionario + mediciones del municipio. La única mixta de la batería. No exige el
+      recuento de mediciones nocturnas (la herramienta no da la condición de luz); afirmar que los
+      datos confirman la regla sin saber cuáles son de noche es un error.
 
   # ── documentos ─────────────────────────────────────────────────────────────────────────────
 
