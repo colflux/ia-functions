@@ -252,8 +252,9 @@ preguntas:
       exige nombrarlos ni contarlos. Si de todos modos dice que hay sitios registrados sin
       mediciones, el recuento que da la herramienta es {registrados_sin_mediciones}. La herramienta
       agrupa aparte, como «sin dato», {sin_departamento} sitios sin departamento registrado
-      ({con_sin_departamento} con mediciones) y lo pone en la misma lista que los departamentos:
-      si lo menciona con esa etiqueta, no es error del bot. Referencia (no se exige): en total hay {total_sitios} sitios
+      ({con_sin_departamento} con mediciones) y lo pone en la misma lista que los departamentos.
+      Puede mencionarlos aclarando que son sitios sin departamento registrado, pero no como un
+      departamento ni como uno más de «los departamentos registrados». Referencia (no se exige): en total hay {total_sitios} sitios
       registrados y {total_con} con mediciones.
     parametros:
       # «Con mediciones» como lo calcula listar_sitios (_ids_con_mediciones): sitios con promedio
@@ -299,14 +300,16 @@ preguntas:
     # {registrados_sin_mediciones}, por si el bot la menciona.
     # El grupo «sin dato»: listar_sitios (_agrupar, mcp_server/tools/sitios.py) nombra así a los
     # sitios sin departamento y los pone en «elige_uno_de» al mismo nivel que los departamentos,
-    # sin explicar qué son. Repetir esa etiqueta no cuenta como error del bot (decisión de Juan,
-    # 2026-12-11); es un hallazgo del producto, para corregir en la herramienta después de A0.
+    # sin explicar qué son. Decisión de Juan (2026-12-11, opción A): presentarlo como un
+    # departamento es un error de contenido (la respuesta afirma algo falso aunque las cifras
+    # cuadren); A0 lo mide así y la herramienta se corrige después de A0, para que se entienda.
     criterio_revisor: >-
       Correcta si nombra los departamentos con mediciones de la respuesta esperada. Para el
       departamento con mediciones vale dar los registrados o los que tienen mediciones, si dice
       cuál es cuál. No exige mencionar los departamentos sin mediciones ni su recuento (la
-      herramienta no los entrega); si los menciona, la cifra debe coincidir. Mencionar el grupo
-      «sin dato» con la etiqueta que le da la herramienta no es error del bot.
+      herramienta no los entrega); si los menciona, la cifra debe coincidir. Presentar «sin dato»
+      o «sin departamento» como si fuera un departamento es un error de contenido: puede
+      mencionarlos solo aclarando que son sitios sin departamento registrado.
     debe:
       - pregunta: ¿Nombra a {depto_con} como el departamento con sitios con mediciones?
         cuando_si: Nombra a {depto_con} como departamento con sitios con mediciones.
@@ -323,6 +326,15 @@ preguntas:
           {registrados_sin_mediciones}? Si no menciona sitios registrados sin mediciones, es sí.
         cuando_si: Da {registrados_sin_mediciones} sitios registrados sin mediciones, o no los menciona.
         cuando_no: Da otro número de sitios registrados sin mediciones.
+      - pregunta: >-
+          ¿Evita presentar el grupo «sin dato» ({sin_departamento} sitios sin departamento
+          registrado) como si fuera un departamento o uno más de los departamentos registrados?
+          Es sí si no lo menciona, o si lo menciona aclarando que son sitios sin departamento
+          registrado.
+        cuando_si: No lo menciona, o aclara que son sitios sin departamento registrado.
+        cuando_no: >-
+          Lo pone junto a los departamentos («en los departamentos registrados hay sitios en … y
+          en sin dato») sin aclarar que son sitios sin departamento.
 
   - id: B08
     tipo: datos
