@@ -2665,14 +2665,16 @@ def _reps_texto(ks: list[int], nrep: int) -> str:
 
 
 def _tabla(encabezados: list[str], filas: list[list[Any]], clase: str = "") -> str:
-    """Tabla HTML. Una celda puede ser ``(html, columnas)`` para ocupar varias columnas."""
+    """Tabla HTML, en una caja que se desliza a lo ancho si no cabe (móvil). Una celda puede ser
+    ``(html, columnas)`` para ocupar varias columnas."""
     def celda(c: Any) -> str:
         if isinstance(c, tuple):
             return f"<td colspan={int(c[1])}>{c[0]}</td>"
         return f"<td class=num>{c}</td>" if isinstance(c, Num) else f"<td>{c}</td>"
     cabeza = "".join(f"<th>{h}</th>" for h in encabezados)
     cuerpo = "".join("<tr>" + "".join(celda(c) for c in f) + "</tr>" for f in filas)
-    return f"<table class='{clase}'><thead><tr>{cabeza}</tr></thead><tbody>{cuerpo}</tbody></table>"
+    return (f"<div class=tabla><table class='{clase}'><thead><tr>{cabeza}</tr></thead><tbody>{cuerpo}</tbody>"
+            "</table></div>")
 
 
 def _lista_ids(ids: list[str]) -> str:
@@ -2687,64 +2689,215 @@ def _seg(valor: float | None) -> str:
     return "<span class=suave>sin datos</span>" if valor is None else f"{_num(float(valor), 1)} s"
 
 
-_ESTILO = """
-:root{--tinta:#1d2733;--suave:#5b6673;--linea:#d5dbe1;--fondo:#f5f7f9;--bien:#1f7a4d;--medio:#8a5f00;--mal:#b3261e}
-*{box-sizing:border-box}
-body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--tinta);margin:0 auto;
-max-width:1100px;padding:24px;line-height:1.45;font-size:15px}
-h1{font-size:26px;margin:0 0 4px}h2{font-size:19px;margin:32px 0 8px;border-bottom:2px solid var(--linea);
-padding-bottom:4px}h3{font-size:16px;margin:20px 0 6px}
-p{margin:6px 0}.suave{color:var(--suave);font-size:.92em}
-.conclusion{font-size:17px;background:var(--fondo);border:1px solid var(--linea);border-radius:8px;padding:12px 16px}
-.resumen{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin:16px 0}
-.cifra{background:var(--fondo);border:1px solid var(--linea);border-radius:8px;padding:12px 14px}
-.cifra .valor{font-size:26px;font-weight:700}.cifra .que{font-weight:600}
-.aviso{border-left:5px solid var(--medio);background:#fff7e0;padding:10px 14px;margin:12px 0;border-radius:4px}
-.alerta{border-left:5px solid var(--mal);background:#fdecea;padding:10px 14px;margin:12px 0;border-radius:4px}
-.grande{font-size:17px;border-left-width:8px}
-.ok{border-left:5px solid var(--bien);background:#e8f5ee;padding:10px 14px;margin:12px 0;border-radius:4px}
-table{border-collapse:collapse;width:100%;margin:8px 0 12px;font-size:14px}
-th,td{border:1px solid var(--linea);padding:5px 8px;text-align:left;vertical-align:top}
-th{background:var(--fondo)}tbody tr:nth-child(even){background:#fafbfc}
-.r-correcta{color:var(--bien);font-weight:600}.r-parcial{color:var(--medio);font-weight:600}
-.r-incorrecta{color:var(--mal);font-weight:600}.r-otro{color:var(--suave)}
-code{font-size:.9em;background:var(--fondo);padding:0 3px;border-radius:3px;word-break:break-all}
-dl{margin:6px 0}dt{font-weight:600;margin-top:6px}dd{margin:0 0 0 18px}
-ul{margin:6px 0 6px 20px;padding:0}
-.precios{background:var(--fondo);border:1px solid var(--linea);border-radius:8px;padding:8px 14px;margin:8px 0}
-.precios table{width:auto}.precios input{font:inherit;padding:2px 6px}
-.precios input.precio{text-align:right;font-variant-numeric:tabular-nums}
-input[aria-invalid=true]{outline:2px solid var(--mal)}
-.aviso-precios{color:var(--medio);font-weight:600}.aviso-precios:empty{display:none}
+_ESTILO = r"""
+:root{color-scheme:light;--fondo:#fff;--panel:#f4f6f8;--panel-2:#e9edf1;--linea:#dde3e9;--linea-fuerte:#b9c3cd;
+--tinta:#15202b;--suave:#525e6a;--acento:#0b5cad;--banda:#10343a;--banda-tinta:#f3f8f8;--banda-suave:#c3d6d8;
+--bien:#1a7f37;--bien-fondo:#e3f3e8;--medio:#9a6700;--medio-fondo:#fdf1d3;--mal:#c42b1c;--mal-fondo:#fce9e7;
+--otro:#5f6b77;--otro-fondo:#eceff2;--duda:#6639ba;--duda-fondo:#efe9fa;--info:#0b5cad;--info-fondo:#e7f0fa;
+--sombra:0 1px 2px rgba(16,32,43,.06),0 1px 1px rgba(16,32,43,.04);--alto-nav:46px;--ancho:1240px;
+--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--fondo:#0f1418;--panel:#161d23;--panel-2:#1d262e;
+--linea:#2a343d;--linea-fuerte:#43505c;--tinta:#e5eaef;--suave:#a1adb9;--acento:#7ab6ff;--banda:#0c2328;
+--banda-tinta:#eef5f6;--banda-suave:#a9c2c5;--bien:#4cc472;--bien-fondo:#12301d;--medio:#e0b24a;--medio-fondo:#33280c;
+--mal:#ff7b6e;--mal-fondo:#3c1714;--otro:#9aa6b2;--otro-fondo:#242c34;--duda:#b896f5;--duda-fondo:#2a2142;
+--info:#7ab6ff;--info-fondo:#14273d;--sombra:none}}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:calc(var(--alto-nav) + 16px);-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--fondo);color:var(--tinta);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,
+"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+.marco{max-width:var(--ancho);margin:0 auto;padding-left:max(4vw,16px);padding-right:max(4vw,16px)}
+main.marco{padding-bottom:64px}
+h1{font-size:clamp(28px,3.4vw,40px);line-height:1.1;margin:0 0 10px;font-weight:700;letter-spacing:-.01em}
+h2{font-size:clamp(21px,2.2vw,25px);line-height:1.25;margin:56px 0 10px;font-weight:700}
+h3{font-size:18px;line-height:1.3;margin:32px 0 8px;font-weight:650}
+h4{font-size:16px;margin:18px 0 6px;font-weight:650}
+p{margin:8px 0}main>p,main>dl,.conclusion{max-width:78ch}
+.suave{color:var(--suave);font-size:.94em}
+a{color:var(--acento);text-underline-offset:2px;text-decoration-thickness:1px}a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:3px solid var(--acento);outline-offset:2px;border-radius:3px}
+code{font:.88em/1.4 var(--mono);background:var(--panel);border:1px solid var(--linea);padding:0 4px;border-radius:4px;
+overflow-wrap:anywhere}
+ul{margin:8px 0 8px 22px;padding:0}li{margin:3px 0}
+[hidden]{display:none !important}
+/* Cabecera */
+.cabecera{background:var(--banda);color:var(--banda-tinta);padding:clamp(28px,4vw,48px) 0 clamp(22px,3vw,32px)}
+.cabecera .suave{color:var(--banda-suave);font-size:15px}.cabecera p{margin:4px 0}
+.cabecera .configuracion{color:var(--banda-tinta);font-size:15px;margin-top:10px}
+.cabecera .configuracion b{font-weight:600}
+.indice{position:sticky;top:0;z-index:10;background:var(--fondo);border-bottom:1px solid var(--linea);
+box-shadow:var(--sombra)}
+.indice ul{list-style:none;margin:0 auto;display:flex;gap:2px;overflow-x:auto;scrollbar-width:thin;
+min-height:var(--alto-nav);align-items:center}
+.indice ul.marco{padding-left:max(calc(4vw - 10px),6px);padding-right:max(calc(4vw - 10px),6px)}
+.indice li{margin:0;flex:none}.indice a{display:block;padding:8px 10px;border-radius:6px;color:var(--tinta);
+text-decoration:none;font-size:14px;font-weight:500;white-space:nowrap}
+.indice a:hover{background:var(--panel)}
+/* Partes y secciones */
+.parte{max-width:none;margin:48px 0 0;padding-top:14px;border-top:2px solid var(--tinta);font-size:15px;font-weight:700;color:var(--tinta)}
+.parte+h2,.parte+.alertas{margin-top:20px}
+h2[id],h3[id]{scroll-margin-top:calc(var(--alto-nav) + 16px)}
+/* Avisos: visibles sin gritar; el icono y la palabra en negrita dicen el tipo, no solo el color */
+.alertas{display:grid;gap:10px;margin:20px 0 8px}
+.alerta,.aviso,.ok{position:relative;border:1px solid;border-radius:10px;padding:12px 16px 12px 46px;margin:12px 0;
+max-width:none;font-size:15px}
+.alertas .alerta{margin:0}
+.alerta{background:var(--mal-fondo);border-color:color-mix(in srgb,var(--mal) 35%,transparent)}
+.aviso{background:var(--medio-fondo);border-color:color-mix(in srgb,var(--medio) 35%,transparent)}
+.ok{background:var(--bien-fondo);border-color:color-mix(in srgb,var(--bien) 35%,transparent)}
+.alerta::before,.aviso::before,.ok::before{position:absolute;left:14px;top:13px;width:20px;height:20px;border-radius:50%;
+display:grid;place-items:center;font:700 13px/1 system-ui,sans-serif;color:var(--fondo)}
+.alerta::before{content:"!";background:var(--mal)}.aviso::before{content:"i";background:var(--medio)}
+.ok::before{content:"\2713";background:var(--bien)}
+.grande{font-size:15px}
+/* Indicadores */
+.resumen{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:16px 0 20px}
+@media (min-width:640px){.resumen{grid-template-columns:repeat(2,minmax(0,1fr))}.resumen .principal{grid-column:1/-1}}
+@media (min-width:1000px){.resumen{grid-template-columns:minmax(0,1.3fr) repeat(2,minmax(0,1fr))}
+.resumen .principal{grid-column:1;grid-row:span 2}}
+.cifra{background:var(--panel);border:1px solid var(--linea);border-radius:12px;padding:16px 18px;display:flex;
+flex-direction:column;gap:6px}
+.cifra .que{font-size:14px;font-weight:600;color:var(--suave);line-height:1.35}
+.cifra .valor{font-size:clamp(28px,3vw,36px);font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums;
+letter-spacing:-.01em}
+.cifra .suave{font-size:13.5px;line-height:1.45;text-wrap:pretty}
+.cifra.principal{background:var(--fondo);border-color:var(--linea-fuerte);padding:20px 24px}
+.cifra.principal .que{font-size:15px}.cifra.principal .valor{font-size:clamp(44px,5vw,60px)}
+.cifra.principal .suave{font-size:14.5px}
+.rango{position:relative;height:8px;border-radius:4px;background:var(--panel-2);margin:6px 0 2px}
+.rango .ic{position:absolute;top:0;bottom:0;border-radius:4px;background:color-mix(in srgb,var(--acento) 35%,transparent)}
+.rango .punto{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;
+background:var(--acento);border:2px solid var(--fondo)}
+.escala{display:flex;justify-content:space-between;font-size:12px;color:var(--suave);font-variant-numeric:tabular-nums}
+.segmentos{display:flex;gap:2px;height:8px;margin:6px 0 2px}
+.segmentos span{border-radius:4px;min-width:4px}
+.segmentos .s-correcta{background:var(--bien)}.segmentos .s-parcial{background:var(--medio)}
+.segmentos .s-incorrecta{background:var(--mal)}.segmentos .s-otro{background:var(--otro)}
+.conteos{display:flex;flex-wrap:wrap;gap:4px 16px}.conteos>div{display:flex;flex-direction:column;align-items:flex-start}
+.conteos .n{font-size:clamp(24px,2.4vw,30px);font-weight:700;line-height:1.15;font-variant-numeric:tabular-nums}
+.conteos .r-correcta,.conteos .r-parcial,.conteos .r-incorrecta,.conteos .r-otro{background:none;padding:0;
+font-weight:500;font-size:13px}
+.conclusion{font-size:17px;line-height:1.6;margin:12px 0}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.corto{padding:0;width:24px;height:24px;justify-content:center;gap:0}.corto::before{font-size:13px}
+main details:not(.pregunta):not(.respuesta-bot){border:1px solid var(--linea);border-radius:10px;margin:8px 0;
+padding:0 14px}
+main details:not(.pregunta):not(.respuesta-bot)>summary{cursor:pointer;font-weight:600;padding:10px 0}
+/* Tablas */
+.tabla{overflow-x:auto;margin:10px 0 14px;border:1px solid var(--linea);border-radius:10px}
+table{border-collapse:collapse;width:100%;font-size:14.5px;font-variant-numeric:tabular-nums}
+.tabla>table{margin:0}
+th,td{padding:8px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--linea)}
+th{background:var(--panel);font-size:13px;font-weight:600;color:var(--suave);white-space:nowrap}
+tbody tr:last-child>td{border-bottom:0}tbody tr:hover{background:color-mix(in srgb,var(--panel) 60%,transparent)}
 td.num,td:has(> .costo),td:has(> strong > .costo){text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-.costo{font-variant-numeric:tabular-nums}[hidden]{display:none !important}
-a{color:#0b5cad}a:focus-visible,summary:focus-visible,select:focus-visible,button:focus-visible,
-input:focus-visible{outline:3px solid #0b5cad;outline-offset:2px}
-.indice ul{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:14px}
-.parte{margin:28px 0 0;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--suave)}
-.filtros fieldset{border:1px solid var(--linea);border-radius:8px;padding:8px 12px;display:flex;flex-wrap:wrap;
-gap:8px 16px;align-items:end}.filtros legend{font-weight:600;padding:0 4px}
-.filtros label{display:flex;flex-direction:column;font-size:14px;gap:2px}.filtros label.casilla{flex-direction:row;
-align-items:center;gap:6px}.filtros select,.filtros button{font:inherit;padding:3px 6px}
-table.cifras-filtro{width:auto}
-details.pregunta{border:1px solid var(--linea);border-radius:8px;margin:8px 0;background:#fff}
-details.pregunta>summary{cursor:pointer;padding:8px 12px;list-style-position:inside}
-details.pregunta[open]>summary{border-bottom:1px solid var(--linea);background:var(--fondo)}
-details.pregunta .cuerpo{padding:4px 14px 12px}.pid{font-weight:700;margin-right:4px}
-.resumen-pregunta{display:block;color:var(--suave);font-size:.92em;margin:2px 0 0 18px}
-.marca,.etiqueta{display:inline-block;border:1px solid var(--linea);border-radius:10px;padding:0 7px;font-size:12px;
-background:var(--fondo)}.etiqueta{border-color:#8fb3d9;background:#eef4fb}
-.ficha dt{margin-top:8px}.texto-largo{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--fondo);
-border:1px solid var(--linea);border-radius:6px;padding:6px 10px;margin:2px 0}
-details.respuesta-bot{margin:4px 0}details.respuesta-bot>summary{cursor:pointer}
-h4{font-size:15px;margin:14px 0 4px}.aviso-linea{color:var(--medio);font-weight:600}
-details.pregunta h3{font-size:15px;margin:16px 0 4px}details.pregunta h4{font-size:14px;margin:12px 0 2px}
-.rep-bloque{border-left:3px solid var(--linea);padding:2px 0 2px 10px;margin:6px 0}
-.falla-titulo{font-weight:600;margin:4px 0 0}ul.fallas{margin:2px 0 6px 20px}
+.costo{font-variant-numeric:tabular-nums}
+/* Resultado: chip con icono y palabra (nunca solo color) */
+.r-correcta,.r-parcial,.r-incorrecta,.r-otro{display:inline-flex;align-items:center;gap:5px;padding:1px 9px 1px 7px;
+border-radius:999px;font-size:13px;font-weight:600;line-height:1.6;color:var(--tinta);white-space:nowrap}
+.r-correcta::before,.r-parcial::before,.r-incorrecta::before,.r-otro::before{font-weight:700;font-size:12px}
+.r-correcta{background:var(--bien-fondo)}.r-correcta::before{content:"\2713";color:var(--bien)}
+.r-parcial{background:var(--medio-fondo)}.r-parcial::before{content:"\25D0";color:var(--medio)}
+.r-incorrecta{background:var(--mal-fondo)}.r-incorrecta::before{content:"\2715";color:var(--mal)}
+.r-otro{background:var(--otro-fondo)}.r-otro::before{content:"\2013";color:var(--otro)}
+.marca,.etiqueta{display:inline-block;border:1px solid var(--linea-fuerte);border-radius:999px;padding:0 8px;
+font-size:12.5px;line-height:1.6;background:var(--fondo);color:var(--tinta);white-space:nowrap}
+.etiqueta{border-color:color-mix(in srgb,var(--info) 45%,transparent);background:var(--info-fondo);font-family:var(--mono);
+font-size:12px}
+.marca.m-dudosa,.marca.m-inestable{border-color:color-mix(in srgb,var(--duda) 50%,transparent);background:var(--duda-fondo)}
+.marca.m-banco{border-color:color-mix(in srgb,var(--medio) 50%,transparent);background:var(--medio-fondo)}
+/* Precios */
+.precios{background:var(--panel);border:1px solid var(--linea);border-radius:12px;padding:6px 18px 12px;margin:12px 0}
+.precios h3{margin-top:14px}.precios .tabla{background:var(--fondo);display:inline-block;max-width:100%}
+.precios table{width:auto}.precios td{vertical-align:middle}
+::placeholder{color:var(--suave);opacity:1}
+input,select,button{font:inherit;color:inherit}
+input[type=text],input[type=date],select{background:var(--fondo);border:1px solid var(--linea-fuerte);border-radius:8px;
+padding:6px 10px;min-height:38px;font-size:15px}
+.precios input.precio{text-align:right;font-variant-numeric:tabular-nums;width:9.5em}
+button{background:var(--fondo);border:1px solid var(--linea-fuerte);border-radius:8px;padding:6px 14px;min-height:38px;
+cursor:pointer;font-weight:600;font-size:14.5px}button:hover{background:var(--panel-2)}
+.controles{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+.controles label{display:inline-flex;align-items:center;gap:8px}
+input[aria-invalid=true]{border-color:var(--mal);outline:2px solid var(--mal);outline-offset:0}
+.aviso-precios{color:var(--tinta);font-weight:600;border-left:3px solid var(--medio);padding-left:10px}
+.aviso-precios:empty{display:none}
+/* Detalle por pregunta */
+.detalle-grid{display:grid;gap:20px 32px;margin-top:16px}
+@media (min-width:1100px){.detalle-grid{grid-template-columns:260px minmax(0,1fr)}
+.barra-filtros{position:sticky;top:calc(var(--alto-nav) + 16px);align-self:start;
+max-height:calc(100vh - var(--alto-nav) - 32px);overflow-y:auto}}
+.barra-filtros{background:var(--panel);border:1px solid var(--linea);border-radius:12px;padding:14px 16px}
+.barra-filtros #f-cuenta{margin:10px 0 0;font-weight:600;font-size:14px}
+.filtros fieldset{border:0;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));
+gap:10px 14px;align-items:end}
+@media (min-width:1100px){.filtros fieldset{grid-template-columns:1fr}}
+.filtros legend{font-weight:700;font-size:15px;padding:0;margin-bottom:8px}
+.filtros label{display:flex;flex-direction:column;gap:3px;font-size:13px;font-weight:600;color:var(--suave)}
+.filtros select{width:100%;color:var(--tinta);font-weight:400}
+.filtros label.casilla{flex-direction:row;align-items:center;gap:8px;color:var(--tinta);font-size:14px;
+font-weight:500;min-height:38px}
+.filtros input[type=checkbox]{width:18px;height:18px;accent-color:var(--acento)}
+.cifras-filtro-caja{margin:0 0 16px}
+table.cifras-filtro td:first-child{color:var(--suave)}table.cifras-filtro td{text-align:left}
+table.cifras-filtro td:nth-child(n+3){white-space:nowrap}
+.tarjetas{display:grid;gap:8px}
+details.pregunta{border:1px solid var(--linea);border-radius:10px;background:var(--fondo);
+scroll-margin-top:calc(var(--alto-nav) + 16px)}
+details.pregunta[open]{border-color:var(--linea-fuerte);box-shadow:var(--sombra)}
+details.pregunta>summary{cursor:pointer;list-style:none;padding:12px 16px;display:grid;
+grid-template-columns:12px 4.6rem minmax(0,1fr) auto;grid-template-areas:"chev id texto estados" ". . pie pie";
+gap:4px 12px;align-items:center;border-radius:10px}
+details.pregunta>summary::-webkit-details-marker{display:none}
+details.pregunta>summary::before{content:"";grid-area:chev;width:7px;height:7px;border-right:2px solid var(--suave);
+border-bottom:2px solid var(--suave);transform:rotate(-45deg);transition:transform .15s}
+details.pregunta[open]>summary::before{transform:rotate(45deg)}
+details.pregunta>summary:hover{background:var(--panel)}
+details.pregunta[open]>summary{border-bottom:1px solid var(--linea);border-radius:10px 10px 0 0;background:var(--panel)}
+.pid{grid-area:id;font:600 14px/1.4 var(--mono)}
+.estados{grid-area:estados;display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end}
+.resumen-pregunta{grid-area:texto;font-size:15px;line-height:1.45}
+.pie-pregunta{grid-area:pie;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font-size:13px;color:var(--suave)}
+.pie-pregunta .causa{color:var(--tinta)}
+.consumo-resumen{margin-left:auto;font-variant-numeric:tabular-nums;white-space:nowrap}
+@media (max-width:640px){details.pregunta>summary{grid-template-columns:12px auto minmax(0,1fr);
+grid-template-areas:"chev id estados" ". texto texto" ". pie pie";padding:12px}
+.estados{justify-content:flex-start}.consumo-resumen{margin-left:0}}
+details.pregunta .cuerpo{padding:4px 18px 18px}details.pregunta th{white-space:normal}
+details.pregunta h3{font-size:15px;margin:22px 0 8px;color:var(--suave);font-weight:650}
+details.pregunta h4{font-size:15px;margin:0 0 8px;display:flex;align-items:center;gap:8px}
+.ficha-grid{display:grid;gap:4px 32px;margin-top:10px}
+@media (min-width:900px){.ficha-grid{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}}
+.ficha{margin:0}.ficha dt{font-size:13px;font-weight:600;color:var(--suave);margin-top:12px}
+.ficha dd{margin:3px 0 0}
+.ficha.datos{font-size:14.5px}
+.texto-largo{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel);border:1px solid var(--linea);
+border-radius:8px;padding:10px 14px;margin:2px 0;font-size:15px;line-height:1.6;max-width:80ch}
+.texto-largo.respuesta{background:var(--fondo);border-color:var(--linea-fuerte)}
+.aviso-linea{display:block;margin-top:4px;color:var(--tinta);font-size:13.5px;font-weight:600}
+.aviso-linea::before{content:"\25B2  ";color:var(--medio);font-size:11px}
+.rep-bloque{border:1px solid var(--linea);border-radius:10px;padding:14px 16px;margin:10px 0}
+.rep-grid{display:grid;gap:12px 24px}
+@media (min-width:900px){.rep-grid.con-fallas{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}}
+.falla-titulo{font-weight:650;margin:0 0 4px}
+ul.fallas{margin:0 0 0 18px;font-size:14.5px}ul.fallas li{margin:5px 0}
+details.respuesta-bot{margin:0}details.respuesta-bot>summary{cursor:pointer;font-weight:600;padding:2px 0;
+margin-bottom:6px;width:fit-content}
 ol.turnos{margin:4px 0 4px 20px;padding:0}
-@media print{.indice,.filtros,#f-cuenta,button,.precios .instrucciones,.precios table,.precios .controles,.aviso-precios,
-[data-sin-precio]{display:none !important}body{padding:0;font-size:11pt;max-width:none}h2{page-break-after:avoid}
-tr,.cifra{page-break-inside:avoid}.resumen{grid-template-columns:repeat(2,1fr)}}
+/* Glosario */
+dl.glosario{display:grid;gap:2px 24px;margin:12px 0;max-width:none}
+@media (min-width:760px){dl.glosario{grid-template-columns:minmax(12em,1fr) 3fr}}
+dl.glosario dt{font-weight:650;padding-top:10px;margin:0}dl.glosario dd{margin:0;padding:10px 0 0;color:var(--tinta)}
+@media (min-width:760px){dl.glosario dt,dl.glosario dd{border-top:1px solid var(--linea)}}
+dl{margin:8px 0}dt{font-weight:600;margin-top:8px}dd{margin:0 0 0 18px}
+@media (prefers-reduced-motion:reduce){*{transition:none !important}}
+@media print{:root{color-scheme:light;--fondo:#fff;--panel:#f4f6f8;--panel-2:#e9edf1;--linea:#d5dbe1;
+--linea-fuerte:#b9c3cd;--tinta:#000;--suave:#444;--banda:#fff;--banda-tinta:#000;--banda-suave:#444;--sombra:none}
+.indice,.filtros,#f-cuenta,.barra-filtros,button,.precios .instrucciones,.precios .tabla,.precios table,.precios .controles,
+.aviso-precios,[data-sin-precio]{display:none !important}
+body{font-size:10.5pt}.marco{max-width:none;padding:0}.cabecera{padding:0 0 12px;border-bottom:2px solid #000}
+h2{break-after:avoid;margin-top:28px}tr,.cifra,.alerta,.aviso,.ok,details.pregunta{break-inside:avoid}
+.resumen{grid-template-columns:repeat(3,1fr)}.detalle-grid{display:block}.tabla{overflow:visible}
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 """
 
 
@@ -3008,9 +3161,13 @@ def _corpus_html(corpus: dict[str, Any]) -> str:
         "<span class=suave>no registrado en la corrida</span>"
 
 
+def _clase_estado(estado: str) -> str:
+    return f"r-{estado}" if estado in (CORRECTA, PARCIAL, INCORRECTA) else "r-otro"
+
+
 def _estado_html(estado: str) -> str:
-    clase = f"r-{estado}" if estado in (CORRECTA, PARCIAL, INCORRECTA) else "r-otro"
-    return f"<span class='{clase}'>{_e(NOMBRE_ESTADO.get(estado, estado))}</span>"
+    """El resultado como chip: icono (por CSS) y palabra, nunca solo color."""
+    return f"<span class='{_clase_estado(estado)}'>{_e(NOMBRE_ESTADO.get(estado, estado))}</span>"
 
 
 def texto_costo(valor: float | None, exacto: bool = False) -> str:
@@ -3287,7 +3444,7 @@ def _glosario(inf: dict[str, Any]) -> str:
             ("Costo por repetición", "El costo total dividido entre las repeticiones: sirve para comparar informes "
              "que no juntan el mismo número de repeticiones."),
         ]
-    return "<dl>" + "".join(f"<dt>{_e(a)}</dt><dd>{_e(b)}</dd>" for a, b in items) + "</dl>"
+    return "<dl class=glosario>" + "".join(f"<dt>{_e(a)}</dt><dd>{_e(b)}</dd>" for a, b in items) + "</dl>"
 
 
 def _texto_sesgo(sesgo: float | None) -> str | None:
@@ -3772,15 +3929,34 @@ def _tarjeta(q: dict[str, Any], nombres: list[str], precios: dict[str, list[floa
     (plegables, escapadas) y tokens y costo. Todo texto que viene del banco, la corrida o el juicio
     va escapado."""
     n = len(nombres)
-    marcas = [m for m, si in (("en prueba", q["provisional"]), ("dudosa", q["dudosa"]),
-                              ("inestable", q["inestable"]),
-                              ("banco cambió después de medir", q.get("banco_cambio"))) if si]
-    estados = " ".join(_estado_html(e) for e in q["resultados"])
+    marcas = [(m, clase) for m, clase, si in (("en prueba", "m-prueba", q["provisional"]),
+                                              ("dudosa", "m-dudosa", q["dudosa"]),
+                                              ("inestable", "m-inestable", q["inestable"]),
+                                              ("banco cambió después de medir", "m-banco", q.get("banco_cambio")))
+              if si]
+    if n > 1:  # con varias repeticiones, un icono por repetición (la palabra va en su nombre accesible)
+        estados = " ".join(
+            f"<span class='{_clase_estado(e)} corto' title='{_e(f'{nombres[k]}: {NOMBRE_ESTADO.get(e, e)}')}'>"
+            f"<span class=vh>{_e(nombres[k])}: {_e(NOMBRE_ESTADO.get(e, e))}</span></span>"
+            for k, e in enumerate(q["resultados"]))
+    else:
+        estados = " ".join(_estado_html(e) for e in q["resultados"])
     seccion = _nombre_valor("seccion", q.get("seccion") or "", inf)
-    cabeza = (f"<summary><span class=pid>{_e(q['id'])}</span> <span class=estados>{estados}</span>"
-              + "".join(f" <span class=marca>{_e(m)}</span>" for m in marcas)
-              + "".join(f" <span class=etiqueta>{_e(x)}</span>" for x in q.get("etiquetas") or [])
-              + f"<span class=resumen-pregunta>{_e(_corto(q.get('texto') or '', 110))}</span></summary>")
+    # Encabezado escaneable: id, pregunta y resultado; debajo, marcas, etiquetas, causa y consumo.
+    pie = [f"<span class='marca {c}'>{_e(m)}</span>" for m, c in marcas]
+    pie += [f"<span class=etiqueta>{_e(x)}</span>" for x in q.get("etiquetas") or []]
+    causas = list(dict.fromkeys(CAUSAS.get(x["causa"], x["causa"]) for x in q.get("por_repeticion") or []
+                                if x["estado"] != CORRECTA and x.get("causa")))
+    if causas:
+        pie.append(f"<span class=causa>Causa: {_e('; '.join(causas))}</span>")
+    por_modelo = (q.get("consumo") or {}).get("por_modelo")
+    if por_modelo:
+        tokens = sum(e + s for e, s in por_modelo.values())
+        pie.append(f"<span class=consumo-resumen>{_plural(tokens, 'token')} · {costo_html(por_modelo, precios)}</span>")
+    cabeza = (f"<summary><span class=pid>{_e(q['id'])}</span>"
+              f"<span class=resumen-pregunta>{_e(_corto(q.get('texto') or '', 110))}</span>"
+              f"<span class=estados>{estados}</span>"
+              + (f"<span class=pie-pregunta>{' '.join(pie)}</span>" if pie else "") + "</summary>")
     ficha = []
     conversacion = [t for t in q.get("conversacion") or [] if t.get("texto")]
     if conversacion:
@@ -3814,7 +3990,12 @@ def _tarjeta(q: dict[str, Any], nombres: list[str], precios: dict[str, list[floa
     else:
         cifra = "sí" if q.get("en_cifra") else "no (no se calificó)"
     ficha.append(("En la cifra principal", cifra))
-    partes = ["<dl class=ficha>" + "".join(f"<dt>{_e(a)}</dt><dd>{b}</dd>" for a, b in ficha) + "</dl>"]
+    # Los textos (pregunta y respuesta esperada) a la izquierda; los datos de la pregunta, al lado.
+    textos = 2 + bool(conversacion)
+
+    def lista(items: list[tuple[str, str]], clase: str) -> str:
+        return f"<dl class='ficha {clase}'>" + "".join(f"<dt>{_e(a)}</dt><dd>{b}</dd>" for a, b in items) + "</dl>"
+    partes = ["<div class=ficha-grid>" + lista(ficha[:textos], "textos") + lista(ficha[textos:], "datos") + "</div>"]
     # Resultado por repetición
     filas = []
     for k, x in enumerate(q.get("por_repeticion") or []):
@@ -3849,9 +4030,11 @@ def _tarjeta(q: dict[str, Any], nombres: list[str], precios: dict[str, list[floa
                          f"<div class='texto-largo respuesta'>{_e(x['respuesta']) or '<span class=suave>(vacía)</span>'}"
                          "</div></details>")
         cabeza_rep = (f"<h4>{nombres[k]} · {_estado_html(x['estado'])}</h4>" if n > 1 else "")
-        fallas = (f"<p class=falla-titulo>{'Dudas del juez' if correcta else 'En qué falló'}:</p>"
-                  "<ul class=fallas>" + "".join(items) + "</ul>" if items else "")
-        bloques.append(f"<div class=rep-bloque>{cabeza_rep}{fallas}{respuesta}</div>")
+        # En qué falló y la respuesta, lado a lado en pantallas anchas.
+        fallas = (f"<div class=rep-fallas><p class=falla-titulo>{'Dudas del juez' if correcta else 'En qué falló'}:"
+                  "</p><ul class=fallas>" + "".join(items) + "</ul></div>" if items else "")
+        bloques.append(f"<div class=rep-bloque>{cabeza_rep}<div class='rep-grid{' con-fallas' if items else ''}'>"
+                       f"{fallas}<div class=rep-respuesta>{respuesta}</div></div></div>")
     no_correcta = any(x["estado"] != CORRECTA for x in q.get("por_repeticion") or [])
     titulo = "En qué falló y respuesta del bot" if no_correcta else (
         "Respuestas del bot" if n > 1 else "Respuesta del bot")
@@ -3927,11 +4110,15 @@ def detalle_html(inf: dict[str, Any], nombres: list[str]) -> str:
               + ("; las columnas «Informe anterior» y «Diferencia» usan los mismos filtros" if antes is not None
                  else "") + ". Trae las respuestas del bot: no compartas este HTML ni informe.json fuera del equipo "
               "si alguna reveló algo que no debía.</p>",
+              # Filtros a un lado (fijos al bajar en pantallas anchas) y, al otro, cifras y tarjetas.
+              "<div class=detalle-grid><aside class=barra-filtros aria-label='Filtros del detalle'>"
               "<form id=filtros class=filtros hidden><fieldset><legend>Filtrar preguntas</legend>"
               + "".join(selects)
               + "<label class=casilla><input type=checkbox id=f-dudosas> Solo dudosas"
               + (" o inestables" if len(nombres) > 1 else "") + "</label> "
-              "<button type=button id=f-limpiar>Quitar filtros</button></fieldset></form>"]
+              "<button type=button id=f-limpiar>Quitar filtros</button></fieldset></form>"
+              f"<p id=f-cuenta role=status aria-live=polite>Se muestran las {len(preguntas)} preguntas.</p>"
+              "</aside><div class=detalle-principal>"]
     if usadas:
         partes.append("<p class=suave>Etiquetas: " + "; ".join(
             f"<span class=etiqueta>{_e(x)}</span> {_e(vocabulario.get(x, ''))}" for x in usadas) + ".</p>")
@@ -3946,12 +4133,11 @@ def detalle_html(inf: dict[str, Any], nombres: list[str]) -> str:
                       "ahora no es, en lo que se mide, ni el de la corrida ni el del juicio, así que no se pudo "
                       "comprobar pregunta por pregunta que sea la de la medición. Las que el juez sabe que cambiaron "
                       "llevan la marca «banco cambió después de medir».</p>")
-    partes.append(f"<p id=f-cuenta role=status aria-live=polite>Se muestran las {len(preguntas)} preguntas.</p>")
     if antes is not None:
         partes.append("<p id=f-a-nota class=suave role=status></p>")
     partes.append(_cifras_filtradas_html(todas, precios, antes, len(nombres), nrep_antes))
     partes.append("<div class=tarjetas>" + "".join(_tarjeta(q, nombres, precios, inf) for q in preguntas) + "</div>")
-    partes.append("</section>")
+    partes.append("</div></div></section>")
     return "".join(partes)
 
 
@@ -4015,6 +4201,68 @@ def comparacion_html(inf: dict[str, Any]) -> str:
     return "".join(partes)
 
 
+def _configuracion_breve(inf: dict[str, Any]) -> str:
+    """La configuración en una línea, para la cabecera: bot, juez, preguntas y repeticiones."""
+    conf, p = inf["configuracion"], inf["principal"]
+    partes = []
+    for quien, modelo, proveedor in (("Bot", "modelo", "proveedor"), ("juez", "juez_modelo", "juez_proveedor")):
+        if conf.get(modelo):
+            partes.append(f"{quien} <b>{_e(conf[modelo])}</b>"
+                          + (f" ({_e(conf[proveedor])})" if conf.get(proveedor) else ""))
+    banco, medidas = p.get("preguntas_banco"), p.get("preguntas_medidas")
+    if isinstance(banco, int):
+        partes.append(f"{_num(medidas)} de {_plural(banco, 'pregunta')} del banco"
+                      if p.get("solo_una_parte") and isinstance(medidas, int) and medidas < banco
+                      else f"banco de {_plural(banco, 'pregunta')}")
+    partes.append(_plural(len(inf["repeticiones"]), "repetición", "repeticiones"))
+    return " · ".join(partes)
+
+
+def _barra_intervalo(precision: dict[str, Any]) -> str:
+    """La precisión y su intervalo de 95 % sobre una escala de 0 a 100 %: una banda (el intervalo) y un
+    punto (el valor). Las cifras van también en texto (la tarjeta y su nombre accesible)."""
+    valor, ic = precision.get("valor"), precision.get("ic95")
+    if valor is None:
+        return ""
+    a, b = ic if ic else (valor, valor)
+    nombre = f"Precisión {_pct(valor)}" + (f"; intervalo de 95 %: {_ic(ic)}" if ic else "")
+    return (f"<div class=rango role=img aria-label='{_e(nombre)}' title='{_e(nombre)}'>"
+            f"<span class=ic style='left:{a * 100:.2f}%;width:{(b - a) * 100:.2f}%'></span>"
+            f"<span class=punto style='left:{valor * 100:.2f}%'></span></div>"
+            "<div class=escala aria-hidden=true><span>0 %</span><span>100 %</span></div>")
+
+
+NOMBRE_CASOS = {CORRECTA: ("correcta", "correctas"), PARCIAL: ("parcial", "parciales"),
+                INCORRECTA: ("incorrecta", "incorrectas"), "otro": ("otro", "otros")}
+
+
+def _cifra_casos(casos: dict[str, int], nrep: int) -> str:
+    """Los casos por resultado (cada pregunta en cada repetición): conteos con su icono y palabra, y una
+    barra segmentada con la proporción de cada uno (su nombre accesible repite los conteos)."""
+    total = sum(casos.values())
+    claves = [k for k in (CORRECTA, PARCIAL, INCORRECTA) if k in casos] + (["otro"] if casos.get("otro") else [])
+    texto = [f"{_num(casos[k])} {NOMBRE_CASOS[k][0] if casos[k] == 1 else NOMBRE_CASOS[k][1]}" for k in claves]
+    conteos = "".join(f"<div><span class=n>{_num(casos[k])}</span><span class='r-{k}'>"
+                      f"{NOMBRE_CASOS[k][0] if casos[k] == 1 else NOMBRE_CASOS[k][1]}</span></div>" for k in claves)
+    barra = ("<div class=segmentos role=img aria-label='" + _e(", ".join(texto)) + "'>"
+             + "".join(f"<span class=s-{k} style='flex:{casos[k]}' title='{_e(t)}'></span>"
+                       for k, t in zip(claves, texto) if casos[k]) + "</div>") if total else ""
+    return (f"<div class=cifra><div class=que>Casos por resultado</div><div class=conteos>{conteos}</div>{barra}"
+            f"<div class=suave>{_plural(total, 'caso')}: cada pregunta en "
+            + ("cada repetición" if nrep > 1 else "la repetición") + "</div></div>")
+
+
+def _cifra_dudosas(m: dict[str, Any], nrep: int) -> str:
+    """Las preguntas dudosas (el juez dudó y la duda cambiaría el resultado) y, con varias
+    repeticiones, las inestables."""
+    extra = (f" · {_plural(m['inestables'], 'inestable')} (cambiaron de resultado entre repeticiones)"
+             if nrep > 1 else "")
+    return (f"<div class=cifra><div class=que>Dudosas{' / inestables' if nrep > 1 else ''}</div><div class=valor>"
+            f"{_num(m['dudosas'])}{' / ' + _num(m['inestables']) if nrep > 1 else ''}</div>"
+            "<div class=suave>preguntas en que el juez dudó y la duda cambiaría el resultado; conviene revisarlas"
+            f"{extra} · <a href='#detalle-titulo'>ver en el detalle</a></div></div>")
+
+
 def html_informe(inf: dict[str, Any]) -> str:
     """El informe en HTML autocontenido. Todo texto que viene de las corridas va escapado.
 
@@ -4034,7 +4282,7 @@ def html_informe(inf: dict[str, Any]) -> str:
     marca = _marca(inf)
     en_todas = " en todas las repeticiones" if n > 1 else ""
 
-    w(f"<h1>{_e(inf['titulo'])}</h1>")
+    w(f"<header class=cabecera><div class=marco><h1>{_e(inf['titulo'])}</h1>")
     rango = rango_fechas([r.get("inicio") for r in reps], [r.get("fin") for r in reps])
     cabeza = (f"{_plural(n, 'repetición', 'repeticiones')} de la misma configuración" if n > 1
               else f"Una repetición (la línea base son {MAX_REPETICIONES})")
@@ -4042,37 +4290,43 @@ def html_informe(inf: dict[str, Any]) -> str:
         cabeza += f", {'corridas' if n > 1 else 'corrida'} {rango}"
     w(f"<p class=suave>{_e(cabeza)} · informe generado el {_e(fecha_legible(inf['generado']))} "
       "(hora de Colombia)</p>")
+    w(f"<p class=configuracion>{_configuracion_breve(inf)}</p></div></header>")
     indice = [("resumen", "Resumen"), *([("comparacion", "Comparación")] if inf.get("comparacion") else []),
               ("calificacion", "Calificación"), ("control", "Control del juez"), ("fuera", "Fuera de la precisión"),
               *([("inestables", "Inestables")] if n > 1 else []), ("costo", "Costo"), ("tiempos", "Tiempos"),
               ("detalle-titulo", "Detalle por pregunta"), ("como-leer", "Cómo leer"), ("anexo", "Anexo técnico")]
-    w("<nav class=indice aria-label='Secciones del informe'><ul>"
+    w("<nav class=indice aria-label='Secciones del informe'><ul class=marco>"
       + "".join(f"<li><a href='#{a}'>{_e(b)}</a></li>" for a, b in indice) + "</ul></nav>")
+    w("<main class=marco>")
     w("<p class=parte>Parte 1 · Métricas generales</p>")
 
-    # Lo que cambia la lectura, arriba y en grande (en lenguaje del lector).
+    # Lo que cambia la lectura, arriba (en lenguaje del lector).
+    alertas = []
     if not inf["valido"]:
-        w("<div class='alerta grande'><strong>Informe NO válido:</strong> los datos de la API cambiaron durante "
-          "la medición; estas cifras no se deben usar. Hay que tomar una copia nueva de los datos y repetir la "
-          "medición (detalle en el anexo).</div>")
+        alertas.append("<div class='alerta grande'><strong>Informe NO válido:</strong> los datos de la API cambiaron "
+                       "durante la medición; estas cifras no se deben usar. Hay que tomar una copia nueva de los datos "
+                       "y repetir la medición (detalle en el anexo).</div>")
     if inf["incompleto"]:
-        w("<div class='alerta grande'><strong>Informe incompleto.</strong> Algunas corridas o juicios no "
-          "terminaron; las cifras son parciales.</div>")
+        alertas.append("<div class='alerta grande'><strong>Informe incompleto.</strong> Algunas corridas o juicios no "
+                       "terminaron; las cifras son parciales.</div>")
     if p["provisional"] and inf["valido"]:
-        w("<div class='alerta grande'><strong>Cifras provisionales.</strong> "
-          + " ".join(_e(_frase(m)) for m in p["motivos_provisional"]) + "</div>")
-    for a in inf["alertas"]:
-        w(f"<div class='alerta grande'>{_e(a)}</div>")
+        alertas.append("<div class='alerta grande'><strong>Cifras provisionales.</strong> "
+                       + " ".join(_e(_frase(m)) for m in p["motivos_provisional"]) + "</div>")
+    alertas += [f"<div class='alerta grande'>{_e(a)}</div>" for a in inf["alertas"]]
+    if alertas:
+        w("<div class=alertas>" + "".join(alertas) + "</div>")
 
-    # Resumen
+    # Resumen: los indicadores grandes y la frase que los resume
     w("<h2 id=resumen>Resumen: qué tan bien responde el bot hoy y cuánto costó medirlo</h2>")
-    w(f"<p class=conclusion>{conclusion(inf, html_costo=True)}</p>")
     w("<div class=resumen>")
     rango_p = _rango(p["precision"]["ic95"])
-    w(f"<div class=cifra><div class=que>Precisión: respuestas correctas{_e(marca)}</div><div class=valor>"
-      f"{_pct(p['precision']['valor'])}</div><div class=suave>{_plural(p['calificadas_en_todas'], 'pregunta')} "
+    w(f"<div class='cifra principal'><div class=que>Precisión: respuestas correctas{_e(marca)}</div><div class=valor>"
+      f"{_pct(p['precision']['valor'])}</div>{_barra_intervalo(p['precision'])}"
+      f"<div class=suave>{_plural(p['calificadas_en_todas'], 'pregunta')} "
       f"calificada{'s' if p['calificadas_en_todas'] != 1 else ''}{en_todas}"
       + (f" · lo más probable: {_e(rango_p)}" if rango_p else "") + "</div></div>")
+    todas = metricas_grupo(inf.get("preguntas") or [], costo.get("precios"))
+    w(_cifra_casos(todas["casos"], n))
     w(f"<div class=cifra><div class=que>Respuestas aceptables{_e(marca)}</div><div class=valor>"
       f"{_pct(p['aceptables']['valor'])}</div><div class=suave>correctas más parciales (solo fallan en claridad "
       f"o largo) · {_plural(p['calificadas_en_todas'], 'pregunta')}</div></div>")
@@ -4092,7 +4346,9 @@ def html_informe(inf: dict[str, Any]) -> str:
       + ("<div><strong>Incompleto:</strong> " + _e(_lista_motivos_costo(costo["motivos_incompleto"]))
          + "; el real puede ser mayor.</div>"
          if costo["incompleto"] else "") + "</div>")
+    w(_cifra_dudosas(todas, n))
     w("</div>")
+    w(f"<p class=conclusion>{conclusion(inf, html_costo=True)}</p>")
     if inf["inestables"]:
         k = len(inf["inestables"])
         w(f"<p>{_plural(k, 'pregunta cambió', 'preguntas cambiaron')} de resultado entre repeticiones "
@@ -4472,6 +4728,7 @@ def html_informe(inf: dict[str, Any]) -> str:
     m = p["metodo_ic"]
     w(f"<p class=suave>Intervalo de confianza: {_e(m['tipo'])}, {_num(m['remuestreos'])} remuestreos, semilla "
       f"{_e(m['semilla'])}. Esquema del JSON: {_e(inf['esquema'])}.</p>")
+    w("</main>")
 
     return ("<!DOCTYPE html>\n<html lang=es-CO><head><meta charset=utf-8>"
             "<meta name=viewport content='width=device-width, initial-scale=1'>"
