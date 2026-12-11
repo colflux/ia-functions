@@ -10,6 +10,12 @@ bot inválida → falla del bot; sin respuesta a tiempo → SATURADO la primera 
 si se repite. También en los turnos previos de una conversación («turno previo: …»). Ante el
 primer 401, 402, 403 o 404 la corrida se detiene (``CorridaDetenida``, código 2).
 
+Servidores MCP (ver evaluacion/infra_mcp.py): antes de la primera pregunta abre varias sesiones
+seguidas contra cada uno y, si alguna falla, no empieza (código 2). Una pregunta en la que una
+herramienta MCP falla por infraestructura queda como falla técnica (``error``, se repite con
+--repetir-saturadas, no cuenta como falla del bot); con ``UMBRAL_SEGUIDAS`` seguidas, la corrida
+se detiene (``CorridaDetenida``, código 2).
+
 Uso: ver ``AYUDA`` (lo que muestra --help). Guía completa: evaluacion/GUIA_CORRIDA.txt.
 Esquema del resultado: evaluacion/esquema.py.
 """
@@ -38,8 +44,8 @@ from evaluacion.capturar_api import ErrorCaptura, validar_salida
 from evaluacion.chequeos import es_saturado
 from evaluacion.copia_api import PIEZA as PIEZA_COPIA, CopiaApi, ErrorCopia, Relleno, cargar_copia, rellenar
 from evaluacion.corrida import (
-    Seleccion, es_provisional, evaluar_respuesta, lista_errores_banco, marcar_fallo_bot, marcar_saturado,
-    resolver_anexos, resumen_corrida, seleccionar,
+    Seleccion, es_provisional, evaluar_respuesta, lista_errores_banco, marcar_falla_tecnica, marcar_fallo_bot,
+    marcar_saturado, resolver_anexos, resumen_corrida, seleccionar,
 )
 from evaluacion.entorno import EntornoInvalido, url_wiki, verificar
 from evaluacion.esquema import (
@@ -50,6 +56,7 @@ from evaluacion.esquema import (
 from evaluacion.guardias import (
     DirectorioSesionSimulada, GuardiaBaseDatos, GuardiaHttp, Redactor, es_confirmacion, token_centinela,
 )
+from evaluacion.infra_mcp import REVISAR as REVISAR_MCP, UMBRAL_SEGUIDAS, VigiaMcp, chequear_servidores
 from evaluacion.medicion import CAUSA_SIN_TIEMPO, HTTP_DETIENE, codigo_http
 
 RESULTADOS = Path(__file__).parent / "resultados"
@@ -96,6 +103,7 @@ class Proceso:
     centinela: str | None
     guardia_bd: GuardiaBaseDatos
     guardia_http: GuardiaHttp
+    mcp: VigiaMcp
 
 
 class CorridaInterrumpida(KeyboardInterrupt):
@@ -114,8 +122,9 @@ class ErroresBanco(RuntimeError):
 
 
 class CorridaDetenida(RuntimeError):
-    """El proveedor respondió 401, 402, 403 o 404: repetir no lo arregla y cada pregunta seguiría
-    gastando, así que la corrida se para. El mensaje dice qué revisar y cómo seguir."""
+    """El proveedor respondió 401, 402, 403 o 404, o el servidor MCP falló en varias preguntas
+    seguidas: repetir no lo arregla y cada pregunta seguiría gastando, así que la corrida se para.
+    El mensaje dice qué revisar y cómo seguir."""
 
     def __init__(self, mensaje: str, carpeta: Path) -> None:
         super().__init__(mensaje)
@@ -149,7 +158,9 @@ def app_en_proceso(sesion_simulada: bool, prompt: str | None = None, top_k: int 
     producción, para que lo registrado en la corrida sea lo que se usó.
 
     Cada proveedor de la cadena del FailoverProvider queda observado (``observar_rechazos``)
-    para saber por qué se rechaza una llamada: infraestructura (SATURADO) o falla del bot."""
+    para saber por qué se rechaza una llamada: infraestructura (SATURADO) o falla del bot. Cada
+    proveedor MCP del registro queda observado (``VigiaMcp``) para saber si una herramienta falló
+    por infraestructura; en ambos casos el bot se comporta igual que en producción."""
     from app.bootstrap import container as c
     from app.config import settings
     from evaluacion.medicion import LLMMedido, SinCadenaDeProveedores, observar_rechazos
@@ -160,7 +171,8 @@ def app_en_proceso(sesion_simulada: bool, prompt: str | None = None, top_k: int 
     modelo_original = getattr(settings, campo_modelo, None)
     guardia_bd = GuardiaBaseDatos().instalar()
     guardia_http = GuardiaHttp(settings.backend_api_base_url).instalar()
-    originales = {n: getattr(c, n) for n in ("get_llm_provider", "BackendUserDirectory")}
+    originales = {n: getattr(c, n) for n in ("get_llm_provider", "BackendUserDirectory", "McpToolProvider")}
+    vigia_mcp = VigiaMcp(c.parsed_mcp_servers())
     centinela = token_centinela() if sesion_simulada else None
     try:
         if modelo:
@@ -177,9 +189,10 @@ def app_en_proceso(sesion_simulada: bool, prompt: str | None = None, top_k: int 
         except SinCadenaDeProveedores as exc:
             raise EntornoInvalido([f"{exc}. Revisa evaluacion/medicion.py contra app/adapters/llm/failover.py"]) from exc
         c.get_llm_provider = lambda: medido
+        c.McpToolProvider = vigia_mcp.fabrica(originales["McpToolProvider"])
         registro = c.armar_tool_registry(top_k=top_k, min_score=settings.retrieval_min_score)
         orquestador = c.armar_orquestador(registro, prompt)
-        yield Proceso(orquestador, registro, medido, centinela, guardia_bd, guardia_http)
+        yield Proceso(orquestador, registro, medido, centinela, guardia_bd, guardia_http, vigia_mcp)
     finally:
         if modelo:
             setattr(settings, campo_modelo, modelo_original)
@@ -273,8 +286,12 @@ def preguntar(prep: Preparada, proc: Proceso, corrida_id: str, pausa_s: float,
     Si un turno previo no se atiende (infraestructura, falla de la petición del bot o sin
     respuesta a tiempo), la conversación se corta ahí (no tiene sentido ni se paga seguir) y la
     pregunta queda con la causa «turno previo: …». ``sin_tiempo_previos``: cuántos intentos
-    anteriores de esta pregunta quedaron sin respuesta a tiempo."""
+    anteriores de esta pregunta quedaron sin respuesta a tiempo.
+
+    Si una herramienta MCP falló por infraestructura en cualquier turno, la pregunta queda como
+    falla técnica (``fallas_herramientas`` y ``error``): la respuesta del bot no dice nada del bot."""
     p = prep.pregunta
+    marca_mcp = proc.mcp.marca()
 
     def turno(n: int, medido: bool) -> None:
         if libro is not None:
@@ -342,7 +359,19 @@ def preguntar(prep: Preparada, proc: Proceso, corrida_id: str, pausa_s: float,
     r.sesion = "simulada" if autorizacion else None
     r.escrituras_bloqueadas = (proc.guardia_bd.bloqueos[bloqueos_antes[0]:]
                                + proc.guardia_http.bloqueos[bloqueos_antes[1]:])
+    r.fallas_herramientas = [l.como_falla() for l in proc.mcp.desde(marca_mcp) if not l.ok]
+    if r.fallas_herramientas and not r.error:
+        marcar_falla_tecnica(r, causa_falla_herramientas(r.fallas_herramientas))
     return r
+
+
+def causa_falla_herramientas(fallas: list[dict[str, str]]) -> str:
+    """«herramienta MCP listar_sitios (colflux-backend) falló por infraestructura: …», con cuántas
+    más fallaron en la misma pregunta."""
+    f = fallas[0]
+    otras = f" (y {len(fallas) - 1} {'llamada más' if len(fallas) == 2 else 'llamadas más'})" if len(fallas) > 1 else ""
+    return (f"herramienta MCP {f['herramienta']} ({f['servidor']}) falló por infraestructura{otras}: "
+            f"{f['causa'] or 'sin causa registrada'}")
 
 
 def _consumo(r: ResultadoPregunta, llamadas) -> None:
@@ -561,6 +590,11 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
     if op.top_k is not None and op.top_k < 1:
         raise EntornoInvalido(["--top-k debe ser un entero mayor o igual a 1"])
 
+    # Los servidores MCP, con varias sesiones seguidas: uno que se apaga tras la primera sesión
+    # haría que todas las preguntas de datos «respondan» sin datos. Sin carpeta ni gasto.
+    from app.bootstrap import container as c
+    chequear_servidores(c.parsed_mcp_servers(), c.McpToolProvider)
+
     with app_en_proceso(simulada, texto_prompt, op.top_k, op.modelo) as proc:
         # Primero lo que se ejecutaría con todas las fuentes, para saber qué verificar.
         candidatas = seleccionar(banco, anexos=anexos, sesiones_disponibles=sesiones,
@@ -626,11 +660,21 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
         if op.max_preguntas is not None:
             pendientes = pendientes[:op.max_preguntas]
         _escribir(carpeta, documento(), redactor)
+
+        def detener(detencion: dict[str, Any]) -> None:
+            corrida["estado"] = "detenida"
+            corrida["fin"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            corrida["detencion"] = detencion
+            _escribir(carpeta, documento(), redactor)
+            raise CorridaDetenida(detencion["motivo"], carpeta)
+
+        seguidas_mcp: list[str] = []  # preguntas seguidas con falla de infraestructura MCP
         try:
             for i, prep in enumerate(pendientes):
                 id_ = prep.pregunta.id
                 intentos[id_] = intentos.get(id_, 0) + 1
                 causas.clear()
+                marca_mcp = proc.mcp.marca()
                 r = preguntar(prep, proc, corrida_id, op.pausa_s, dormir, libro, intentos[id_],
                               int((todos.get(id_) or {}).get("sin_respuesta_a_tiempo") or 0))
                 fila = redactor.datos(r.como_dict())
@@ -641,11 +685,15 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
                 if detiene is not None:
                     llave = f"{(cabecera['entorno'].get('llm') or {}).get('proveedor') or 'cerebras'}".upper()
                     motivo = _DETENCION[detiene].format(llave=f"{llave}_API_KEY")
-                    corrida["estado"] = "detenida"
-                    corrida["fin"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
-                    corrida["detencion"] = {"codigo_http": detiene, "pregunta": r.id, "motivo": motivo}
-                    _escribir(carpeta, documento(), redactor)
-                    raise CorridaDetenida(motivo, carpeta)
+                    detener({"codigo_http": detiene, "pregunta": r.id, "motivo": motivo})
+                llamadas_mcp = proc.mcp.desde(marca_mcp)
+                if any(not l.ok for l in llamadas_mcp):
+                    seguidas_mcp.append(r.id)
+                elif llamadas_mcp:  # una que llamó al MCP sin falla reinicia la cuenta
+                    seguidas_mcp.clear()
+                if len(seguidas_mcp) >= UMBRAL_SEGUIDAS:
+                    detener({"causa": "infraestructura_mcp", "pregunta": r.id, "preguntas": list(seguidas_mcp),
+                             "motivo": motivo_detencion_mcp(seguidas_mcp, r.fallas_herramientas)})
                 _escribir(carpeta, documento(), redactor)
                 if al_terminar:
                     al_terminar(r)
@@ -664,6 +712,14 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
     return doc
 
 
+def motivo_detencion_mcp(ids: list[str], fallas: list[dict[str, str]]) -> str:
+    f = (fallas or [{}])[0]
+    servidor = f"«{f['servidor']}» " if f.get("servidor") else ""
+    return (f"el servidor MCP {servidor}falló por infraestructura en {len(ids)} preguntas seguidas "
+            f"({', '.join(ids)}; la última: {f.get('causa') or 'sin causa registrada'}). Es infraestructura, "
+            f"no el bot: esas preguntas quedaron como falla técnica. {REVISAR_MCP[0].upper()}{REVISAR_MCP[1:]}")
+
+
 AYUDA = """Corre el banco de preguntas contra el bot actual, dentro del proceso, y guarda la corrida.
 
 Primera vez (una corrida por repetición, cambiando solo --corrida):
@@ -677,10 +733,11 @@ Repetir las SATURADO y las de falla técnica (lo pagado queda en consumo_bot.jso
     python -m evaluacion.ejecutar --reanudar evaluacion/resultados/<corrida> --repetir-saturadas
 
 Antes de la primera pregunta revisa el banco contra la copia y verifica el entorno; si algo
-falla, termina sin gastar.
+falla, termina sin gastar. Eso incluye abrir varias sesiones seguidas contra cada servidor MCP.
 Código de salida: 0 bien; 1 errores del banco (una referencia a la copia que no resuelve o un
-marcador sin valor: corrígelo y vuelve a correr); 2 no se pudo correr o el proveedor la detuvo
-(llave, crédito, permiso o modelo); 130 interrumpida.
+marcador sin valor: corrígelo y vuelve a correr); 2 no se pudo correr (también si un servidor MCP
+no responde, antes de empezar), el proveedor la detuvo (llave, crédito, permiso o modelo) o el
+servidor MCP falló en varias preguntas seguidas (infraestructura); 130 interrumpida.
 Guía completa: evaluacion/GUIA_CORRIDA.txt.
 """
 
@@ -805,6 +862,10 @@ def imprimir_resumen(doc: dict[str, Any], copia_api: Path | None = None) -> None
     if doc["errores"]:
         print(f"  Falla técnica (la pregunta no terminó; fuera de la precisión): {_preguntas(len(doc['errores']))} — "
               f"{_ids(doc['errores'])}")
+        por_mcp = [x["id"] for x in doc["resultados"] if x.get("error") and x.get("fallas_herramientas")]
+        if por_mcp:
+            print(f"    De ellas, {_num(len(por_mcp))} porque una herramienta MCP falló por infraestructura "
+                  f"(no es el bot): {_ids(por_mcp)}. Revisa el servicio mcp-backend antes de repetirlas.")
     if doc["provisionales"]["ids"]:
         print(f"  En prueba (aparte, fuera de la precisión): {_ids(doc['provisionales']['ids'])}")
     pagado = t.get("pagado") or {}

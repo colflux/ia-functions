@@ -193,6 +193,19 @@ def marcar_fallo_bot(r: ResultadoPregunta, causa: str) -> None:
     marcar_saturado(r, False)
 
 
+def marcar_falla_tecnica(r: ResultadoPregunta, causa: str) -> None:
+    """Falla técnica (``error``): la pregunta no se pudo atender por infraestructura ajena al bot
+    (p. ej. una herramienta MCP falló por transporte). Queda fuera de la precisión, el juez la marca
+    ERROR_CORRIDA y se repite con --repetir-saturadas. No es falla del bot ni pide revisión a mano:
+    lo que haya respondido no dice nada del bot."""
+    r.error = causa
+    r.fallo_bot = None
+    r.rechazo_falso = r.revisar_a_mano = False
+    r.negativa_ok = r.valores_ok = r.fuentes_ok = None
+    r.herramientas_ok = None
+    marcar_saturado(r, r.saturado)
+
+
 def _percentil(valores: list[float], q: float) -> float | None:
     if not valores:
         return None

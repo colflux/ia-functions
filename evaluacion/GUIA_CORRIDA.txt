@@ -168,11 +168,13 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
         --pausa 3 --corrida A0-<AAAA-MM>-r1
     Los resultados quedan en evaluacion/resultados/A0-<AAAA-MM>-r1/ (y r2, r3). Antes de la
     primera pregunta el ejecutor revisa el banco contra la copia y el entorno; si algo falla,
-    termina sin gastar y dice qué (código 1 si es el banco, código 2 si es el entorno).
+    termina sin gastar y dice qué (código 1 si es el banco, código 2 si es el entorno; también
+    si el servidor MCP no aguanta 3 sesiones seguidas: «el servidor MCP … no responde»).
     Al terminar, mira la consola y el código de salida:
     - Código 0: bien. Si la consola lista SATURADO (el proveedor no atendió o no respondió a
-      tiempo) o «Falla técnica», repítelas ANTES de juzgar, cuando el proveedor se recupere
-      (no repite las demás; lo pagado queda en el libro):
+      tiempo) o «Falla técnica» (si dice «una herramienta MCP falló por infraestructura», es el
+      servicio mcp-backend, no el bot), repítelas ANTES de juzgar, cuando el proveedor o el
+      servicio se recupere (no repite las demás; lo pagado queda en el libro):
         docker compose --env-file .env -f evaluacion/compose.eval.yml run --rm --no-deps \
           -e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= api python -m evaluacion.ejecutar \
           --reanudar evaluacion/resultados/A0-<AAAA-MM>-r1 --repetir-saturadas
@@ -185,8 +187,12 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
       nuevo con otro --corrida.
     - Código 2: no se pudo correr, o el proveedor la detuvo. La corrida se para sola si Cerebras
       responde 401 (llave), 402 (crédito), 403 (permiso) o 404 (modelo): la consola dice qué
-      revisar en el .env o en el panel de Cerebras. Cuando lo corrijas, sigue con el comando
-      de arriba (--reanudar … --repetir-saturadas).
+      revisar en el .env o en el panel de Cerebras. También se para si las herramientas MCP
+      fallan por infraestructura en 3 preguntas seguidas (no es el bot): revisa
+        docker compose --env-file .env -f evaluacion/compose.eval.yml logs mcp-backend
+      y, si hace falta, reconstruye la imagen (mismo comando con «build mcp-backend») y
+      levántala de nuevo (paso 4). Cuando lo corrijas, sigue con el comando de arriba
+      (--reanudar … --repetir-saturadas).
     - Código 130: la interrumpiste (Ctrl+C) o se cayó. Para seguir sin repetir preguntas, el
       mismo comando de arriba SIN --repetir-saturadas.
     La consola trae siempre el «Siguiente paso» con las rutas ya listas (relativas a la raíz del

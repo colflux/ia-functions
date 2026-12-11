@@ -11,6 +11,9 @@ httpx==0.27.2
 anthropic==0.34.2
 requests==2.32.3
 mcp==1.9.0
+# anyio 4.16 rompe el servidor de mcp 1.9.0: tras cerrar la primera sesión se apaga el gestor de
+# sesiones y todas las llamadas siguientes a las herramientas dan 500. Fijado al último que funciona.
+anyio==4.15.1
 python-multipart==0.0.12
 pypdf==5.0.1
 python-docx==1.1.2

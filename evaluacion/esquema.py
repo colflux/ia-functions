@@ -6,8 +6,9 @@ Una corrida deja, en su carpeta de ``evaluacion/resultados/<corrida>/``:
   provisionales, y el resultado de cada pregunta). Su clave ``esquema`` vale ``ESQUEMA``.
   ``avisos``: lista de textos para la persona (más del 20 % de las filas con la misma falla del
   bot). ``corrida.estado``: en_curso, completa, parcial, interrumpida o
-  detenida; con «detenida» (el proveedor respondió 401, 402, 403 o 404) ``corrida.detencion``
-  trae ``{"codigo_http", "pregunta", "motivo"}``.
+  detenida; con «detenida» ``corrida.detencion`` trae ``{"codigo_http", "pregunta", "motivo"}`` si
+  el proveedor respondió 401, 402, 403 o 404, o ``{"causa": "infraestructura_mcp", "pregunta",
+  "preguntas", "motivo"}`` si el servidor MCP falló en varias preguntas seguidas.
 - ``preguntas.csv``: una fila por pregunta ejecutada, columnas ``COLUMNAS_PREGUNTA``.
 - ``resumen.csv``: una fila por ámbito (global, cada categoría, provisionales), columnas
   ``COLUMNAS_RESUMEN``.
@@ -217,6 +218,9 @@ class ResultadoPregunta:
     llamadas: list[dict[str, Any]] = field(default_factory=list)
     escrituras_bloqueadas: list[str] = field(default_factory=list)
     error: str | None = None
+    # Llamadas a herramientas MCP que fallaron por infraestructura en la pregunta (cualquier turno):
+    # ``[{"servidor", "herramienta", "causa"}]``. Si hay alguna, ``error`` dice la primera.
+    fallas_herramientas: list[dict[str, str]] = field(default_factory=list)
     # Respuesta fallida por culpa de la petición del bot: el proveedor la rechazó con HTTP 400,
     # 413 o 422, o quedó sin respuesta a tiempo por segunda vez («sin respuesta a tiempo, dos
     # veces»). No es SATURADO: cuenta como incorrecta (el juez la califica así sin llamar al

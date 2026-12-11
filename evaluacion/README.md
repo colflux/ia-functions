@@ -62,6 +62,7 @@ rejuzgada es la 1 y ya tenía segunda opinión, esta se repite con `--rehacer` a
 | `copia_api.py` | Lee la copia y resuelve las referencias `copia:/<ruta>\|<pasos>` de marcadores y valores esperados. | — |
 | `ejecutar.py` | Corre el banco dentro del proceso con el mismo orquestador de `/chat`, una pregunta a la vez, con un usuario distinto por pregunta. Reanudable. Escribe la carpeta de la corrida y el libro `consumo_bot.jsonl`. | Cerebras |
 | `entorno.py` | Verificación previa (fuentes, auxiliares, embeddings, corpus, MCP). Si falta algo, aborta antes de la primera pregunta. | — |
+| `infra_mcp.py` | Chequeo previo de los servidores MCP (varias sesiones seguidas) y observación de cada llamada a sus herramientas: distingue una falla de infraestructura (falla técnica) de una respuesta normal de la herramienta, sin cambiar lo que hace el bot. | — |
 | `medicion.py` | Envuelve el proveedor del modelo: anota tokens, modelo, latencia y la causa de cada rechazo (nunca textos). Decide si un rechazo es SATURADO, «sin respuesta a tiempo» o respuesta fallida del bot. | — |
 | `chequeos.py` | Chequeos automáticos de cada respuesta: herramientas, negativa, valores y fuentes. | — |
 | `corrida.py` | Selección de preguntas, métricas, falta de insumo, errores del banco y totales del bot. | — |
@@ -244,6 +245,13 @@ modo de sesión, `BUCKET_NAME` vacío, modelo y dimensión de embeddings (y que 
 base), formato de `EVAL_HERRAMIENTAS_AUXILIARES` y la huella del corpus. Si falta algo, aborta con
 «falta tal fuente» (código 2) sin gastar. Todo queda registrado en la corrida, sin llaves.
 
+**Servidores MCP.** Antes de todo eso abre 3 sesiones seguidas contra cada servidor de
+`MCP_SERVERS` (cada una inicializa y lista las herramientas, como el bot, que abre una sesión por
+llamada). Si alguna falla, termina con código 2, sin carpeta de corrida y sin gastar: «el servidor
+MCP … no responde» o «… no responde después de la primera sesión» (p. ej. un `mcp-backend` con
+otra versión de anyio que la fijada en `requirements.txt`). Revisa `logs mcp-backend` y reconstruye
+la imagen si hace falta (`infra_mcp.py`).
+
 **Sesión.** `--sesion simulada` envía las preguntas con `sesion: reportador` con un reportador
 simulado DENTRO del proceso del ejecutor (token centinela, sin credenciales reales ni llamadas a
 `/api/auth/me/`). Con `--sesion ninguna`, esas preguntas se excluyen y se marcan.
@@ -282,6 +290,16 @@ Las preguntas de grupos de Telegram (G01, G02, G04) nunca se corren: se prueban 
 | «Sin respuesta a tiempo»: se agotó la espera del cliente, HTTP 408 o 504 | La 1.ª vez, SATURADO (repetible) | No. Si al repetirla vuelve a pasar, es falla del bot («sin respuesta a tiempo, dos veces») y cuenta como `incorrecta` |
 | HTTP 400, 413 o 422 (la petición del bot no es válida o es muy grande) | Respuesta fallida del bot (`fallo_bot`) | Sí, como `incorrecta` |
 | Error del sistema dentro del proceso | Falla técnica (`errores`, `ERROR_CORRIDA` en el juez) | No. Repítela con `--repetir-saturadas` |
+| Una herramienta MCP falló por infraestructura (transporte, 5xx, conexión, `ExceptionGroup` del cliente; o la API pública con 5xx o sin conexión dentro de la herramienta) | Falla técnica (`error` y `fallas_herramientas`), aunque el bot haya respondido algo | No. Repítela con `--repetir-saturadas`; con **3 preguntas seguidas** así, **la corrida se para sola** (código 2) |
+
+**Herramientas MCP.** El bot no se entera de una caída del servidor MCP: el registro de
+herramientas le entrega `{"error": …}` y el bot contesta «no hay datos» o «no alcancé a armar la
+respuesta». El ejecutor observa cada proveedor MCP del registro (sin tocar `app/`: ve la excepción y
+la vuelve a lanzar, así que el bot se comporta igual que en producción) y marca la pregunta como
+falla técnica, no como falla del bot. Una respuesta normal de la herramienta («demasiados sitios»,
+«sin datos», «no hay ningún sitio…», argumentos inválidos) no se marca. Las preguntas que no llaman
+a ninguna herramienta MCP no cortan ni reinician la cuenta de seguidas; una que la llama sin falla
+la reinicia. Al pararse, `corrida.detencion` trae `causa: infraestructura_mcp` y las preguntas.
 
 **Turnos previos.** Si falla un turno anterior de una conversación, la conversación se corta ahí y
 la pregunta queda SATURADO o falla del bot según la causa, con el prefijo «turno previo: …».
@@ -335,8 +353,10 @@ esa carpeta) empieza por una letra o un número y solo admite letras, números, 
 
 Códigos de salida de `ejecutar`: **0** bien; **1** errores del banco (PARAR: la corrida no empezó;
 corrige el banco y vuelve a correr, ver arriba); **2** no se pudo correr (falta algo en el entorno, ruta
-mala) o el proveedor la detuvo (401, 402, 403 o 404: la consola dice qué
-revisar); **130** interrumpida (sigue con `--reanudar <carpeta>`). La consola termina con el
+mala, o un servidor MCP no responde en el chequeo previo: sin carpeta ni gasto), el proveedor la
+detuvo (401, 402, 403 o 404: la consola dice qué revisar) o el servidor MCP falló por
+infraestructura en 3 preguntas seguidas (sigue con `--reanudar <carpeta> --repetir-saturadas`
+cuando esté arriba); **130** interrumpida (sigue con `--reanudar <carpeta>`). La consola termina con el
 «Siguiente paso» y sus comandos con rutas relativas al repositorio (la copia, en
 `evaluacion/datos/`, tiene la misma ruta dentro y fuera del contenedor). Variables propias del ejecutor:
 `EVAL_BASE_DESECHABLE=1` (obligatoria), `EVALUACION_ANEXOS`, `EVAL_COPIA_API`, `EVAL_BANCO`,

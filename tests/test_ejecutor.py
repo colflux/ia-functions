@@ -1404,3 +1404,155 @@ def test_errores_del_so_en_espanol(entorno, tmp_path):
         ejecutar(Opciones(banco=tmp_path / "no-hay-banco", salida=entorno["tmp"] / "resultados", corrida="x"),
                  dormir=lambda s: None, obtener_indice=_indice)
     assert "falta un banco válido" in str(exc.value) and "Errno" not in str(exc.value)
+
+
+# ── servidor MCP caído (infraestructura, no el bot) ─────────────────────────
+
+def _caida_mcp() -> ExceptionGroup:
+    """Lo que lanza el cliente MCP cuando el servidor responde 500: el error HTTP dentro del
+    ExceptionGroup del grupo de tareas de streamablehttp_client."""
+    respuesta = httpx.Response(500, request=httpx.Request("POST", "http://mcp-en-proceso/mcp"))
+    error = httpx.HTTPStatusError("Server error '500 Internal Server Error' for url 'http://mcp-en-proceso/mcp'",
+                                  request=respuesta.request, response=respuesta)
+    return ExceptionGroup("unhandled errors in a TaskGroup", [error])
+
+
+class McpQueFalla(McpEnProceso):
+    """Lista bien (el chequeo previo pasa), pero las llamadas cuyo número está en ``fallan``
+    (contando desde 1, en toda la prueba) lanzan como el cliente real ante un 500."""
+    fallan: set[int] | None = None  # None: todas fallan
+    llamadas = 0
+
+    def call_tool(self, name, arguments):
+        McpQueFalla.llamadas += 1
+        if McpQueFalla.fallan is None or McpQueFalla.llamadas in McpQueFalla.fallan:
+            raise _caida_mcp()
+        return super().call_tool(name, arguments)
+
+
+@pytest.fixture
+def mcp_que_falla(monkeypatch):
+    McpQueFalla.fallan, McpQueFalla.llamadas = None, 0
+    monkeypatch.setattr(c, "McpToolProvider", McpQueFalla)
+    return McpQueFalla
+
+
+MCP_SEGUIDAS = "".join(
+    f"  - {{id: MS{n}, tipo: datos, texto: \"¿cuántos sitios hay en la zona {n}?\", respuesta_esperada: x, "
+    "herramientas_aceptadas: [[listar_sitios]]}\n" for n in range(1, 5))
+
+
+def _main(entorno, monkeypatch, corrida: str, solo: str) -> int:
+    from evaluacion import ejecutar as modulo
+    monkeypatch.setattr("evaluacion.entorno.obtener_indice_wiki", _indice)
+    return modulo.main(["--banco", str(entorno["tmp"] / "banco"), "--copia-api", str(entorno["copia"]),
+                        "--sesion", "simulada", "--pausa", "0", "--salida", str(entorno["tmp"] / "resultados"),
+                        "--corrida", corrida, "--solo", solo])
+
+
+def test_chequeo_previo_mcp_que_se_cae_tras_la_primera_sesion_no_empieza(entorno, monkeypatch, capsys):
+    sesiones = []
+
+    class McpUnaSesion(McpEnProceso):
+        def __init__(self, url):
+            sesiones.append(url)
+            if len(sesiones) > 1:  # como mcp 1.9.0 con anyio 4.16: la segunda sesión ya da 500
+                raise _caida_mcp()
+            super().__init__(url)
+
+    monkeypatch.setattr(c, "McpToolProvider", McpUnaSesion)
+    assert _main(entorno, monkeypatch, "mcp", "B06,F01") == 2
+    err = capsys.readouterr().err
+    assert ("el servidor MCP «mcp-backend» (http://mcp-en-proceso) no responde después de la primera sesión "
+            "(falló la sesión 2 de 3 seguidas): ExceptionGroup: HTTPStatusError: Server error '500") in err
+    assert "Es infraestructura, no el bot, y no se gastó nada" in err and "logs mcp-backend" in err
+    assert sesiones == ["http://mcp-en-proceso"] * 2  # se detuvo en la que falló
+    assert ModeloFalso.vistos == []  # ni una llamada al modelo
+    assert not (entorno["tmp"] / "resultados" / "mcp").exists()
+
+
+def test_chequeo_previo_mcp_que_no_responde_desde_la_primera(entorno, monkeypatch):
+    def caido(url):
+        raise httpx.ConnectError("All connection attempts failed")
+
+    monkeypatch.setattr(c, "McpToolProvider", caido)
+    with pytest.raises(EntornoInvalido) as e:
+        _correr(entorno, solo=["B06"])
+    assert "el servidor MCP «mcp-backend» (http://mcp-en-proceso) no responde: ConnectError: All connection" in str(e.value)
+    assert ModeloFalso.vistos == [] and not (entorno["tmp"] / "resultados" / "prueba").exists()
+
+
+def test_herramienta_mcp_caida_es_falla_tecnica_y_se_repite(entorno, mcp_que_falla):
+    doc = _correr(entorno, solo=["B01", "B06"])
+    r = _por_id(doc)
+    b06 = r["B06"]
+    assert b06["error"] == ("herramienta MCP listar_sitios (mcp-backend) falló por infraestructura: ExceptionGroup: "
+                            "HTTPStatusError: Server error '500 Internal Server Error' for url "
+                            "'http://mcp-en-proceso/mcp'")
+    assert b06["fallas_herramientas"] == [{"servidor": "mcp-backend", "herramienta": "listar_sitios",
+                                           "causa": b06["error"].split("infraestructura: ", 1)[1]}]
+    # no es falla del bot: fuera de la precisión, sin chequeos ni revisión a mano
+    assert not b06["fallo_bot"] and not b06["saturado"] and b06["enrutamiento_ok"] is None
+    assert b06["herramientas_ok"] is None and not b06["revisar_a_mano"]
+    assert b06["herramientas_usadas"] == ["listar_sitios"] and b06["respuesta"]  # lo que vería la persona
+    assert doc["errores"] == {"B06": b06["error"]} and doc["global"]["fallos_bot"] == 0
+    assert not r["B01"]["error"] and r["B01"]["fallas_herramientas"] == []
+    # el bot no cambia: el registro le entregó al modelo el mismo {"error"} que en producción
+    assert "Hay None sitios" in b06["respuesta"]
+    # con el servidor arriba, --repetir-saturadas la vuelve a preguntar
+    mcp_que_falla.fallan = set()
+    doc2 = ejecutar(Opciones(reanudar=Path(doc["_carpeta"]), pausa_s=0, repetir_saturadas=True),
+                    dormir=lambda s: None, obtener_indice=_indice)
+    b06 = _por_id(doc2)["B06"]
+    assert b06["intento"] == 2 and not b06["error"] and b06["fallas_herramientas"] == []
+    assert b06["valores"] == {"3": True} and doc2["errores"] == {}
+
+
+def test_tres_preguntas_seguidas_con_el_mcp_caido_detienen_la_corrida(entorno, monkeypatch, capsys, mcp_que_falla):
+    _agregar_preguntas(entorno, MCP_SEGUIDAS)
+    # F01 no llama al MCP: no corta ni reinicia la cuenta
+    assert _main(entorno, monkeypatch, "caida", "B06,F01,MS1,MS2,MS3") == 2
+    err = capsys.readouterr().err
+    assert ("No se pudo seguir con la evaluación: el servidor MCP «mcp-backend» falló por infraestructura en 3 "
+            "preguntas seguidas (B06, MS1, MS2; la última: ExceptionGroup: HTTPStatusError") in err
+    assert "Es infraestructura, no el bot" in err and "logs mcp-backend" in err
+    assert "--reanudar" in err and "--repetir-saturadas" in err
+    doc = leer_corrida(entorno["tmp"] / "resultados" / "caida")
+    assert doc["corrida"]["estado"] == "detenida"
+    det = doc["corrida"]["detencion"]
+    assert det["causa"] == "infraestructura_mcp" and det["preguntas"] == ["B06", "MS1", "MS2"] and det["pregunta"] == "MS2"
+    assert [x["id"] for x in doc["resultados"]] == ["B06", "F01", "MS1", "MS2"]  # MS3 no se preguntó
+    assert set(doc["errores"]) == {"B06", "MS1", "MS2"} and doc["global"]["fallos_bot"] == 0
+
+
+def test_una_llamada_mcp_que_responde_reinicia_la_cuenta(entorno, mcp_que_falla):
+    _agregar_preguntas(entorno, MCP_SEGUIDAS)
+    mcp_que_falla.fallan = {1, 2, 4, 5}  # B06, MS1 fallan; MS2 responde; MS3, MS4 fallan
+    doc = _correr(entorno, solo=["B06", "MS1", "MS2", "MS3", "MS4"])
+    assert doc["corrida"]["estado"] == "completa"
+    assert set(doc["errores"]) == {"B06", "MS1", "MS3", "MS4"}
+
+
+def test_respuestas_normales_de_las_herramientas_no_son_falla_tecnica(entorno, monkeypatch):
+    class McpQueNoEncuentra(McpEnProceso):
+        def call_tool(self, name, arguments):
+            # Lo que dicen las herramientas cuando no hay datos: respuestas normales, no infraestructura.
+            return {"error": "Hay demasiados sitios que coinciden; filtra por nombre.", "sin_datos": True,
+                    "total_sitios": 0}
+
+    monkeypatch.setattr(c, "McpToolProvider", McpQueNoEncuentra)
+    _agregar_preguntas(entorno, MCP_SEGUIDAS)
+    doc = _correr(entorno, solo=["B06", "MS1", "MS2", "MS3"])
+    assert doc["corrida"]["estado"] == "completa" and doc["errores"] == {}
+    assert all(x["fallas_herramientas"] == [] and not x["error"] for x in doc["resultados"])
+    # y en la corrida normal, con las herramientas reales en el proceso, tampoco
+    doc = _correr(entorno, corrida="normal")
+    assert all(x["fallas_herramientas"] == [] for x in doc["resultados"])
+
+
+def test_consola_separa_las_fallas_tecnicas_del_mcp(entorno, monkeypatch, capsys, mcp_que_falla):
+    assert _main(entorno, monkeypatch, "cons", "B01,B06") == 0
+    salida = capsys.readouterr().out
+    assert "Falla técnica (la pregunta no terminó; fuera de la precisión): 1 pregunta — B06" in salida
+    assert ("De ellas, 1 porque una herramienta MCP falló por infraestructura (no es el bot): B06. Revisa el "
+            "servicio mcp-backend antes de repetirlas.") in salida
