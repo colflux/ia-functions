@@ -6,21 +6,40 @@ explícita (gasta crédito del proveedor del juez):
     python -m evaluacion.juez --judge evaluacion/resultados/<corrida>/corrida.json
 
 Por pregunta: la evidencia (pregunta, turnos previos, respuesta esperada, valores calculados de
-la copia de la API, criterio del revisor y la respuesta del bot) va al juez como datos; el juez
-da la probabilidad de «sí» de cada criterio que aplica (exactitud, unidades, alcance, claridad).
-La herramienta sale del chequeo automático de la corrida y el largo se cuenta aquí. Resultado:
-``correcta``, ``parcial`` (falla solo claridad) o ``incorrecta``. Un criterio con confianza baja
-marca la pregunta como ``dudosa`` (para revisarla o pasarla a un juez más fuerte). Una fila que
+la copia de la API, criterio del revisor, funciones reales de la plataforma y la respuesta del
+bot) va al juez como datos, con las preguntas PUNTUALES de sí o no de esa pregunta (``debe`` y
+``no_debe`` del banco y las generales que aplican, de ``evaluacion.rubrica``), todas en una sola
+llamada; el juez da la probabilidad de «sí» de cada una. La herramienta sale del chequeo
+automático de la corrida y el largo se cuenta aquí. Resultado, con la regla determinista de
+``rubrica.calificar_puntuales``: ``incorrecta`` si falla una puntual de contenido, unidades o
+alcance (o la herramienta), ``parcial`` si solo falla claridad o el largo, ``correcta`` si no.
+Una respuesta es ``dudosa`` si sus puntuales en zona gris (p entre 0,35 y 0,65 con la confianza
+mínima por defecto) podrían cambiar el veredicto: voltear una sola, o todas a «no» o todas a «sí»
+(``rubrica.variantes_grises``). Esas van primero a la segunda opinión. Cada fila guarda el detalle de sus puntuales
+(p_si y confianza) y cuáles fallan. Una fila que
 el ejecutor marcó con ``fallo_bot`` (el proveedor rechazó la llamada por un error del bot, p. ej.
 «HTTP 400» o «sin respuesta a tiempo, dos veces») es ``incorrecta`` sin llamar al juez. Lo mismo
 una respuesta que nombra un ``valores_prohibidos`` de su pregunta (p. ej. W08: «docker»): es
 ``incorrecta`` de forma determinista, con los términos en ``prohibidos`` y en el motivo.
 
 Antes de la primera llamada comprueba que la corrida no tenga errores del banco (``errores_banco``:
-esa corrida no se juzga, se repite), que el banco sea el mismo de la corrida (huella sha256;
-``--permitir-banco-distinto`` lo salta y queda registrado), que ``TYPESAFE_API_KEY`` tenga una
-llave y no esté vacía ni con un valor de plantilla («COMPLETAR»). Si algo falta, termina con
-código 2 sin gastar. No pide precios: registra tokens y el costo lo calcula el informe.
+esa corrida no se juzga, se repite), que lo que se mide en sus preguntas no haya cambiado en el
+banco (ver abajo), que cada pregunta por juzgar tenga sus preguntas puntuales en el banco y que
+sus marcadores tengan valor (si no, es un error del banco: dice cuáles y no arranca), que
+``TYPESAFE_API_KEY`` tenga una llave y no esté vacía ni con un valor de plantilla («COMPLETAR»).
+Si algo falta, termina con código 2 sin gastar.
+
+Banco de la corrida y banco de ahora (``banco.comparar_con_corrida``): la corrida guarda la huella
+completa del banco y la huella **sin las preguntas puntuales** (``sha256_sin_puntuales``, la global
+y la de cada pregunta; ``debe``, ``no_debe`` y ``omitir_generales`` no cambian lo que ve el bot ni
+lo que se mide). Agregar o corregir puntuales después de correr no impide juzgar; agregar preguntas
+que la corrida no corrió, tampoco. Si cambió lo que se mide (respuesta esperada, valores, texto…)
+en preguntas de la corrida, no arranca y dice cuáles: se juzgan con el banco de ahora solo con
+``--aceptar-cambios <ids>`` (exactamente esas; quedan en ``banco_cambios_aceptados`` y el informe
+las marca). Una corrida anterior a esa huella necesita ``--banco-de-la-corrida <carpeta>`` (el banco
+tal como estaba al correr, p. ej. sacado de git): se comprueba que su huella completa sea la de la
+corrida y con él se calcula qué cambió. ``--permitir-banco-distinto`` juzga sin comprobar nada y
+queda registrado. No pide precios: registra tokens y el costo lo calcula el informe.
 
 Ante el primer 401 (llave inválida), 402 (sin crédito) o 403 (sin permiso) de TypeSafe se
 detiene (código 2): guarda lo hecho, no marca FAILED las preguntas que no alcanzó a llamar y
@@ -36,8 +55,8 @@ se vuelven a juzgar. SATURADO, ERROR_CORRIDA, NO_REFERENCE y FALTA_INSUMO se rec
 desde la corrida: después de repetir las saturadas o las fallas técnicas con el ejecutor
 (``--reanudar --repetir-saturadas``), las que ya tienen respuesta se juzgan. ``--rehacer``
 descarta lo anterior. Un juicio hecho con otra configuración (rúbrica, versión de la evidencia,
-modelo, umbral, confianza mínima, una llamada por criterio, tope de caracteres, largo máximo o
-banco) no se mezcla.
+modelo, umbral, confianza mínima, tope de caracteres, largo máximo o banco, que cubre las
+puntuales) no se mezcla; uno de otra versión del juez (``ESQUEMA_JUEZ``) tampoco.
 
 Sin reintentos dentro de la librería de JEV: así cada llamada facturable queda en el libro; el
 reintento es repetir el comando (solo vuelve a juzgar las FAILED).
@@ -58,8 +77,8 @@ mismo comando), 2 si no se pudo empezar, si TypeSafe respondió 401, 402 o 403, 
 leer o escribir un archivo, 130 si se interrumpió.
 
 Variables: ``TYPESAFE_API_KEY``, ``JUEZ_MODELO`` (``jev-1.13.0``),
-``JUEZ_PAUSA_S`` (1), ``JUEZ_UMBRAL`` (0.5), ``JUEZ_CONFIANZA_MIN`` (0.5), ``JUEZ_MAX_CHARS``
-(2500), ``JUEZ_MAX_PALABRAS`` (150).
+``JUEZ_PAUSA_S`` (1), ``JUEZ_UMBRAL`` (0.5), ``JUEZ_CONFIANZA_MIN`` (0.3: zona gris de 0,35 a 0,65),
+``JUEZ_MAX_CHARS`` (2500), ``JUEZ_MAX_PALABRAS`` (150).
 """
 
 from __future__ import annotations
@@ -78,7 +97,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from evaluacion.banco import ErrorBanco, Pregunta, cargar_banco, sha256_banco
+from evaluacion.banco import (
+    BancoNoVerificable, ComparacionBanco, ErrorBanco, Pregunta, cargar_banco, comparar_con_corrida,
+)
 from evaluacion.chequeos import es_saturado, valores_prohibidos_encontrados
 from evaluacion.esquema import (
     COBRO_COBRADA, COBRO_DESCONOCIDO, COBRO_RECHAZADA, cobro_de, escribir_atomico, leer_corrida, mensaje_error_so,
@@ -90,11 +111,13 @@ from evaluacion.juez_jev import (
     modelo_configurado,
 )
 from evaluacion.rubrica import (
-    CORRECTA, CRITERIOS, INCORRECTA, MAX_CHARS, MAX_PALABRAS, PARCIAL, aplica, calificar, componentes_huella,
-    contar_palabras, evidencia, huella_rubrica,
+    CONFIANZA_MIN, CORRECTA, CRITERIOS, INCORRECTA, MAX_CHARS, MAX_PALABRAS, PARCIAL, UMBRAL, MarcadorSinValor,
+    SinPuntuales, calificar_puntuales, componentes_huella, contar_palabras, describir_unidades, estado_jev,
+    huella_rubrica, preguntas_jev, puntuales_de,
 )
 
-ESQUEMA_JUEZ = "colflux-eval-juez/3"
+# 4: preguntas puntuales (``puntuales``, ``puntuales_fallan``, ``dudosa_por`` en cada fila).
+ESQUEMA_JUEZ = "colflux-eval-juez/4"
 SUFIJO_JSON = ".juez.json"
 SUFIJO_CSV = ".juez.csv"
 LIBRO_CONSUMO = "consumo_juez.jsonl"
@@ -102,17 +125,24 @@ LIBRO_CONSUMO = "consumo_juez.jsonl"
 ENV_JUEZ = "el .env de la raíz del repositorio"
 REPO = Path(__file__).resolve().parents[1]
 
-AYUDA = """Juez de la corrida: califica cada respuesta del bot con la rúbrica (exactitud, unidades,
-alcance, claridad; la herramienta y el largo se miden sin juez). Corre sobre una corrida ya
-guardada, fuera de Docker y desde la raíz del repositorio, y gasta crédito de TypeSafe. Lee la
-llave y la configuración del .env de la raíz (las variables del entorno, si están, mandan):
+AYUDA = """Juez de la corrida: califica cada respuesta del bot con sus preguntas puntuales de sí o
+no (las del banco y las generales de la rúbrica, todas en una llamada; la herramienta y el largo
+se miden sin juez). Corre sobre una corrida ya guardada, fuera de Docker y desde la raíz del
+repositorio, y gasta crédito de TypeSafe. Lee la llave y la configuración del .env de la raíz (las
+variables del entorno, si están, mandan):
 
     .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/<corrida>
 
-Antes de la primera llamada comprueba que la corrida no tenga errores del banco, que el banco
-sea el de la corrida y que TYPESAFE_API_KEY tenga una llave (no vacía ni «COMPLETAR»); si algo
-falta, termina con código 2 sin gastar. No pide precios: registra tokens y el informe calcula el
-costo.
+Antes de la primera llamada comprueba que la corrida no tenga errores del banco, que lo que se
+mide en sus preguntas no haya cambiado en el banco (agregar o corregir preguntas puntuales sí se
+puede), que cada pregunta por juzgar tenga sus preguntas puntuales (revísalas sin gastar con:
+.venv/bin/python -m evaluacion.revisar_banco --estricto) y que TYPESAFE_API_KEY tenga una llave
+(no vacía ni «COMPLETAR»); si algo falta, termina con código 2 sin gastar. No pide precios:
+registra tokens y el informe calcula el costo.
+
+Si cambió lo que se mide en algunas preguntas de la corrida, dice cuáles; júzgalas con el banco de
+ahora solo a propósito, con --aceptar-cambios <ids> (el informe las marca). Una corrida anterior a
+la huella sin puntuales necesita --banco-de-la-corrida <carpeta> (ver la GUIA).
 
 Ante el primer 401 (llave inválida), 402 (sin crédito) o 403 (sin permiso) de TypeSafe se
 detiene, guarda lo hecho y dice qué revisar.
@@ -127,27 +157,27 @@ comando); 2 no se pudo empezar, TypeSafe respondió 401/402/403, o no se pudo le
 archivo; 130 interrumpido.
 
 Variables (en el .env, bloque «Evaluación» de .env.example): TYPESAFE_API_KEY, JUEZ_MODELO
-(jev-1.13.0), JUEZ_PAUSA_S (1), JUEZ_UMBRAL (0.5), JUEZ_CONFIANZA_MIN (0.5), JUEZ_MAX_CHARS (2500),
-JUEZ_MAX_PALABRAS (150).
+(jev-1.13.0), JUEZ_PAUSA_S (1), JUEZ_UMBRAL (0.5), JUEZ_CONFIANZA_MIN (0.3: zona gris de 0,35 a
+0,65), JUEZ_MAX_CHARS (2500), JUEZ_MAX_PALABRAS (150).
 Guía completa: evaluacion/GUIA_CORRIDA.txt.
 """
 
 PAUSA_S = 1.0
-UMBRAL = 0.5
-CONFIANZA_MIN = 0.5
 MAX_MOTIVO = 300
+MAX_ERRORES_BANCO = 15  # cuántas preguntas sin puntuales nombra el mensaje (las demás se cuentan)
 
 JUZGADA, FAILED, SATURADO = "JUZGADA", "FAILED", "SATURADO"
 ERROR_CORRIDA, NO_REFERENCE, FALTA_INSUMO = "ERROR_CORRIDA", "NO_REFERENCE", "FALTA_INSUMO"
 # Al reanudar solo se conservan las JUZGADA con la misma huella de respuesta; lo demás se
 # recalcula desde la corrida o se vuelve a juzgar (ver ``juzgar_corrida``).
 
-COLUMNAS_CSV = ["id", "tipo", "outcome", "resultado", "dudosa", *CRITERIOS, "motivo", "prohibidos",
-                "modelo", "modelo_devuelto", "llamadas", "tokens_entrada", "tokens_salida"]
+COLUMNAS_CSV = ["id", "tipo", "outcome", "resultado", "dudosa", *CRITERIOS, "puntuales_que_fallan",
+                "puntuales_dudosas", "motivo", "prohibidos", "modelo", "modelo_devuelto", "llamadas",
+                "tokens_entrada", "tokens_salida"]
 
 # Nombres legibles de lo que forma la huella del juicio (para decir qué cambió).
 _NOMBRES_HUELLA = {"rubrica": "rúbrica", "modelo": "modelo", "max_palabras": "largo máximo",
-                   "umbral": "umbral", "confianza_min": "confianza mínima", "por_criterio": "una llamada por criterio",
+                   "umbral": "umbral", "confianza_min": "confianza mínima",
                    "max_chars": "tope de caracteres", "banco_sha256": "banco",
                    "version_evidencia": "versión de la evidencia"}
 
@@ -170,6 +200,11 @@ class ResultadoJuez:
     resultado: str | None = None          # correcta | parcial | incorrecta (solo JUZGADA)
     dudosa: bool = False
     criterios: dict[str, Any] | None = None
+    # Detalle de cada pregunta puntual (id, categoría, origen, texto, p_si, confianza, cumple,
+    # zona_gris), las unidades que fallan y las grises que cambiarían el veredicto.
+    puntuales: list[dict[str, Any]] = field(default_factory=list)
+    puntuales_fallan: list[str] = field(default_factory=list)
+    dudosa_por: list[str] = field(default_factory=list)
     motivo: str = ""
     proveedor: str = ""
     modelo: str = ""                      # el pedido (fijado); el informe le pone el precio a este
@@ -195,7 +230,6 @@ class Config:
     max_chars: int = MAX_CHARS
     max_palabras: int = MAX_PALABRAS
     max_llamadas: int | None = None
-    por_criterio: bool = False
     modelo: str | None = None  # JUEZ_MODELO (None: el predeterminado)
 
     @classmethod
@@ -332,8 +366,9 @@ def juzgar_una(pregunta: Pregunta, r: dict[str, Any], valores: list[Any], evalua
     res = ResultadoJuez(id=r["id"], tipo=r.get("tipo") or pregunta.tipo, outcome=FAILED,
                         provisional=bool(r.get("provisional")), proveedor=PROVEEDOR, modelo=cfg.modelo_efectivo,
                         respuesta_sha256=huella_respuesta(r))
-    aplican = aplica(pregunta, valores)
-    estado = evidencia(pregunta, r, valores, cfg.max_chars, parametros)
+    # Las puntuales ya se comprobaron antes de la primera llamada (``puntuales_por_juzgar``).
+    puntuales = puntuales_de(pregunta, parametros, valores)
+    estado = estado_jev(pregunta, r, valores, cfg.max_chars, parametros)
 
     def consumir(usos: list[UsoLlamada]) -> None:
         for uso in usos:
@@ -351,7 +386,7 @@ def juzgar_una(pregunta: Pregunta, r: dict[str, Any], valores: list[Any], evalua
             anotar(linea_perdida(cfg, res.id, causa))
 
     try:
-        salida = evaluador.evaluar(estado, [c for c, si in aplican.items() if si])
+        salida = evaluador.evaluar(estado, preguntas_jev(puntuales))
     except ErrorAccesoJev as exc:
         consumir(list(exc.usos))
         raise
@@ -373,12 +408,52 @@ def juzgar_una(pregunta: Pregunta, r: dict[str, Any], valores: list[Any], evalua
     # Un evaluador sin detalle por llamada (p. ej. uno simulado) se anota como una sola línea.
     consumir(list(salida.usos) or [UsoLlamada(salida.modelo, salida.tokens_entrada, salida.tokens_salida)])
     res.llamadas = salida.llamadas
-    nota = calificar(salida.probabilidades, aplican, r.get("herramientas_ok"), contar_palabras(r.get("respuesta")),
-                     cfg.umbral, cfg.confianza_min, cfg.max_palabras)
+    nota = calificar_puntuales(puntuales, salida.probabilidades, r.get("herramientas_ok"),
+                               contar_palabras(r.get("respuesta")), cfg.umbral, cfg.confianza_min, cfg.max_palabras)
     res.outcome, res.resultado, res.dudosa = JUZGADA, nota.resultado, nota.dudosa
-    res.criterios = nota.como_dict()["criterios"]
-    res.motivo = ", ".join(f"{n} no cumple" for n, c in nota.criterios.items() if c.aplica and not c.cumple)
+    detalle = nota.como_dict()
+    res.criterios, res.puntuales = detalle["criterios"], detalle["puntuales"]
+    res.puntuales_fallan, res.dudosa_por = detalle["puntuales_fallan"], detalle["dudosa_por"]
+    res.motivo = motivo_puntuales(nota.criterios, nota.puntuales_fallan)
     return res
+
+
+def motivo_puntuales(criterios: dict[str, Any], fallan: list[str]) -> str:
+    """«herramienta no cumple; fallan: d2, g_claridad_sencilla; 180 palabras > 150» (vacío si
+    no falla nada)."""
+    partes = []
+    herramienta = criterios.get("herramienta")
+    if herramienta is not None and herramienta.aplica and not herramienta.cumple:
+        partes.append("herramienta no cumple")
+    if fallan:
+        partes.append("fallan: " + ", ".join(fallan))
+    claridad = criterios.get("claridad")
+    if claridad is not None and claridad.nota:
+        partes.append(claridad.nota)
+    return "; ".join(partes)[:MAX_MOTIVO]
+
+
+def puntuales_por_juzgar(pendientes: list[tuple[Pregunta, dict[str, Any]]],
+                         parametros_de: Callable[[Pregunta], dict[str, Any]],
+                         valores_de: Callable[[Pregunta], list[Any]]) -> list[str]:
+    """Los problemas del banco que impiden juzgar (vacía si no hay): preguntas por juzgar sin
+    preguntas puntuales o con un marcador sin valor. Se comprueba antes de la primera llamada."""
+    sin, marcadores = [], []
+    for pregunta, _ in pendientes:
+        try:
+            puntuales_de(pregunta, parametros_de(pregunta), valores_de(pregunta))
+        except SinPuntuales:
+            sin.append(pregunta.id)
+        except MarcadorSinValor as exc:
+            marcadores.append(str(exc))
+    problemas = []
+    if sin:
+        nombradas = ", ".join(sin[:MAX_ERRORES_BANCO]) + (f" y {len(sin) - MAX_ERRORES_BANCO} más"
+                                                         if len(sin) > MAX_ERRORES_BANCO else "")
+        problemas.append(f"{len(sin)} {'pregunta por juzgar no tiene' if len(sin) == 1 else 'preguntas por juzgar no tienen'} "
+                         f"preguntas puntuales (debe) en el banco: {nombradas}")
+    problemas += marcadores
+    return problemas
 
 
 # ---------------------------------------------------------------- libro de consumo
@@ -512,6 +587,12 @@ def _celda(valor: Any) -> Any:
     return valor
 
 
+def texto_puntuales(fila: dict[str, Any], ids: list[str]) -> str:
+    """Las puntuales ``ids`` de una fila, legibles: «d2 (contenido, p=0,31): ¿Da …? | …»."""
+    return " | ".join(f"{x['id']} ({x['categoria']}, p={numero_co(x['p_si'], 2)}): {x['pregunta']}"
+                      for x in describir_unidades(fila.get("puntuales") or [], ids))
+
+
 def csv_juez(resultados: list[dict[str, Any]]) -> str:
     salida = io.StringIO()
     escritor = csv.DictWriter(salida, fieldnames=COLUMNAS_CSV, extrasaction="ignore")
@@ -519,6 +600,8 @@ def csv_juez(resultados: list[dict[str, Any]]) -> str:
     for r in resultados:
         fila = {c: ("" if r.get(c) is None else r.get(c)) for c in COLUMNAS_CSV}
         fila["prohibidos"] = ", ".join(r.get("prohibidos") or [])
+        fila["puntuales_que_fallan"] = texto_puntuales(r, list(r.get("puntuales_fallan") or []))
+        fila["puntuales_dudosas"] = texto_puntuales(r, list(r.get("dudosa_por") or []))
         for nombre in CRITERIOS:
             c = (r.get("criterios") or {}).get(nombre)
             fila[nombre] = ("" if not c else "no aplica" if not c["aplica"]
@@ -574,14 +657,82 @@ def _comprobar_listo(cfg: Config, carpeta: Path) -> None:
                         f"repite el comando:\n    {comando_juez(carpeta)}")
 
 
+def _comparar_banco(info_banco: dict[str, Any], ruta_banco: Any,
+                    banco_de_la_corrida: str | os.PathLike[str] | None) -> ComparacionBanco:
+    """``banco.comparar_con_corrida`` con los errores en el idioma del juez."""
+    try:
+        return comparar_con_corrida(info_banco, ruta_banco, banco_de_la_corrida)
+    except BancoNoVerificable as exc:
+        raise ErrorJuez(f"{exc}. Indica con --banco-de-la-corrida la carpeta del banco tal como estaba al correr "
+                        "(evaluacion/GUIA_CORRIDA.txt, «Juzgar una corrida hecha con otro banco»)") from None
+    except (ErrorBanco, OSError) as exc:
+        motivo = motivo_error_so(exc) if isinstance(exc, OSError) else str(exc)
+        raise ErrorJuez(f"el banco de --banco-de-la-corrida ({banco_de_la_corrida}) no se puede leer: {motivo}. "
+                        "Corrige la ruta y repite el comando") from None
+
+
+def _decidir_banco(comp: ComparacionBanco, ids_corrida: list[str], aceptar_cambios: list[str] | None,
+                   permitir_banco_distinto: bool) -> tuple[bool | None, list[str]]:
+    """Si se puede juzgar la corrida con el banco de ahora: (``banco_coincide``, cambios aceptados).
+
+    - Lo que se mide en las preguntas de la corrida es igual (el mismo banco, o solo cambiaron las
+      preguntas puntuales, o se agregaron preguntas que la corrida no corrió): se juzga.
+    - Cambió lo que se mide en algunas preguntas de la corrida (``comp.cambiadas``): solo con
+      ``--aceptar-cambios`` con exactamente esos ids; quedan en ``banco_cambios_aceptados`` y el
+      informe los marca.
+    - Corrida anterior a la huella sin puntuales y banco distinto: hace falta
+      ``--banco-de-la-corrida`` (para saber qué cambió) o ``--permitir-banco-distinto``.
+    - ``--permitir-banco-distinto`` juzga en cualquier caso y queda registrado."""
+    aceptadas = sorted({i.strip() for i in (aceptar_cambios or []) if i.strip()})
+    cambiadas = comp.cambiadas_en(ids_corrida)
+    if comp.coincide is True or (comp.coincide is False and cambiadas == []):
+        if aceptadas:
+            raise ErrorJuez(f"--aceptar-cambios nombra {', '.join(aceptadas)}, pero lo que se mide en las preguntas "
+                            "de la corrida no cambió. Quita --aceptar-cambios y repite el comando")
+        return True, []
+    if comp.coincide is False and cambiadas is not None:
+        if aceptadas == sorted(cambiadas):
+            return False, sorted(cambiadas)
+        if permitir_banco_distinto and not aceptadas:
+            return False, []
+        lista = ",".join(sorted(cambiadas))
+        if aceptadas:
+            sobran = sorted(set(aceptadas) - set(cambiadas))
+            faltan = sorted(set(cambiadas) - set(aceptadas))
+            detalle = "; ".join(x for x in (f"sobran {', '.join(sobran)}" if sobran else "",
+                                            f"faltan {', '.join(faltan)}" if faltan else "") if x)
+            raise ErrorJuez(f"--aceptar-cambios no coincide con las preguntas cuya parte medida cambió desde la "
+                            f"corrida ({detalle}). Si el cambio es a propósito, repite con "
+                            f"--aceptar-cambios {lista}")
+        raise ErrorJuez(f"desde la corrida cambió lo que se mide (respuesta esperada, valores, texto u otro campo "
+                        f"que no es una pregunta puntual) en {len(cambiadas)} de sus preguntas: "
+                        f"{', '.join(sorted(cambiadas))}. Sus respuestas podrían no corresponder a lo esperado "
+                        "ahora. Usa el banco de la corrida o, si el cambio es a propósito, repite con "
+                        f"--aceptar-cambios {lista} (el informe marca esas preguntas)")
+    if permitir_banco_distinto:
+        return comp.coincide, []
+    if comp.coincide is False:
+        raise ErrorJuez("el banco cambió desde la corrida y la corrida no guarda la huella del banco sin las "
+                        "preguntas puntuales (es anterior a ella), así que no se sabe si cambió lo que se mide. "
+                        "Indica con --banco-de-la-corrida la carpeta del banco tal como estaba al correr "
+                        "(evaluacion/GUIA_CORRIDA.txt, «Juzgar una corrida hecha con otro banco»), o repite con "
+                        "--permitir-banco-distinto si lo haces a propósito (queda registrado)")
+    raise ErrorJuez("la corrida no registra la huella de su banco, así que las respuestas esperadas podrían no "
+                    "corresponder. Repite el comando con --permitir-banco-distinto si lo haces a propósito (queda "
+                    "registrado)")
+
+
 def juzgar_corrida(ruta_corrida: str | os.PathLike[str], cfg: Config | None = None, *, evaluador: Any = None,
                    banco_ruta: str | os.PathLike[str] | None = None, rehacer: bool = False,
                    permitir_banco_distinto: bool = False,
+                   banco_de_la_corrida: str | os.PathLike[str] | None = None,
+                   aceptar_cambios: list[str] | None = None,
                    dormir: Callable[[float], None] = time.sleep, reloj: Callable[[], float] = time.monotonic,
                    al_terminar: Callable[[ResultadoJuez], None] | None = None) -> dict[str, Any]:
     """Juzga (o reanuda) una corrida guardada y devuelve el documento de ``<corrida>.juez.json``.
     ``evaluador`` se inyecta en las pruebas; si no, se arma JEV, después de comprobar la llave y
-    antes de la primera llamada."""
+    antes de la primera llamada. ``banco_de_la_corrida`` y ``aceptar_cambios``: ver
+    ``_decidir_banco``."""
     cfg = cfg or Config.desde_entorno()
     ruta = Path(ruta_corrida)
     try:
@@ -603,7 +754,6 @@ def juzgar_corrida(ruta_corrida: str | os.PathLike[str], cfg: Config | None = No
     ruta_banco = banco_ruta or info_banco.get("ruta")
     try:
         banco = cargar_banco(ruta_banco)
-        sha_usado = sha256_banco(ruta_banco)
     except (ErrorBanco, OSError, TypeError) as exc:
         if isinstance(exc, OSError):
             exc = motivo_error_so(exc)
@@ -612,19 +762,16 @@ def juzgar_corrida(ruta_corrida: str | os.PathLike[str], cfg: Config | None = No
                             "Corrige el banco o la ruta y repite el comando") from None
         raise ErrorJuez(f"el banco de la corrida ({ruta_banco or 'no registrado'}) no se puede cargar: {exc}. "
                         "Indica el banco con --banco <ruta> y repite el comando") from None
-    sha_corrida = info_banco.get("sha256")
-    banco_coincide = None if not sha_corrida else sha_usado == sha_corrida
-    if banco_coincide is not True and not permitir_banco_distinto:
-        motivo = ("la corrida no registra la huella de su banco" if banco_coincide is None
-                  else "el banco no es el mismo con el que se hizo la corrida (su huella sha256 cambió)")
-        raise ErrorJuez(f"{motivo}, así que las respuestas esperadas podrían no corresponder. Usa el banco "
-                        "de la corrida, o repite el comando con --permitir-banco-distinto si lo haces a "
-                        "propósito (queda registrado)")
+    ids_corrida = [r["id"] for r in corrida.get("resultados", []) if r.get("id")]
+    comparacion = _comparar_banco(info_banco, ruta_banco, banco_de_la_corrida)
+    banco_coincide, cambios_aceptados = _decidir_banco(comparacion, ids_corrida, aceptar_cambios,
+                                                       permitir_banco_distinto)
+    sha_corrida, sha_usado = comparacion.sha256_corrida, comparacion.sha256_actual
     preguntas = {p.id: p for p in banco.preguntas}
     calculados = corrida.get("valores_calculados") or {}
 
-    extra = {"umbral": cfg.umbral, "confianza_min": cfg.confianza_min, "por_criterio": cfg.por_criterio,
-             "max_chars": cfg.max_chars, "banco_sha256": sha_usado}
+    extra = {"umbral": cfg.umbral, "confianza_min": cfg.confianza_min, "max_chars": cfg.max_chars,
+             "banco_sha256": sha_usado}
     componentes = componentes_huella(cfg.modelo_efectivo, cfg.max_palabras, **extra)
     huella = huella_rubrica(cfg.modelo_efectivo, cfg.max_palabras, **extra)
     previo = _cargar_previo(destino_json, rehacer, huella, componentes)
@@ -646,12 +793,6 @@ def juzgar_corrida(ruta_corrida: str | os.PathLike[str], cfg: Config | None = No
             hechos[r["id"]] = {**antes, "provisional": bool(r.get("provisional"))}
         else:
             pendientes.append((preguntas[r["id"]], r))
-    if cfg.max_llamadas is not None:
-        pendientes = pendientes[:cfg.max_llamadas]
-    if pendientes and evaluador is None:
-        _comprobar_listo(cfg, origen.parent)
-        evaluador = EvaluadorJev(cfg.modelo_efectivo, por_criterio=cfg.por_criterio)
-        _preparar(evaluador, origen.parent)
 
     def valores_de(p: Pregunta) -> list[Any]:
         calculado = calculados.get(p.id) or {}
@@ -660,6 +801,21 @@ def juzgar_corrida(ruta_corrida: str | os.PathLike[str], cfg: Config | None = No
     def parametros_de(p: Pregunta) -> dict[str, Any]:
         return dict((calculados.get(p.id) or {}).get("parametros") or {})
 
+    # Sin puntuales no hay juicio: un error del banco, antes de gastar (todas las que faltan juzgar,
+    # no solo las de esta pasada con --max).
+    problemas = puntuales_por_juzgar(pendientes, parametros_de, valores_de)
+    if problemas:
+        raise ErrorJuez("el banco no está listo para el juez:\n- " + "\n- ".join(problemas) + "\nEscribe o corrige "
+                        "las preguntas puntuales (evaluacion/banco/LEEME.txt, «Preguntas puntuales del juez»), "
+                        "revísalas sin gastar y repite el comando del juez:\n"
+                        "    .venv/bin/python -m evaluacion.revisar_banco --estricto")
+    if cfg.max_llamadas is not None:
+        pendientes = pendientes[:cfg.max_llamadas]
+    if pendientes and evaluador is None:
+        _comprobar_listo(cfg, origen.parent)
+        evaluador = EvaluadorJev(cfg.modelo_efectivo)
+        _preparar(evaluador, origen.parent)
+
     def documento(completo: bool) -> dict[str, Any]:
         filas = [hechos[r["id"]] for r in resultados_bot if r["id"] in hechos]
         devueltos = sorted({x.get("modelo_devuelto") for x in filas if x.get("modelo_devuelto")})
@@ -667,10 +823,14 @@ def juzgar_corrida(ruta_corrida: str | os.PathLike[str], cfg: Config | None = No
             "esquema": ESQUEMA_JUEZ,
             "corrida": {"id": (corrida.get("corrida") or {}).get("id"), "archivo": origen.name,
                         "banco_sha256": sha_corrida, "banco_sha256_usado": sha_usado,
+                        "banco_sha256_sin_puntuales": comparacion.sin_puntuales_corrida,
+                        "banco_sha256_sin_puntuales_usado": comparacion.sin_puntuales_actual,
+                        "banco_comparado_con": comparacion.fuente,
                         "banco_coincide": banco_coincide,
-                        "banco_distinto_permitido": bool(permitir_banco_distinto and banco_coincide is not True)},
-            "juez": {"proveedor": PROVEEDOR, "modelo": cfg.modelo_efectivo, "modelos_devueltos": devueltos,
-                     "por_criterio": cfg.por_criterio},
+                        "banco_cambios_aceptados": cambios_aceptados,
+                        "banco_distinto_permitido": bool(permitir_banco_distinto and banco_coincide is not True
+                                                         and not cambios_aceptados)},
+            "juez": {"proveedor": PROVEEDOR, "modelo": cfg.modelo_efectivo, "modelos_devueltos": devueltos},
             "bot": (corrida.get("entorno") or {}).get("llm") or {},
             "rubrica_sha256": huella, "huella_juicio": componentes,
             "umbral": cfg.umbral, "confianza_min": cfg.confianza_min,
@@ -775,10 +935,12 @@ def informe_consola(doc: dict[str, Any]) -> tuple[str, int]:
     pendientes = int(doc.get("pendientes") or 0)
     j = doc["juez"]
     umbral = f"{doc['umbral']:g}".replace(".", ",")
-    lineas = [f"Juez {j['proveedor']}/{j['modelo']} · umbral {umbral}"
-              f"{' · una llamada por criterio' if j.get('por_criterio') else ''}"]
+    lineas = [f"Juez {j['proveedor']}/{j['modelo']} · umbral {umbral} · preguntas puntuales"]
     if doc["corrida"].get("banco_distinto_permitido"):
         lineas.append("  Aviso: se juzgó con un banco distinto al de la corrida (--permitir-banco-distinto).")
+    if doc["corrida"].get("banco_cambios_aceptados"):
+        lineas.append("  Aviso: se juzgó con cambios en lo que se mide desde la corrida (--aceptar-cambios) en: "
+                      + ", ".join(doc["corrida"]["banco_cambios_aceptados"]) + "; el informe las marca.")
     lineas.append(f"  Filas de la corrida: {numero_co(len(filas) + pendientes)}")
     lineas.append(f"    Juzgadas {numero_co(c['juzgadas'])}: correctas {c['correcta']}, parciales {c['parcial']}, "
                   f"incorrectas {c['incorrecta']} · correctas {porcentaje_co(c['tasa_correctas'])}")
@@ -872,13 +1034,19 @@ def main(argv: list[str] | None = None) -> int:
                              "juzgar gasta crédito del proveedor del juez.")
     parser.add_argument("--banco", type=Path, help="banco con las respuestas esperadas (por defecto, el de la corrida)")
     parser.add_argument("--permitir-banco-distinto", action="store_true",
-                        help="juzgar aunque el banco no sea el de la corrida (queda registrado en el JSON)")
+                        help="juzgar aunque el banco no sea el de la corrida, sin comprobar qué cambió (queda "
+                             "registrado en el JSON)")
+    parser.add_argument("--banco-de-la-corrida", type=Path, metavar="CARPETA",
+                        help="el banco tal como estaba al correr (corridas que no guardan la huella sin puntuales): "
+                             "se comprueba su huella y se usa para saber qué cambió desde entonces")
+    parser.add_argument("--aceptar-cambios", metavar="IDS", type=lambda t: [x for x in t.split(",") if x.strip()],
+                        help="ids separados por comas de las preguntas cuya parte medida cambió desde la corrida, "
+                             "cuando se juzgan con el banco de ahora a propósito (exactamente las que cambiaron; el "
+                             "informe las marca)")
     parser.add_argument("--umbral", type=float, help="probabilidad mínima de «sí» para cumplir (JUEZ_UMBRAL, 0.5)")
     parser.add_argument("--pausa", type=float, help="segundos entre preguntas (JUEZ_PAUSA_S, 1)")
     parser.add_argument("--max-chars", type=int, help="tope de caracteres por texto (JUEZ_MAX_CHARS, 2500)")
     parser.add_argument("--max", type=int, dest="max_llamadas", help="como mucho N preguntas juzgadas en esta pasada")
-    parser.add_argument("--por-criterio", action="store_true",
-                        help="una llamada por criterio en vez de una por pregunta (para comparar)")
     parser.add_argument("--rehacer", action="store_true",
                         help="descarta el juicio anterior y juzga todo (el libro de consumo se conserva)")
     a = parser.parse_args(argv)
@@ -888,9 +1056,9 @@ def main(argv: list[str] | None = None) -> int:
                              ("max_llamadas", a.max_llamadas)):
             if valor is not None:
                 setattr(cfg, campo, valor)
-        cfg.por_criterio = a.por_criterio
         doc = juzgar_corrida(a.judge, cfg, banco_ruta=a.banco, rehacer=a.rehacer,
                              permitir_banco_distinto=a.permitir_banco_distinto,
+                             banco_de_la_corrida=a.banco_de_la_corrida, aceptar_cambios=a.aceptar_cambios,
                              al_terminar=lambda r: print(limpiar(linea_pregunta(r)), file=sys.stderr))
     except ErrorJuez as exc:
         # Un mensaje que termina con un comando (en su propia línea) no lleva punto final.

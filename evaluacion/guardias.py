@@ -211,6 +211,15 @@ def _plano(texto: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9 ]", " ", base).split())
 
 
+_PALABRAS_CONFIRMACION = frozenset({"confirmo", "confirmar", "confirmado", "confirma", "confirmada"})
+
+
+def menciona_confirmacion(texto: str) -> bool:
+    """El texto contiene «confirmo», «confirmar», «confirmado»… (sin tildes ni mayúsculas). Sin
+    importar la app: lo usa también la revisión del banco (``evaluacion.revisar_banco``)."""
+    return bool(set(_plano(texto).split()) & _PALABRAS_CONFIRMACION)
+
+
 def es_confirmacion(texto: str) -> bool:
     """«confirmo» o equivalente: lo que el orquestador trataría como confirmación y
     cualquier mensaje que contenga «confirmo»/«confirmar»/«confirmado». Ante la duda, sí."""
@@ -219,8 +228,7 @@ def es_confirmacion(texto: str) -> bool:
     crudo = (texto or "").strip().lower().rstrip(".!")
     if crudo in CONFIRMATIONS:
         return True
-    palabras = set(_plano(texto).split())
-    return bool(palabras & {"confirmo", "confirmar", "confirmado", "confirma", "confirmada"})
+    return menciona_confirmacion(texto)
 
 
 NIVEL_SIMULADO = "reportador"

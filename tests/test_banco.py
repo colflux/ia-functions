@@ -195,3 +195,215 @@ def test_valores_prohibidos_se_leen():
     p = banco("  - {id: A1, tipo: proyecto, texto: x, respuesta_esperada: y, "
               "valores_prohibidos: [' docker ', github actions, 5432]}\n").por_id("A1")
     assert p.valores_prohibidos == ["docker", "github actions", 5432]
+
+
+# ------------------------------------------------------------ preguntas puntuales del juez
+
+PREGUNTA = """
+  - id: P1
+    tipo: datos
+    texto: ¿Cuánto en {sitio}?
+    parametros: {sitio: Chingaza}
+    respuesta_esperada: En {sitio} hay 5 ppm.
+"""
+
+
+def _con(campos: str):
+    return banco(PREGUNTA + campos)
+
+
+def _errores(campos: str) -> str:
+    with pytest.raises(ErrorBanco) as e:
+        _con(campos)
+    return str(e.value)
+
+
+def test_puntuales_validas_con_ids_por_posicion_y_alternativas():
+    b = _con("""
+    debe:
+      - pregunta: ¿Da 5 ppm para {sitio}?
+        cuando_si: Da 5 ppm.
+        cuando_no: No da 5 ppm.
+      - cualquiera_de:
+          - pregunta: ¿Pide acotar la búsqueda?
+            cuando_si: Pide acotar.
+            cuando_no: No pide acotar.
+          - pregunta: ¿Da las mediciones con su fecha?
+            cuando_si: Las da con fecha.
+            cuando_no: No las da con fecha.
+    no_debe:
+      - pregunta: ¿Evita promediar las mediciones?
+        cuando_si: No promedia.
+        cuando_no: Promedia.
+      - pregunta: >-
+          ¿Las demás cifras que da coinciden con la esperada? Si no da otras cifras,
+          es sí.
+        cuando_si: Coinciden o no da otras.
+        cuando_no: Da una cifra distinta.
+    omitir_generales:
+      atiende: la pregunta es un saludo
+""")
+    p = b.por_id("P1")
+    assert p.tiene_puntuales
+    assert [i.id for i in p.debe] == ["d1", "d2"] and [a.id for a in p.debe[1].alternativas] == ["d2a", "d2b"]
+    assert p.debe[1].pregunta == "" and [i.id for i in p.no_debe] == ["n1", "n2"]
+    # Un texto de varias líneas queda en una sola, con espacios simples.
+    assert p.no_debe[1].pregunta == "¿Las demás cifras que da coinciden con la esperada? Si no da otras cifras, es sí."
+    assert p.omitir_generales == {"atiende": "la pregunta es un saludo"}
+
+
+def test_pregunta_sin_puntuales_carga_en_modo_de_transicion():
+    p = _con("").por_id("P1")
+    assert not p.tiene_puntuales and p.debe == [] and p.no_debe == []
+
+
+@pytest.mark.parametrize("campos, mensaje", [
+    ("    debe: []\n", "P1: «debe» tiene que ser una lista no vacía"),
+    ("    debe: [{pregunta: '¿Da?', cuando_si: Da., cuando_no: No da.}]\n    no_debe: []\n",
+     "P1: «no_debe» tiene que ser una lista no vacía"),
+    ("    no_debe: [{pregunta: '¿Evita x?', cuando_si: Evita., cuando_no: No evita.}]\n", "P1: no_debe sin debe"),
+    ("    debe: [{id: d1, pregunta: '¿Da?', cuando_si: Da., cuando_no: No da.}]\n",
+     "P1: debe[1]: claves desconocidas (id) (los ids los pone el cargador"),
+    ("    debe: [{pregunta: '¿Da?', cuando_si: Da.}]\n", "P1: debe[1]: falta cuando_no"),
+    ("    debe: [texto suelto]\n", "P1: debe[1]: cada ítem es un mapa con pregunta, cuando_si y cuando_no"),
+    ("    debe: [{pregunta: 'Da 5 ppm', cuando_si: Da., cuando_no: No da.}]\n",
+     "debe[1]: la pregunta tiene que empezar por «¿»"),
+    ("    debe: [{pregunta: '¿Da 5 ppm? ¿Y la fecha?', cuando_si: Da., cuando_no: No da.}]\n",
+     "debe[1]: trae más de una pregunta"),
+    ("    debe: [{pregunta: '¿No da cifras?', cuando_si: Da., cuando_no: No da.}]\n",
+     "debe[1]: la pregunta está negada"),
+    ("    debe: [{pregunta: '¿Da cifras? Si no las da, es no.', cuando_si: Da., cuando_no: No da.}]\n",
+     "debe[1]: la aclaración «…, es no» invierte la polaridad"),
+    ("    debe: [{pregunta: '¿Evita promediar?', cuando_si: Evita., cuando_no: Promedia.}]\n",
+     "debe[1]: «¿Evita …?» describe un error que la respuesta no debe cometer: va en no_debe"),
+    ("    debe: [{pregunta: '¿Da?', cuando_si: Da., cuando_no: No da.}]\n"
+     "    no_debe: [{pregunta: '¿Evita no dar el dato?', cuando_si: Lo da., cuando_no: No lo da.}]\n",
+     "no_debe[1]: «¿Evita no …?» es una doble negación"),
+    ("    debe: [{pregunta: '¿Da?', cuando_si: Da., cuando_no: No da.}]\n"
+     "    no_debe: [{pregunta: '¿Promedia las mediciones?', cuando_si: No., cuando_no: Promedia.}]\n",
+     "no_debe[1]: en no_debe «sí» tiene que ser lo bueno: empieza por «¿Evita …?»"),
+    ("    debe: [{pregunta: '¿Da?', cuando_si: '¿Da?', cuando_no: No da.}]\n",
+     "debe[1]: cuando_si describe la respuesta, no es una pregunta"),
+    ("    debe: [{pregunta: '¿Da?', cuando_si: Igual., cuando_no: Igual.}]\n",
+     "debe[1]: cuando_si y cuando_no son iguales"),
+    ("    debe: [{pregunta: '¿Da?', cuando_si: Da., cuando_no: No da.}]\n"
+     "    no_debe: [{cualquiera_de: [{pregunta: '¿Evita a?', cuando_si: a, cuando_no: b}, "
+     "{pregunta: '¿Evita b?', cuando_si: a, cuando_no: b}]}]\n",
+     "no_debe[1]: cualquiera_de solo va en debe"),
+    ("    debe: [{cualquiera_de: [{pregunta: '¿Da?', cuando_si: Da., cuando_no: No da.}]}]\n",
+     "debe[1]: cualquiera_de es una lista de 2 o más alternativas"),
+    ("    debe: [{cualquiera_de: [{pregunta: '¿Da?', cuando_si: Da., cuando_no: No da.}, "
+     "{cualquiera_de: []}]}]\n", "debe[1].cualquiera_de[2]: una alternativa de cualquiera_de no lleva otro"),
+    ("    debe: [{cualquiera_de: [], pregunta: '¿Da?'}]\n",
+     "debe[1]: un ítem con cualquiera_de no lleva otras claves (pregunta)"),
+    ("    debe: [{pregunta: '¿Da {valor} en {sitio}?', cuando_si: 'Da {otro}.', cuando_no: No da.}]\n",
+     "P1: las preguntas puntuales usan {otro}, {valor} y parametros no lo define"),
+    ("    debe: [{pregunta: '¿Da?', cuando_si: Da., cuando_no: No da.}, {pregunta: '¿Da?', cuando_si: A., "
+     "cuando_no: B.}]\n", "P1: pregunta puntual repetida: «¿Da?»"),
+    (f"    debe: [{{pregunta: '¿{'x' * 600}?', cuando_si: Da., cuando_no: No da.}}]\n",
+     "debe[1]: la pregunta pasa de 500 caracteres"),
+    ("    debe: [{pregunta: '¿Da?', cuando_si: Da., cuando_no: No da.}]\n    omitir_generales: {claridad: x}\n",
+     "P1: omitir_generales con nombres desconocidos (claridad); válidos: unidades, funciones, atiende"),
+    ("    debe: [{pregunta: '¿Da?', cuando_si: Da., cuando_no: No da.}]\n    omitir_generales: {atiende: ''}\n",
+     "P1: omitir_generales debe ser un mapa no vacío general → motivo"),
+])
+def test_puntuales_mal_formadas_son_error_del_banco_con_mensaje_claro(campos, mensaje):
+    assert mensaje in _errores(campos)
+
+
+@pytest.mark.parametrize("pregunta", [
+    "¿Dice que el dato es no concluyente?",           # «es no» dentro de la frase no es la aclaración
+    "¿Dice que la respuesta es no apta para cifras?",
+])
+def test_es_no_dentro_de_la_frase_no_es_la_aclaracion_invertida(pregunta):
+    p = _con(f"    debe: [{{pregunta: '{pregunta}', cuando_si: Lo dice., cuando_no: No lo dice.}}]\n").por_id("P1")
+    assert p.debe[0].pregunta == pregunta
+
+
+def test_la_polaridad_es_una_heuristica_que_revisa_una_persona():
+    """El cargador no entiende la frase: un no_debe con «sí» = malo y la aclaración «es sí» pasa.
+    Por eso el LEEME separa lo que rechaza el cargador de lo que se revisa con --mostrar."""
+    p = _con("    debe: [{pregunta: '¿Da?', cuando_si: Da., cuando_no: No da.}]\n"
+             "    no_debe: [{pregunta: '¿Da un valor distinto de y? Si no da valores, es sí.', cuando_si: A., "
+             "cuando_no: B.}]\n").por_id("P1")
+    assert p.no_debe[0].id == "n1"
+
+
+def test_huella_sin_puntuales_ignora_las_puntuales_y_el_formato(tmp_path):
+    from evaluacion.banco import CAMPOS_SOLO_JUEZ, huella_sin_puntuales
+
+    assert CAMPOS_SOLO_JUEZ == ("debe", "no_debe", "omitir_generales")
+    base = ("rubrica:\n  - {id: exactitud, descripcion: c, escala: {min: 0, max: 1}}\npreguntas:\n"
+            "  - id: P1\n    tipo: proyecto\n    texto: ¿Qué es X?\n    respuesta_esperada: X es Y.\n")
+    a = tmp_path / "a" / "banco.yaml"
+    a.parent.mkdir()
+    a.write_text(base, encoding="utf-8")
+    b = tmp_path / "b" / "banco.yaml"
+    b.parent.mkdir()
+    b.write_text("# comentario\n" + base + "    debe: [{pregunta: '¿Dice Y?', cuando_si: Sí., cuando_no: No.}]\n"
+                 "    omitir_generales: {atiende: x}\n", encoding="utf-8")
+    ha, hb = huella_sin_puntuales(a), huella_sin_puntuales(b)
+    assert ha.sha256 == hb.sha256 and ha.preguntas == hb.preguntas and set(ha.preguntas) == {"P1"}
+    b.write_text(base.replace("X es Y.", "X es Z."), encoding="utf-8")
+    hc = huella_sin_puntuales(b)
+    assert hc.sha256 != ha.sha256 and hc.preguntas["P1"] != ha.preguntas["P1"]
+
+
+def test_comparar_con_corrida_dice_que_preguntas_cambiaron(tmp_path):
+    from evaluacion.banco import BancoNoVerificable, comparar_con_corrida, registro_banco
+
+    base = ("rubrica:\n  - {id: exactitud, descripcion: c, escala: {min: 0, max: 1}}\npreguntas:\n"
+            "  - {id: P1, tipo: proyecto, texto: a, respuesta_esperada: A.}\n"
+            "  - {id: P2, tipo: proyecto, texto: b, respuesta_esperada: B.}\n")
+    ruta = tmp_path / "banco.yaml"
+    ruta.write_text(base, encoding="utf-8")
+    info = registro_banco(ruta, cargar_banco(ruta))
+    assert comparar_con_corrida(info, ruta).fuente == "identico"
+    ruta.write_text(base.replace("B.", "Otra.") + "  - {id: P3, tipo: proyecto, texto: c, respuesta_esperada: C.}\n",
+                    encoding="utf-8")
+    comp = comparar_con_corrida(info, ruta)
+    assert comp.coincide is False and comp.cambiadas == ["P2"] and comp.nuevas == ["P3"]
+    assert comp.cambiadas_en(["P1"]) == []
+    # Corrida vieja: sin la huella sin puntuales no se sabe qué cambió...
+    vieja = {k: info[k] for k in ("ruta", "sha256", "preguntas")}
+    comp = comparar_con_corrida(vieja, ruta)
+    assert comp.coincide is False and comp.cambiadas is None and comp.fuente == "ninguna"
+    # ...salvo con el banco de la corrida, cuya huella completa se comprueba.
+    original = tmp_path / "original"
+    original.mkdir()
+    (original / "banco.yaml").write_text(base, encoding="utf-8")
+    comp = comparar_con_corrida(vieja, ruta, original)
+    assert comp.fuente == "banco_de_la_corrida" and comp.cambiadas == ["P2"]
+    with pytest.raises(BancoNoVerificable, match="no es el de la corrida"):
+        comparar_con_corrida(vieja, ruta, ruta)
+
+
+def test_todos_los_errores_de_puntuales_salen_juntos():
+    msg = _errores("""
+    debe:
+      - pregunta: Da 5 ppm
+        cuando_si: Da.
+        cuando_no: No da.
+      - pregunta: ¿No da {otro}?
+        cuando_si: Da.
+        cuando_no: No da.
+    no_debe:
+      - pregunta: ¿Promedia?
+        cuando_si: No.
+        cuando_no: Sí.
+""")
+    for parte in ("debe[1]: la pregunta tiene que empezar", "debe[2]: la pregunta está negada",
+                  "no_debe[1]: en no_debe", "usan {otro}"):
+        assert parte in msg
+
+
+def test_los_nombres_de_las_generales_coinciden_con_la_rubrica():
+    from evaluacion import banco as modulo_banco
+    from evaluacion import rubrica
+
+    assert tuple(rubrica.GENERALES) == modulo_banco.GENERALES
+
+
+def test_el_ejemplo_trae_puntuales_validas():
+    b = cargar_banco(EJEMPLO)
+    assert b.por_id("E02").tiene_puntuales and b.por_id("L01").debe[1].alternativas

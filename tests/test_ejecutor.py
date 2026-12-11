@@ -732,6 +732,27 @@ def test_reanudar_con_otro_proveedor_se_rechaza(entorno, monkeypatch):
                  dormir=lambda s: None, obtener_indice=_indice)
 
 
+def test_reanudar_tras_agregar_puntuales_sigue_y_un_cambio_real_se_rechaza(entorno):
+    # Revisión I3: la corrida guarda la huella del banco sin las preguntas puntuales; agregarlas
+    # entre el arranque y la reanudación no cambia lo que ve el bot.
+    doc = _correr(entorno, max_preguntas=1)
+    banco = doc["corrida"]["banco"]
+    assert banco["sha256_sin_puntuales"] and "B01" in banco["huellas_sin_puntuales"]["preguntas"]
+    archivo = entorno["tmp"] / "banco" / "colflux-ia.yaml"
+    archivo.write_text(BANCO.replace(
+        "respuesta_esperada: bienvenida fija, herramientas_aceptadas: [[]]}",
+        "respuesta_esperada: bienvenida fija, herramientas_aceptadas: [[]], "
+        "debe: [{pregunta: '¿Saluda?', cuando_si: Saluda., cuando_no: No saluda.}]}"), encoding="utf-8")
+    carpeta = entorno["tmp"] / "resultados" / "prueba"
+    doc = ejecutar(Opciones(reanudar=carpeta, pausa_s=0, max_preguntas=2), dormir=lambda s: None,
+                   obtener_indice=_indice)
+    assert doc["corrida"]["reanudaciones"] == 1
+    archivo.write_text(BANCO.replace("respuesta_esperada: bienvenida fija", "respuesta_esperada: otra"),
+                       encoding="utf-8")
+    with pytest.raises(EntornoInvalido, match="corrida.banco.sha256_sin_puntuales"):
+        ejecutar(Opciones(reanudar=carpeta, pausa_s=0), dormir=lambda s: None, obtener_indice=_indice)
+
+
 def test_las_llaves_no_aparecen_en_los_resultados(entorno):
     doc = _correr(entorno)
     assert "[REDACTADO]" in _por_id(doc)["W01"]["respuesta"]

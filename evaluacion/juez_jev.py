@@ -1,7 +1,9 @@
-"""Juez con JEV de TypeSafe: una pregunta de sí o no (Noul) por criterio sobre la evidencia.
+"""Juez con JEV de TypeSafe: las preguntas puntuales de sí o no (un Noul cada una) de una
+respuesta, todas en una sola llamada.
 
 JEV no escribe un veredicto: devuelve la probabilidad de «sí» de cada pregunta. La evidencia va
-como estado (datos) y las instrucciones son solo las preguntas fijas de ``evaluacion.rubrica``.
+como estado (datos) y las instrucciones son las preguntas puntuales que arma
+``evaluacion.rubrica`` (``preguntas_jev``: preámbulo, aislamiento y la pregunta; qué es sí y no).
 
 Configuración (entorno del ejecutor, nunca en el código):
 
@@ -10,9 +12,9 @@ Configuración (entorno del ejecutor, nunca en el código):
   sean comparables.
 - ``TYPESAFE_BASE_URL``: opcional; por defecto el de la librería.
 
-Consumo: cada llamada que JEV contesta (con ``usage``) queda en ``usos``, también si su
-respuesta no sirve o si en ``por_criterio`` falla una llamada posterior; así el juez puede anotar
-en su libro de consumo todo lo facturado, no solo lo de las preguntas que terminan bien. Un error
+Consumo: la llamada que JEV contesta (con ``usage``) queda en ``usos``, también si su respuesta
+no sirve; así el juez puede anotar en su libro de consumo todo lo facturado, no solo lo de las
+preguntas que terminan bien. Un error
 HTTP no trae ``usage``. Si la llamada pudo cobrarse sin que se conozca su consumo (sin respuesta
 a tiempo, HTTP 5xx, una respuesta 2xx que no se pudo leer, una excepción que no es de la
 librería, o Ctrl+C a mitad de la llamada), el error lleva ``consumo_perdido`` y el juez anota la
@@ -45,8 +47,6 @@ from typing import Any
 from typesafe_sdk import (
     Noul, RetryPolicy, TypeSafeAPIConnectionError, TypeSafeAPITimeoutError, TypeSafeClient, TypeSafeError,
 )
-
-from evaluacion.rubrica import PREGUNTAS_JUEZ
 
 logging.getLogger("typesafe_sdk").setLevel(logging.WARNING)
 
@@ -150,11 +150,10 @@ def _entero(valor: Any) -> int:
 
 
 class EvaluadorJev:
-    """Pregunta a JEV los criterios que aplican, en una sola llamada o uno por llamada."""
+    """Pregunta a JEV las preguntas puntuales de una respuesta, todas en una sola llamada."""
 
-    def __init__(self, modelo: str | None = None, cliente: Any = None, por_criterio: bool = False) -> None:
+    def __init__(self, modelo: str | None = None, cliente: Any = None) -> None:
         self.modelo = modelo or modelo_configurado()
-        self.por_criterio = por_criterio
         self._cliente = cliente
 
     def _cliente_real(self) -> Any:
@@ -179,49 +178,43 @@ class EvaluadorJev:
         except Exception as exc:  # noqa: BLE001  el mensaje del SDK podría traer la llave: solo la clase
             raise ErrorPreparacionJev(type(exc).__name__) from None
 
-    def evaluar(self, estado: dict[str, Any], criterios: list[str]) -> RespuestaEvaluador:
-        """Probabilidad de «sí» de cada criterio. Lanza ``ErrorEvaluador`` si JEV falla o
-        responde algo que no es una probabilidad, ``ErrorAccesoJev`` ante 401/402/403 e
-        ``InterrumpidoJev`` con Ctrl+C a mitad de una llamada."""
+    def evaluar(self, estado: dict[str, Any], preguntas: dict[str, dict[str, Any]]) -> RespuestaEvaluador:
+        """Probabilidad de «sí» de cada pregunta puntual (id → ``{"instructions", "criteria"}``,
+        de ``rubrica.preguntas_jev``), en una sola llamada. Lanza ``ErrorEvaluador`` si JEV falla
+        o responde algo que no es una probabilidad, ``ErrorAccesoJev`` ante 401/402/403 e
+        ``InterrumpidoJev`` con Ctrl+C a mitad de la llamada."""
         cliente = self._cliente_real()
-        grupos = [[c] for c in criterios] if self.por_criterio else [list(criterios)]
-        total = RespuestaEvaluador(probabilidades={}, modelo=self.modelo, llamadas=0)
+        nouls = {c: Noul(instructions=d["instructions"], criteria=dict(d["criteria"])) for c, d in preguntas.items()}
         usos: list[UsoLlamada] = []
-        for grupo in grupos:
-            preguntas = {c: Noul(instructions=PREGUNTAS_JUEZ[c].instrucciones,
-                                 criteria={"true": PREGUNTAS_JUEZ[c].si, "false": PREGUNTAS_JUEZ[c].no})
-                         for c in grupo}
-            try:
-                respuesta = cliente.system_one(estado, preguntas, model=self.modelo)
-            except TypeSafeError as exc:
-                # Solo la clase y el código: el cuerpo del error puede traer el texto enviado.
-                estado_http = getattr(exc, "status", None)
-                estado_http = estado_http if isinstance(estado_http, int) else None
-                texto = f"{type(exc).__name__}{f' (HTTP {estado_http})' if estado_http else ''}"
-                if estado_http in HTTP_ACCESO:
-                    raise ErrorAccesoJev(texto, usos, estado_http=estado_http) from None
-                raise ErrorEvaluador(texto, usos, estado_http=estado_http,
-                                     consumo_perdido=_pudo_cobrarse(exc, estado_http)) from None
-            except KeyboardInterrupt:
-                raise InterrumpidoJev(usos) from None
-            except Exception as exc:  # no es de la librería: pudo cobrarse; sin el mensaje (puede traer texto)
-                raise ErrorEvaluador(f"error {type(exc).__name__}", usos, consumo_perdido=True) from None
-            uso = getattr(respuesta, "usage", None)
-            devuelto = getattr(respuesta, "model", None)
-            llamada = UsoLlamada(modelo_devuelto=devuelto if isinstance(devuelto, str) and devuelto else self.modelo,
-                                 tokens_entrada=_entero(getattr(uso, "input_tokens", None)),
-                                 tokens_salida=_entero(getattr(uso, "output_tokens", None)))
-            usos.append(llamada)
-            nouls = getattr(respuesta, "nouls", None) or {}
-            for c in grupo:
-                p = getattr(nouls.get(c), "noul", None)
-                if not isinstance(p, (int, float)) or isinstance(p, bool) or not 0 <= p <= 1:
-                    llamada.ok = False
-                    raise ErrorEvaluador(f"respuesta sin probabilidad válida para «{c}»", usos)
-                total.probabilidades[c] = float(p)
-            total.tokens_entrada += llamada.tokens_entrada
-            total.tokens_salida += llamada.tokens_salida
-            total.modelo = llamada.modelo_devuelto
-            total.llamadas += 1
-        total.usos = usos
-        return total
+        try:
+            respuesta = cliente.system_one(estado, nouls, model=self.modelo)
+        except TypeSafeError as exc:
+            # Solo la clase y el código: el cuerpo del error puede traer el texto enviado.
+            estado_http = getattr(exc, "status", None)
+            estado_http = estado_http if isinstance(estado_http, int) else None
+            texto = f"{type(exc).__name__}{f' (HTTP {estado_http})' if estado_http else ''}"
+            if estado_http in HTTP_ACCESO:
+                raise ErrorAccesoJev(texto, usos, estado_http=estado_http) from None
+            raise ErrorEvaluador(texto, usos, estado_http=estado_http,
+                                 consumo_perdido=_pudo_cobrarse(exc, estado_http)) from None
+        except KeyboardInterrupt:
+            raise InterrumpidoJev(usos) from None
+        except Exception as exc:  # no es de la librería: pudo cobrarse; sin el mensaje (puede traer texto)
+            raise ErrorEvaluador(f"error {type(exc).__name__}", usos, consumo_perdido=True) from None
+        uso = getattr(respuesta, "usage", None)
+        devuelto = getattr(respuesta, "model", None)
+        llamada = UsoLlamada(modelo_devuelto=devuelto if isinstance(devuelto, str) and devuelto else self.modelo,
+                             tokens_entrada=_entero(getattr(uso, "input_tokens", None)),
+                             tokens_salida=_entero(getattr(uso, "output_tokens", None)))
+        usos.append(llamada)
+        devueltas = getattr(respuesta, "nouls", None) or {}
+        probabilidades: dict[str, float] = {}
+        for c in preguntas:
+            p = getattr(devueltas.get(c), "noul", None)
+            if not isinstance(p, (int, float)) or isinstance(p, bool) or not 0 <= p <= 1:
+                llamada.ok = False
+                raise ErrorEvaluador(f"respuesta sin probabilidad válida para «{c}»", usos)
+            probabilidades[c] = float(p)
+        return RespuestaEvaluador(probabilidades=probabilidades, modelo=llamada.modelo_devuelto,
+                                  tokens_entrada=llamada.tokens_entrada, tokens_salida=llamada.tokens_salida,
+                                  llamadas=1, usos=usos)

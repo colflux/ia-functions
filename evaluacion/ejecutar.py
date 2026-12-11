@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from app.domain.services.consumo import ORIGEN_EVALUACION, en_conversacion
-from evaluacion.banco import CARPETA_BANCO, Banco, ErrorBanco, Pregunta, cargar_banco, sha256_banco
+from evaluacion.banco import CARPETA_BANCO, Banco, ErrorBanco, Pregunta, cargar_banco, registro_banco
 from evaluacion.capturar_api import ErrorCaptura, validar_salida
 from evaluacion.chequeos import es_saturado
 from evaluacion.copia_api import PIEZA as PIEZA_COPIA, CopiaApi, ErrorCopia, Relleno, cargar_copia, rellenar
@@ -480,14 +480,18 @@ def avisos_corrida(resultados: list[dict[str, Any]], configuracion: dict[str, An
 
 
 def _compatible(anterior: dict[str, Any], actual: dict[str, Any]) -> list[str]:
-    """Lo que cambió entre la corrida a reanudar y el entorno de ahora."""
+    """Lo que cambió entre la corrida a reanudar y el entorno de ahora. Del banco se compara la
+    huella sin las preguntas puntuales del juez (cambiarlas no cambia lo que ve el bot ni lo que se
+    mide); en una corrida que no la guarda, la huella completa."""
     def toma(d, *camino):
         for c in camino:
             d = (d or {}).get(c) if isinstance(d, dict) else None
         return d
 
+    huella_banco = (("corrida", "banco", "sha256_sin_puntuales")
+                    if toma(anterior, "corrida", "banco", "sha256_sin_puntuales") else ("corrida", "banco", "sha256"))
     claves = [("entorno", "llm", "proveedor"), ("entorno", "llm", "modelo"), ("entorno", "embeddings", "modelo"),
-              ("entorno", "embeddings", "dimension"), ("corrida", "banco", "sha256"), ("copia_api", "sha256"),
+              ("entorno", "embeddings", "dimension"), huella_banco, ("copia_api", "sha256"),
               ("entorno", "sesion")]
     cambios = [".".join(c) for c in claves if toma(anterior, *c) != toma(actual, *c)]
     if anterior.get("configuracion") is not None:  # las corridas viejas no la traen
@@ -614,7 +618,7 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
             "inicio": (anterior or {}).get("corrida", {}).get("inicio")
             or datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "fin": None,
-            "banco": {"ruta": str(op.banco), "sha256": sha256_banco(op.banco), "preguntas": len(banco.preguntas)},
+            "banco": registro_banco(op.banco, banco),
             "opciones": {"pausa_s": op.pausa_s, "sesion": op.sesion, "solo": op.solo,
                          "max_preguntas": op.max_preguntas},
             "reanudaciones": (anterior or {}).get("corrida", {}).get("reanudaciones", -1) + 1,

@@ -229,9 +229,13 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
       .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/A0-<AAAA-MM>-r1 --max 5
     Luego completo, una vez por cada corrida (r1, r2, r3):
       .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/A0-<AAAA-MM>-r1
-    Antes de la primera llamada revisa que la corrida no tenga errores del banco y que el banco y
-    la llave estén bien; si algo falta termina con código 2 sin gastar y dice qué hacer. Si
-    TYPESAFE_API_KEY sigue con el valor de la plantilla sale «No se pudo juzgar:
+    Antes de la primera llamada revisa que la corrida no tenga errores del banco, que el banco y
+    la llave estén bien y que cada pregunta por juzgar tenga sus preguntas puntuales; si algo
+    falta termina con código 2 sin gastar y dice qué hacer. Si dice «el banco no está listo para
+    el juez» (faltan preguntas puntuales o un marcador no tiene valor), PARA y consulta con el
+    responsable: se escriben en el banco (evaluacion/banco/LEEME.txt) y se revisan sin gastar con
+      .venv/bin/python -m evaluacion.revisar_banco --estricto
+    Si TYPESAFE_API_KEY sigue con el valor de la plantilla sale «No se pudo juzgar:
     TYPESAFE_API_KEY tiene todavía el valor de la plantilla…»: pon la llave en el .env. Si dice
     «no se pudo armar el cliente de TypeSafe», no hizo ninguna llamada: revisa TYPESAFE_BASE_URL
     (déjala vacía) y la llave en el .env, y repite el comando que trae.
@@ -256,10 +260,37 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
     Si dice que el juicio es de otra configuración (rúbrica, versión de la evidencia, modelo,
     umbral, banco...), repite con --rehacer al final (juzga todo de nuevo; lo ya pagado sigue en
     consumo_juez.jsonl, el libro que se contrasta con el panel de TypeSafe).
+    Si dice que «cambió lo que se mide» en algunas preguntas, o que la corrida no guarda la
+    huella del banco sin las preguntas puntuales, PARA y consulta con el responsable: sigue
+    «Juzgar una corrida hecha con otro banco» (abajo). Agregar o corregir preguntas puntuales
+    después de correr no pide nada: el juez lo acepta solo.
     Si el consumo sale «incompleto» («no se conoce el consumo de N llamadas… el real puede ser
     mayor»): alguna llamada no tuvo respuesta a tiempo, dio un error del servidor o uno
     inesperado, o la cortaste con Ctrl+C, y pudo cobrarse sin que se sepa cuánto. No hay nada que
     corregir en el .env: contrasta el consumo con el panel de TypeSafe.
+
+    Juzgar una corrida hecha con otro banco (lo decide el responsable):
+      - La corrida guarda la huella del banco sin las preguntas puntuales. Si desde entonces
+        cambió la respuesta esperada, un valor o el texto de algunas de sus preguntas, el juez
+        dice cuáles y no arranca. Para juzgarlas con el banco de ahora a propósito, repite con
+        --aceptar-cambios y EXACTAMENTE esos ids, separados por comas:
+          .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/<corrida> \
+            --aceptar-cambios B07,B08
+        El juicio las guarda en banco_cambios_aceptados y el informe las marca («banco cambió
+        después de medir» y una alerta): su resultado compara la respuesta de entonces con lo
+        esperado ahora.
+      - Una corrida anterior a esa huella (p. ej. A0-prueba2-2026-12-11) necesita además el
+        banco tal como estaba al correr. Sácalo de git, en una carpeta fuera del repositorio,
+        desde el commit en que el banco tenía la huella de la corrida («sha256» de
+        corrida.banco en corrida.json; el juez comprueba que sea esa y, si no, lo dice):
+          mkdir -p /tmp/banco-corrida
+          git archive <commit> evaluacion/banco | tar -x -C /tmp/banco-corrida
+          .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/<corrida> --rehacer \
+            --banco-de-la-corrida /tmp/banco-corrida/evaluacion/banco
+        Con eso el juez sabe qué preguntas cambiaron y sigue como arriba (--aceptar-cambios con
+        las que diga). --rehacer solo si el juicio anterior es de otra versión del juez.
+      - --permitir-banco-distinto juzga sin comprobar nada (queda registrado y el informe lo
+        alerta): solo si el responsable lo pide.
 
     Si quedan saturadas después de juzgar (o el informe dice «el juicio es más viejo que la
     corrida»), en este orden:

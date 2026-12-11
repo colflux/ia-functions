@@ -285,6 +285,30 @@ def test_inestables_y_detalle():
     assert detalle["O01"]["nota"] == "falta el anexo x.txt"
 
 
+def test_detalle_dice_que_pregunta_puntual_fallo():
+    reps = _reps()
+    for k, r in enumerate(reps):
+        j = next(x for x in r.juez["resultados"] if x["id"] == "D03")
+        j["puntuales"] = [
+            {"id": "d1", "categoria": "contenido", "origen": "debe", "padre": None, "p_si": 0.2,
+             "pregunta": "¿Da el promedio <b>de</b> CO2?"},
+            {"id": "d2a", "categoria": "contenido", "origen": "debe", "padre": "d2", "p_si": 0.1,
+             "pregunta": "¿Pide acotar?"},
+            {"id": "d2b", "categoria": "contenido", "origen": "debe", "padre": "d2", "p_si": 0.3,
+             "pregunta": "¿Da fechas?"}]
+        j["puntuales_fallan"] = ["d1", "d2"] if k < 2 else ["d1"]
+    inf = informe.construir_informe(reps)
+    d03 = next(p for p in inf["preguntas"] if p["id"] == "D03")
+    assert d03["puntuales_que_fallan"] == {
+        "d1": {"pregunta": "¿Da el promedio <b>de</b> CO2?", "veces": 3},
+        "d2": {"pregunta": "ninguna de: ¿Pide acotar? / ¿Da fechas?", "veces": 2}}
+    pagina = informe.html_informe(inf)
+    assert "d1: ¿Da el promedio &lt;b&gt;de&lt;/b&gt; CO2? (3/3)" in pagina
+    assert "d2: ninguna de: ¿Pide acotar? / ¿Da fechas? (2/3)" in pagina
+    # Un juicio anterior a las puntuales no trae el campo: la fila sigue igual.
+    assert next(p for p in inf["preguntas"] if p["id"] == "D02")["puntuales_que_fallan"] == {}
+
+
 def test_categoria_del_banco_para_las_no_corridas():
     reps = _reps(1)
     reps[0].tipos_banco = {"F02": "datos", "O01": "limite"}
@@ -507,7 +531,6 @@ def test_rechaza_corridas_no_comparables(cambio, texto):
     ("corrida", ("corrida", "opciones", "solo"), ["D01"], "--solo"),
     ("corrida", ("corrida", "opciones", "max_preguntas"), 15, "--max"),
     ("juez", ("juez", "modelo"), "jev-2", "cambia la versión del juez"),
-    ("juez", ("juez", "por_criterio"), True, "por criterio"),
     ("juez", ("max_chars",), 99, "max_chars"),
     ("juez", ("max_palabras",), 99, "max_palabras"),
     ("juez", ("rubrica_sha256",), "y" * 64, "huella del juez"),
@@ -566,6 +589,42 @@ def test_otro_juicio_y_mas_de_tres():
         informe.construir_informe(_reps(3) + _reps(1))
     with pytest.raises(informe.ErrorInforme, match="entre 0 y 1"):
         informe.construir_informe(_reps(1), meta=85)
+
+
+def test_banco_se_compara_sin_las_puntuales_si_todas_las_corridas_la_guardan():
+    # Revisión I3: entre repeticiones se agregaron puntuales (cambia la huella completa, no la
+    # huella sin puntuales): las corridas siguen siendo comparables.
+    reps = _reps(2)
+    for k, r in enumerate(reps):
+        r.corrida["corrida"]["banco"].update(sha256="ab"[k] * 64, sha256_sin_puntuales="s" * 64)
+    informe.construir_informe(reps)
+    reps[1].corrida["corrida"]["banco"]["sha256_sin_puntuales"] = "t" * 64
+    with pytest.raises(informe.ErrorInforme, match="cambia lo que se mide del banco de preguntas"):
+        informe.construir_informe(reps)
+    # Si alguna no la guarda (corrida vieja), se compara la huella completa.
+    del reps[1].corrida["corrida"]["banco"]["sha256_sin_puntuales"]
+    with pytest.raises(informe.ErrorInforme, match="cambia la huella del banco"):
+        informe.construir_informe(reps)
+
+
+def test_cambios_aceptados_en_el_juez_se_marcan_en_alertas_y_detalle():
+    reps = _reps(1)
+    reps[0].juez["corrida"].update(banco_coincide=False, banco_cambios_aceptados=["D01"])
+    inf = informe.construir_informe(reps)
+    assert any("se juzgó con un banco en el que cambió lo que se mide después de la medición" in a and "D01" in a
+               for a in inf["alertas"])
+    assert any("--aceptar-cambios D01" in a for a in inf["avisos"])
+    assert not any("el banco cambió entre la corrida y el juicio" in a for a in inf["avisos"])
+    fila = next(q for q in inf["preguntas"] if q["id"] == "D01")
+    assert fila["banco_cambio"] is True
+    assert not next(q for q in inf["preguntas"] if q["id"] != "D01")["banco_cambio"]
+    assert "banco cambió después de medir" in informe.html_informe(inf)
+
+
+def test_glosario_usa_la_confianza_minima_del_juicio():
+    reps = _reps(1)  # confianza_min 0,5 en los juicios sintéticos: zona gris de 0,25 a 0,75
+    html = informe.html_informe(informe.construir_informe(reps))
+    assert "entre 0,25 y 0,75" in html and "0,35 y 0,65" not in html
 
 
 def test_banco_distinto_permitido_es_alerta():

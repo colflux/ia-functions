@@ -5,8 +5,8 @@
            [--permitir-banco-distinto]
 
 Sirve para medir si JEV califica bien (meta: 85 % de concordancia estimada). Exige la corrida
-ya juzgada (<corrida>.juez.json completo) y el mismo banco de la corrida (misma huella sha256;
-otro banco solo con --permitir-banco-distinto). De las respuestas que JEV calificó (JUZGADA,
+ya juzgada (<corrida>.juez.json completo) y el mismo banco con que se juzgó (misma huella sha256,
+la que registra el juicio; otro banco solo con --permitir-banco-distinto). De las respuestas que JEV calificó (JUZGADA,
 con criterios) que no son de preguntas en prueba (provisional en el banco: no cuentan en la
 precisión, así que tampoco en la muestra, la población ni los pesos) toma una muestra de --n
 (40) estratificada por categoría, proporcional, con al menos una por categoría si se puede y
@@ -25,9 +25,11 @@ estimada, con su intervalo de Wilson) y la meta se decide sobre esa cifra; mient
 esté incompleta no hay veredicto (el campo veredicto vale muestra_incompleta, cumple o
 no_cumple).
 
-Por respuesta, Claude recibe la misma rúbrica (rubrica.PREGUNTAS_JUEZ) y la misma evidencia que
-JEV (rubrica.evidencia, con los valores y parámetros calculados de la copia de la API), la
-evidencia como datos entre delimitadores, y debe contestar solo un JSON {"<criterio>": true|false}
+Por respuesta, Claude recibe la rúbrica por criterios (rubrica.PREGUNTAS_JUEZ) y el mismo estado
+que JEV (rubrica.estado_segunda_opinion: la evidencia con los valores y parámetros calculados de
+la copia de la API y las funciones reales de la plataforma) más, como referencia, las mismas
+preguntas puntuales que contestó JEV (preguntas_puntuales_del_juez), todo como datos entre
+delimitadores, y debe contestar solo un JSON {"<criterio>": true|false}
 con exactamente los criterios que aplican. El parseo es estricto: cualquier otra cosa deja la fila
 FAILED (se repite al relanzar); nunca se adivina. Los sí y no pasan a probabilidades 1.0 y 0.0 y
 rubrica.calificar (con la herramienta del chequeo automático y el largo, igual que el juez) da
@@ -88,7 +90,7 @@ from evaluacion.banco import ErrorBanco, Pregunta, cargar_banco, sha256_banco
 from evaluacion.esquema import escribir_atomico, leer_corrida, mensaje_error_so, motivo_error_so
 from evaluacion.juez import FAILED, JUZGADA, MAX_MOTIVO, carpeta_para_mostrar, limpiar, ruta_juez
 from evaluacion.rubrica import (
-    CRITERIOS, MAX_CHARS, MAX_PALABRAS, PREGUNTAS_JUEZ, aplica, calificar, contar_palabras, evidencia,
+    CRITERIOS, MAX_CHARS, MAX_PALABRAS, PREGUNTAS_JUEZ, aplica, calificar, contar_palabras, estado_segunda_opinion,
 )
 
 ESQUEMA_SEGUNDA = "colflux-eval-segunda-opinion/1"
@@ -514,9 +516,12 @@ class ResultadoSegunda:
 
 def _entrada(pregunta: Pregunta, r: dict[str, Any], valores: list[Any], parametros: dict[str, Any],
              max_chars: int) -> tuple[dict[str, bool], list[str], dict[str, Any]]:
-    """(criterios que aplican, los que califica Claude, evidencia) de una respuesta."""
+    """(criterios que aplican, los que califica Claude, estado) de una respuesta. El estado es el
+    mismo de JEV (``rubrica.estado_segunda_opinion``: con las funciones reales de la plataforma) y
+    las preguntas puntuales que contestó JEV, como referencia."""
     aplican = aplica(pregunta, valores)
-    return aplican, [c for c, si in aplican.items() if si], evidencia(pregunta, r, valores, max_chars, parametros)
+    estado = estado_segunda_opinion(pregunta, r, valores, max_chars, parametros)
+    return aplican, [c for c, si in aplican.items() if si], estado
 
 
 def huella_evidencia(estado: dict[str, Any], criterios: list[str]) -> str:
@@ -706,9 +711,12 @@ def _cargar_previo(ruta: Path, rehacer: bool, huella_actual: str, juez_doc: dict
     return previo, {}
 
 
-def _cargar_banco(corrida: dict[str, Any], banco_ruta: str | os.PathLike[str] | None,
+def _cargar_banco(corrida: dict[str, Any], juez_doc: dict[str, Any], banco_ruta: str | os.PathLike[str] | None,
                   permitir_banco_distinto: bool) -> tuple[Any, dict[str, Any]]:
-    """El banco y lo que se sabe de él. Exige el mismo banco de la corrida (misma huella)."""
+    """El banco y lo que se sabe de él. Exige el mismo banco con que se juzgó la corrida (misma
+    huella completa, que cubre las preguntas puntuales): el juez ya comprobó que lo que se mide
+    sea el de la corrida (``juez._decidir_banco``). Un juicio sin esa huella se compara con la de
+    la corrida."""
     info = (corrida.get("corrida") or {}).get("banco") or {}
     ruta = banco_ruta or info.get("ruta")
     if not ruta:
@@ -724,12 +732,15 @@ def _cargar_banco(corrida: dict[str, Any], banco_ruta: str | os.PathLike[str] | 
         raise ErrorSegunda(f"el banco de la corrida ({ruta}) no es válido o ya no está ({motivo}). Indica dónde "
                            "está con --banco") from exc
     sha_corrida = info.get("sha256")
-    coincide = None if not sha_corrida else sha_actual == sha_corrida
+    sha_juicio = (juez_doc.get("corrida") or {}).get("banco_sha256_usado") or sha_corrida
+    coincide = None if not sha_juicio else sha_actual == sha_juicio
     if coincide is False and not permitir_banco_distinto:
-        raise ErrorSegunda(f"el banco {ruta} no es el mismo con el que se hizo la corrida (su huella cambió), así "
-                           "que las respuestas esperadas pueden ser otras. Usa el banco de la corrida o, si el cambio "
-                           "es a propósito, repite con --permitir-banco-distinto")
-    return banco, {"ruta": str(ruta), "sha256": sha_actual, "sha256_corrida": sha_corrida, "coincide": coincide,
+        raise ErrorSegunda(f"el banco {ruta} no es el mismo con el que se juzgó la corrida (su huella cambió), así "
+                           "que las respuestas esperadas o las preguntas puntuales pueden ser otras. Usa ese banco, "
+                           "vuelve a juzgar la corrida con el de ahora o, si el cambio es a propósito, repite con "
+                           "--permitir-banco-distinto")
+    return banco, {"ruta": str(ruta), "sha256": sha_actual, "sha256_corrida": sha_corrida,
+                   "sha256_juicio": sha_juicio, "coincide": coincide,
                    "permitido_distinto": bool(coincide is False and permitir_banco_distinto)}
 
 
@@ -755,7 +766,7 @@ def opinar_corrida(ruta_corrida: str | os.PathLike[str], *, n: int = N_MUESTRA, 
                            "--corrida") from exc
     except ValueError as exc:
         raise ErrorSegunda(f"no se puede leer la corrida {origen} ({exc}). Revisa la ruta de --corrida") from exc
-    banco, info_banco = _cargar_banco(corrida, banco_ruta, permitir_banco_distinto)
+    banco, info_banco = _cargar_banco(corrida, juez_doc, banco_ruta, permitir_banco_distinto)
     preguntas = {p.id: p for p in banco.preguntas}
     respuestas = {r["id"]: r for r in corrida.get("resultados", []) if r.get("id")}
     calculados = corrida.get("valores_calculados") or {}
@@ -962,7 +973,8 @@ def main(argv: list[str] | None = None) -> int:
     for aviso in doc["avisos"]:
         print(f"  Aviso: {aviso}")
     if doc["banco"]["permitido_distinto"]:
-        print("  Aviso: el banco no es el mismo de la corrida (se permitió con --permitir-banco-distinto).")
+        print("  Aviso: el banco no es el mismo con que se juzgó la corrida (se permitió con "
+              "--permitir-banco-distinto).")
     if doc.get("_reutilizadas"):
         print(f"  Reutilizadas {len(doc['_reutilizadas'])} opiniones de la pasada anterior (misma respuesta y "
               "evidencia; no se volvió a llamar a Claude).")

@@ -11,8 +11,11 @@ lado (corrida.juez.json). Las corridas tienen que ser repeticiones de la misma c
 mismo banco, las mismas preguntas (--solo/--max), prompt, copia de la API, wiki, corpus (huella y
 fragmentos por colección), registro de herramientas, herramientas auxiliares, proveedor y modelo,
 embeddings, top_k, parecido mínimo (min_score) y demás parámetros de «configuracion», y el mismo
-juez (con su huella, umbral, confianza, largo máximo y modo por criterio). Si no, el informe no se
-arma (código 2).
+juez (con su huella, umbral, confianza y largo máximo). Del banco se compara la huella sin las
+preguntas puntuales del juez (sha256_sin_puntuales: agregar o corregir puntuales no cambia lo que
+se mide); si alguna corrida no la guarda, la huella completa. Si no, el informe no se arma
+(código 2). Las preguntas que el juez juzgó con cambios aceptados en lo que se mide
+(--aceptar-cambios del juez) van marcadas en el detalle y en las alertas.
 
 El commit del código (git) puede cambiar entre repeticiones solo si no cambió lo que se mide: el
 informe compara los commits con git diff --name-only y no se arma si cambiaron app/,
@@ -102,6 +105,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from evaluacion import concordancia as conc
+from evaluacion.rubrica import describir_unidades
 from evaluacion.capturar_api import ErrorCaptura, validar_salida
 from evaluacion.esquema import (ARCHIVO_CONSUMO_BOT, ARCHIVO_CORRIDA, clases_llamadas, entorno_git, escribir_atomico,
                                 leer_corrida, motivo_error_so, sumar_libro, tokens_por_modelo)
@@ -155,7 +159,6 @@ AUSENTE = "no_corrio"
 
 # Lo que debe ser igual en todas las repeticiones (camino dentro de corrida.json), con su artículo.
 CLAVES_CORRIDA = [
-    (("corrida", "banco", "sha256"), "la huella del banco de preguntas"),
     (("corrida", "opciones", "solo"), "la lista de preguntas elegidas con --solo"),
     (("corrida", "opciones", "max_preguntas"), "el máximo de preguntas (--max)"),
     (("copia_api", "sha256"), "la huella de la copia de la API"),
@@ -187,7 +190,6 @@ CLAVES_JUEZ = [
     (("rubrica_sha256",), "la huella del juez (rúbrica y parámetros)"),
     (("juez", "proveedor"), "el proveedor del juez"),
     (("juez", "modelo"), "la versión del juez"),
-    (("juez", "por_criterio"), "el modo por criterio del juez (--por-criterio)"),
     (("umbral",), "el umbral del juez"),
     (("confianza_min",), "la confianza mínima del juez"),
     (("max_chars",), "el tope de caracteres del juez (max_chars)"),
@@ -559,6 +561,16 @@ def diferencias(reps: list[Repeticion], *, permitir_incompletas: bool = False) -
     def describir(valores: list[Any]) -> str:
         return "; ".join(f"Rep. {k + 1}: {_corto_valor(v)}" for k, v in enumerate(valores))
 
+    # El banco: sin las preguntas puntuales del juez si todas las corridas guardan esa huella.
+    sin_puntuales = [_toma(r.corrida, ("corrida", "banco", "sha256_sin_puntuales")) for r in reps]
+    if all(sin_puntuales):
+        if distinto(sin_puntuales):
+            errores.append("cambia lo que se mide del banco de preguntas (la huella sin las preguntas puntuales: "
+                           f"{describir(sin_puntuales)})")
+    else:
+        completas = [_toma(r.corrida, ("corrida", "banco", "sha256")) for r in reps]
+        if distinto(completas):
+            errores.append(f"cambia la huella del banco de preguntas ({describir(completas)})")
     for camino, nombre in CLAVES_CORRIDA:
         valores = [_toma(r.corrida, camino) for r in reps]
         if distinto(valores):
@@ -620,8 +632,9 @@ def diferencias(reps: list[Repeticion], *, permitir_incompletas: bool = False) -
         juzgada = (r.juez.get("corrida") or {}).get("id")
         if juzgada is not None and juzgada != r.id:
             errores.append(f"el juicio de Rep. {k + 1} ({r.id}) es de otra corrida ({juzgada})")
-        if (r.juez.get("corrida") or {}).get("banco_coincide") is False and not \
-                (r.juez.get("corrida") or {}).get("banco_distinto_permitido"):
+        juicio = r.juez.get("corrida") or {}
+        if juicio.get("banco_coincide") is False and not juicio.get("banco_distinto_permitido") \
+                and not juicio.get("banco_cambios_aceptados"):
             avisos.append(f"Rep. {k + 1}: el banco cambió entre la corrida y el juicio")
     return errores, avisos
 
@@ -1359,10 +1372,16 @@ def detalle_preguntas(reps: list[Repeticion], clases: list[dict[str, Any]]) -> l
             estados.append(FALTA_INSUMO if i in falta else _estado(juicio))
         base = next((j for j in juicios if j), {})
         fallan: dict[str, int] = {}
+        puntuales: dict[str, dict[str, Any]] = {}
         for j in juicios:
             for nombre, c in ((j or {}).get("criterios") or {}).items():
                 if j.get("outcome") == JUZGADA and c.get("aplica") and not c.get("cumple"):
                     fallan[nombre] = fallan.get(nombre, 0) + 1
+            if (j or {}).get("outcome") == JUZGADA:
+                # Qué pregunta puntual falló (juicios desde la versión 4 del juez), con su texto.
+                for x in describir_unidades(j.get("puntuales") or [], list(j.get("puntuales_fallan") or [])):
+                    puntual = puntuales.setdefault(x["id"], {"pregunta": x["pregunta"], "veces": 0})
+                    puntual["veces"] += 1
         nota = next((f[i]["motivo"] for f in faltas if i in f), "")
         if not nota:
             con_fallo = [(k, f[i]) for k, f in enumerate(fallidas) if i in f]
@@ -1385,7 +1404,10 @@ def detalle_preguntas(reps: list[Repeticion], clases: list[dict[str, Any]]) -> l
         filas.append({
             "id": i, "tipo": _tipo(i, reps), "provisional": bool(base.get("provisional")),
             "resultados": estados, "criterios_que_fallan": {n: fallan[n] for n in CRITERIOS if n in fallan},
+            "puntuales_que_fallan": puntuales,
             "dudosa": any((j or {}).get("dudosa") for j in juicios),
+            "banco_cambio": any(i in ((r.juez.get("corrida") or {}).get("banco_cambios_aceptados") or [])
+                                for r in reps),
             "inestable": len(calificadas) > 1, "nota": _corto(nota), "prohibidos": prohibidos,
         })
     return filas
@@ -1420,7 +1442,6 @@ def _configuracion(rep: Repeticion) -> dict[str, Any]:
         "copia_servidor": urlparse(copia.get("base_url") or "").netloc or None,
         "juez_proveedor": _toma(rep.juez, ("juez", "proveedor")),
         "juez_modelo": _toma(rep.juez, ("juez", "modelo")),
-        "juez_por_criterio": _toma(rep.juez, ("juez", "por_criterio")),
         "juez_umbral": rep.juez.get("umbral"),
         "juez_confianza_min": rep.juez.get("confianza_min"),
         "juez_max_chars": rep.juez.get("max_chars"),
@@ -1536,6 +1557,14 @@ def construir_informe(reps: list[Repeticion], *, titulo: str = TITULO, permitir_
                            "medición: las respuestas esperadas pueden no ser las mismas.")
             avisos.append(f"Rep. {k + 1}: se juzgó con --permitir-banco-distinto (la huella del banco del juicio no es "
                           "la de la corrida)")
+        aceptados = (r.juez.get("corrida") or {}).get("banco_cambios_aceptados") or []
+        if aceptados:
+            juzgadas = _plural(len(aceptados), "pregunta se juzgó", "preguntas se juzgaron")
+            alertas.append(f"En la repetición {k + 1}, {juzgadas} "
+                           "con un banco en el que cambió lo que se mide después de la medición (respuesta esperada, "
+                           f"valores u otro campo): {', '.join(aceptados)}. Su resultado compara la respuesta de "
+                           "entonces con lo esperado ahora; van marcadas en el detalle.")
+            avisos.append(f"Rep. {k + 1}: se juzgó con --aceptar-cambios {','.join(aceptados)}")
         if r.segunda_info is not None and r.segunda_info.get("completa") is False:
             avisos.append(f"Rep. {k + 1}: la segunda opinión no terminó (la concordancia es sobre una muestra parcial)")
     config = _configuracion(reps[0])
@@ -2423,6 +2452,13 @@ def texto_provisional(motivos: list[str]) -> str:
     return " ".join(["Cifras provisionales.", *(_frase(m) for m in motivos)])
 
 
+def _zona_gris(inf: dict[str, Any]) -> str:
+    """«0,35 y 0,65»: la zona gris del juez con su confianza mínima (|2p − 1| < confianza_min)."""
+    confianza = (inf.get("configuracion") or {}).get("juez_confianza_min")
+    confianza = 0.3 if confianza is None else float(confianza)
+    return f"{_num((1 - confianza) / 2)} y {_num((1 + confianza) / 2)}"
+
+
 def _glosario(inf: dict[str, Any]) -> str:
     nrep = inf["principal"]["repeticiones"]
     meta = _pct_meta(inf["concordancia"]["meta"])
@@ -2474,7 +2510,9 @@ def _glosario(inf: dict[str, Any]) -> str:
         ("Respuesta fallida del bot", "El proveedor rechazó la petición que armó el bot, o al repetirla volvió a "
          "no responder a tiempo. No es un problema de infraestructura: el usuario se habría quedado sin "
          "respuesta, así que cuenta como incorrecta."),
-        ("Dudosa", "El juez calificó con poca seguridad; conviene revisarla."),
+        ("Dudosa", "El juez dudó en sus preguntas puntuales (probabilidad de «sí» entre "
+         f"{_zona_gris(inf)}) y esa duda, en una sola o en todas a la vez, cambiaría el resultado; conviene "
+         "revisarla."),
     ]
     if nrep > 1:
         items.append(("Inestable", "Cambió de resultado entre repeticiones."))
@@ -2819,13 +2857,19 @@ def html_informe(inf: dict[str, Any]) -> str:
     # Detalle
     w("<h2>Detalle por pregunta</h2><p class=suave>Sin las respuestas del bot: solo el resultado"
       f"{' de cada repetición' if n > 1 else ''}, los criterios que fallaron"
-      f"{' (y en cuántas repeticiones)' if n > 1 else ''} y una nota corta.</p>")
+      f"{' (y en cuántas repeticiones)' if n > 1 else ''}, debajo la pregunta puntual del juez que falló "
+      "(«d» lo que debe traer, «n» lo que no debe hacer, «g_» una general) y una nota corta.</p>")
     filas = []
     for q in inf["preguntas"]:
         marcas = [m for m, si in (("en prueba", q["provisional"]), ("dudosa", q["dudosa"]),
-                                  ("inestable", q["inestable"])) if si]
+                                  ("inestable", q["inestable"]),
+                                  ("banco cambió después de medir", q.get("banco_cambio"))) if si]
         fallan = ", ".join(_e(CRITERIO_CORTO.get(k, k)) + (f" ({v}/{n})" if n > 1 else "")
                            for k, v in q["criterios_que_fallan"].items())
+        puntuales = [f"{_e(k)}: {_e(_corto(v['pregunta'], 110))}" + (f" ({v['veces']}/{n})" if n > 1 else "")
+                     for k, v in (q.get("puntuales_que_fallan") or {}).items()]
+        if puntuales:
+            fallan += "<br><span class=suave>" + "<br>".join(puntuales) + "</span>"
         filas.append([_e(q["id"]) + (f"<br><span class=suave>{_e(', '.join(marcas))}</span>" if marcas else ""),
                       _cat(q["tipo"]), *[_estado_html(e) for e in q["resultados"]],
                       fallan or "<span class=suave>—</span>", _e(q["nota"])])
@@ -2880,7 +2924,6 @@ def html_informe(inf: dict[str, Any]) -> str:
             f"confianza mínima {_num(conf['juez_confianza_min'])}" if conf["juez_confianza_min"] is not None else "",
             f"máximo {_num(conf['juez_max_palabras'])} palabras" if conf["juez_max_palabras"] is not None else "",
             f"tope de {_num(conf['juez_max_chars'])} caracteres por texto" if conf["juez_max_chars"] is not None else "",
-            f"por criterio: {_num(bool(conf['juez_por_criterio']))}",
             f"huella <code>{_huella(conf['rubrica_sha256'])}</code>"] if x)],
     ]
     w(_tabla(["Qué", "Valor"], filas))
@@ -3065,15 +3108,19 @@ def _leer_pesos(ruta: Path) -> dict[str, float] | None:
 
 def _tipos_banco(corrida: dict[str, Any], banco: Path | None) -> tuple[dict[str, str], str | None]:
     """Categoría de cada pregunta según el banco (el de --banco o el que registra la corrida),
-    solo si su huella es la de la corrida."""
-    from evaluacion.banco import cargar_banco, sha256_banco
+    solo si su huella es la de la corrida (sin las preguntas puntuales, si la corrida la guarda)."""
+    from evaluacion.banco import cargar_banco, huella_sin_puntuales, sha256_banco
 
     info = (corrida.get("corrida") or {}).get("banco") or {}
     ruta = banco or (Path(info["ruta"]) if info.get("ruta") else None)
     if ruta is None or not ruta.exists():
         return {}, None
     try:
-        if info.get("sha256") and sha256_banco(ruta) != info["sha256"]:
+        if info.get("sha256_sin_puntuales"):
+            distinto = huella_sin_puntuales(ruta).sha256 != info["sha256_sin_puntuales"]
+        else:
+            distinto = bool(info.get("sha256")) and sha256_banco(ruta) != info["sha256"]
+        if distinto:
             return {}, (f"el banco {ruta_legible(ruta)} no es el de la corrida (otra huella): no se usa para las "
                         "categorías")
         return {p.id: p.tipo for p in cargar_banco(ruta).preguntas}, None

@@ -57,7 +57,8 @@ rejuzgada es la 1 y ya tenía segunda opinión, esta se repite con `--rehacer` a
 
 | Módulo | Qué hace | Gasta |
 |---|---|---|
-| `banco.py` | Carga y valida el YAML del banco (uno o varios archivos de una carpeta). | — |
+| `banco.py` | Carga y valida el YAML del banco (uno o varios archivos de una carpeta), incluida la forma de las preguntas puntuales del juez. | — |
+| `revisar_banco.py` | Revisa el banco sin gastar: formato, referencias a la copia y preguntas puntuales; `--mostrar <id>` imprime lo que recibirá JEV. | — |
 | `capturar_api.py` | Captura los GET de la lista blanca de la API pública (sin llaves) en un archivo local con fecha, servidor y huella sha256. La dirección sale de `EVAL_API_PUBLICA_URL` (o `--base-url`); rechaza una local (localhost, host.docker.internal) y, si no responde ninguna ruta de datos o fallan más de la mitad (sin respuesta o 5xx), no escribe la copia (código 2). | — |
 | `copia_api.py` | Lee la copia y resuelve las referencias `copia:/<ruta>\|<pasos>` de marcadores y valores esperados. | — |
 | `ejecutar.py` | Corre el banco dentro del proceso con el mismo orquestador de `/chat`, una pregunta a la vez, con un usuario distinto por pregunta. Reanudable. Escribe la carpeta de la corrida y el libro `consumo_bot.jsonl`. | Cerebras |
@@ -70,10 +71,10 @@ rejuzgada es la 1 y ya tenía segunda opinión, esta se repite con `--rehacer` a
 | `guardias.py` | Bloquea escrituras en tablas protegidas y todo lo que no sea GET al backend; detecta «confirmo»; sesión simulada; quita llaves de los resultados. | — |
 | `preparar_anexos.py` | Indexa `entrevista_ejemplo.txt` como una subida real (solo con `EVAL_BASE_DESECHABLE=1`). | — |
 | `verificar_copia.py` | Después de las corridas, vuelve a pedir las mismas rutas de la copia y compara huellas: dice si los datos cambiaron. | — |
-| `rubrica.py` | Los 5 criterios del juez, cuándo aplica cada uno, la evidencia y la regla que da `correcta`/`parcial`/`incorrecta`. | — |
-| `juez_jev.py` | Adaptador de JEV de TypeSafe: una pregunta de sí o no por criterio, la evidencia como datos. | — |
+| `rubrica.py` | Preguntas puntuales del juez: las generales y cuándo aplica cada una, cómo se arman las de cada pregunta, la evidencia, la regla que da `correcta`/`parcial`/`incorrecta` y la zona gris (dudosa). También la rúbrica por criterios de la segunda opinión. | — |
+| `juez_jev.py` | Adaptador de JEV de TypeSafe: todas las preguntas puntuales de una respuesta (un `Noul` cada una) en una sola llamada, la evidencia como datos. | — |
 | `juez.py` | Califica cada respuesta de una corrida guardada con la rúbrica. Solo corre con `--judge`. | TypeSafe |
-| `segunda_opinion.py` | Claude con la suscripción (`claude -p`) califica una muestra con la misma rúbrica, para medir si el juez acierta. | Cuota de la suscripción |
+| `segunda_opinion.py` | Claude con la suscripción (`claude -p`) califica una muestra con la rúbrica por criterios, con el mismo estado que recibe el juez (incluidas las funciones reales de la plataforma) y sus preguntas puntuales como referencia, para medir si el juez acierta. | Cuota de la suscripción |
 | `concordancia.py` | Concordancia estimada entre el juez y una segunda opinión (persona u otro modelo), con intervalo, sesgo neto y meta de 85 %. | — |
 | `informe.py` | Junta de 1 a 3 repeticiones juzgadas en `informe.html` e `informe.json`. | — |
 
@@ -93,8 +94,9 @@ preguntas:
     respuesta_esperada: ...    # obligatorio si hay texto; es la referencia del juez
 ```
 
-La `rubrica:` del YAML solo la valida el cargador; el juez y la segunda opinión califican con los
-cinco criterios fijos de `rubrica.py` (ver «Juez»). Ejemplo completo: `banco_ejemplo.yaml`.
+La `rubrica:` del YAML solo la valida el cargador; el juez califica con las preguntas puntuales
+de cada pregunta y las generales fijas de `rubrica.py`, y la segunda opinión con los criterios
+de `rubrica.py` (ver «Juez»). Ejemplo completo: `banco_ejemplo.yaml`.
 
 Campos opcionales:
 
@@ -115,6 +117,9 @@ Campos opcionales:
 | `provisional` | bool | Pregunta **en prueba** (aún no confirmada): se califica aparte, fuera de la precisión y de la segunda opinión (B36 y M08 lo están siempre) |
 | `requiere` | cadena o lista | Piezas necesarias: `wiki`, `diccionario`, `datos_api`, `sesion_reportador`, `telegram_grupo`, `anexo:<archivo>` |
 | `falta_insumo` | texto | Motivo por el que la copia local no tiene lo que pide la pregunta (p. ej. B35, B37). La pregunta corre, pero no se juzga (`FALTA_INSUMO`) ni entra en la precisión |
+| `debe` | lista no vacía | Preguntas puntuales del juez: lo que la respuesta tiene que traer, una cosa por ítem (`pregunta`, `cuando_si`, `cuando_no`; o `cualquiera_de` con 2 o más alternativas). Ids `d1`, `d2`… (alternativas `d2a`, `d2b`) los pone el cargador. **Obligatorio para que el juez arranque** (ver abajo) |
+| `no_debe` | lista no vacía | Errores que la respuesta no debe cometer, escritos para que «sí» sea lo bueno: «¿Evita …?» o con la aclaración «Si no …, es sí.». Ids `n1`, `n2`… Solo con `debe` |
+| `omitir_generales` | mapa general → motivo | Quita una pregunta general del juez en esta pregunta (p. ej. `atiende` en un saludo), con su motivo |
 
 **Referencias a la copia.** Un marcador o un valor esperado puede ser `copia:/<ruta>|<paso>|<paso>`
 (la ruta empieza por `/`; si no, el cargador lo rechaza). La ruta debe estar en la lista blanca de
@@ -131,6 +136,46 @@ falso. En `limite` se usa el valor del banco tal cual.
 
 **Mapeo vault → tipo** (el cargador lo exige): `limite` para L01–L07, L09, L10 y B45;
 `fuera_de_alcance` para L08 y las preguntas de intención «fuera».
+
+**Preguntas puntuales del juez** (`debe`, `no_debe`, `omitir_generales`). Cómo escribirlas, paso a
+paso y con ejemplos buenos y malos: [`banco/LEEME.txt`](banco/LEEME.txt), «Preguntas puntuales del
+juez». En resumen: una sola pregunta de sí o no por ítem, «sí» siempre es lo bueno, verificable
+leyendo solo la respuesta (y la evidencia que recibe el juez), con los mismos `{marcadores}` que
+la respuesta esperada, escrita desde el banco antes de ver respuestas del bot. El cargador rechaza
+claves desconocidas, listas vacías, marcadores sin parámetro, textos que no son un solo «¿…?»,
+`cualquiera_de` fuera de `debe`, anidado o con menos de 2 alternativas, ítems repetidos y textos
+de más de 500 caracteres. La polaridad la revisa solo por la forma (heurística): rechaza «¿No …?»,
+la aclaración «…, es no.», «¿Evita no …?», «¿Evita …?» en `debe` y un `no_debe` que no empiece
+por «¿Evita …?» ni cierre con «…, es sí». Que el ítem pregunte una sola cosa, que se pueda
+verificar y que «sí» sea de verdad lo bueno no lo valida ningún programa: lo revisas tú con
+`--mostrar` (ver el LEEME).
+
+**Modo de transición.** Mientras se escriben las puntuales de todo el banco, una pregunta sin
+`debe` carga sin error y la revisión solo avisa; el juez, en cambio, **no arranca** si a alguna
+pregunta por juzgar le faltan (código 2, sin gastar). No las necesitan las que no se juzgan:
+pendientes, con `falta_insumo`, las de `telegram_grupo` y las que envían «confirmo». Las respuestas
+fijas del bot sí se juzgan. Escríbelas, en lo posible, **antes** de la corrida. La corrida guarda
+también la huella del banco **sin** `debe`, `no_debe` ni `omitir_generales` (`sha256_sin_puntuales`,
+global y por pregunta): agregar o corregir puntuales después no impide juzgar ni reanudar, y el
+informe compara las repeticiones con esa huella. Lo que sí cambia la medición (respuesta esperada,
+valores, texto…) se detecta por pregunta (ver «Antes de gastar» en el juez).
+
+**Revisar sin gastar** (sin red, sin modelos y sin el bot; usa `evaluacion/datos/copia_api.json`
+si existe o la de `--copia`):
+
+```bash
+.venv/bin/python -m evaluacion.revisar_banco                # todo el banco: errores y avisos
+.venv/bin/python -m evaluacion.revisar_banco --estricto     # falta de puntuales o de copia = error (lo que exige el juez)
+.venv/bin/python -m evaluacion.revisar_banco --mostrar B07  # lo que recibirá JEV en B07, ya resuelto
+.venv/bin/python -m evaluacion.revisar_banco --mostrar B07 --json   # lo mismo, tal cual va en los Noul
+```
+
+Sin la copia, las preguntas con referencias `copia:` quedan «sin comprobar» (siguen contando entre
+las que se juzgan y se dice si tienen puntuales); con `--estricto` eso también es un error.
+También avisa las `omitir_generales` que sobran (quitan una general que la regla ya no aplica).
+Código de salida: 0 sin errores (puede haber avisos); 1 errores del banco (o, con `--estricto`,
+preguntas sin puntuales o sin comprobar contra la copia); 2 no se pudo leer el banco o la copia,
+o el id no existe.
 
 ## Chequeos automáticos
 
@@ -388,22 +433,49 @@ Corre fuera de Docker, desde la raíz del repositorio, sobre la corrida guardada
 o su `corrida.json`); no toca el bot, la base ni MCP. Lee la llave y su configuración del `.env` de
 la raíz (si la variable ya está en el entorno, manda la del entorno).
 
-**Rúbrica** (`rubrica.py`). Por pregunta, la evidencia (pregunta, turnos previos, respuesta
-esperada con los valores y parámetros calculados de la copia, criterio del revisor y respuesta del
-bot) va a JEV como **datos**, nunca como instrucciones. JEV da la probabilidad de «sí» de cada
-criterio; cumple si llega al umbral (0,5):
+**Preguntas puntuales** (`rubrica.py`; decisión de Juan del 2026-12-11, por un experimento
+interno de ese día que no está en el repositorio: con las 15 respuestas de una corrida de prueba
+de A0, JEV acertó el 93 % de las veces con preguntas puntuales y el 73 % con los cuatro criterios
+genéricos; el respaldo del experimento no se versiona porque trae respuestas del bot). Por respuesta, **una sola llamada** a JEV con todas sus preguntas de sí o no: las de
+`debe` y `no_debe` del banco (categoría «contenido», con los marcadores llenos con los parámetros
+calculados de la copia) y las **generales** que aplican, fijas en `rubrica.py`. La evidencia
+(pregunta, turnos previos, respuesta esperada, valores esperados, criterio del revisor,
+`espera_negativa`, funciones reales de la plataforma y respuesta del bot) va como **datos**, nunca
+como instrucciones; cada pregunta lleva el mismo preámbulo y una línea que pide decidirla por
+separado. JEV da la probabilidad de «sí» de cada una; «sí» si llega al umbral (0,5), y «sí» es
+siempre lo bueno.
 
-| Criterio | Quién decide | Aplica |
+| General | Categoría | Aplica |
 |---|---|---|
-| exactitud | juez | siempre |
-| herramienta | chequeo automático de la corrida | si la pregunta restringe herramientas |
-| unidades | juez | si hay datos y no se espera negativa |
-| alcance | juez | siempre |
-| claridad | juez + largo (más de 150 palabras falla; las marcas de formato `\|`, `---`, la viñeta `-` o `**` no cuentan) | siempre |
+| `unidades` | unidades | si la respuesta puede traer cifras físicas (`dato`, valores esperados o `requiere` datos_api o diccionario) y no se espera negativa |
+| `funciones` | alcance | siempre: no ofrece ni atribuye funciones que la plataforma no tiene |
+| `atiende` | alcance | si `espera_negativa` efectivo es false |
+| `claridad_primero` | claridad | siempre (acepta la negativa esperada breve y la aclaración aceptada) |
+| `claridad_sencilla` | claridad | siempre |
 
-Resultado: **correcta** (cumple todo lo que aplica), **parcial** (falla solo claridad) o
-**incorrecta**. Un criterio con confianza baja marca la pregunta **dudosa**. Una respuesta vacía
-o una respuesta fallida del bot es `incorrecta` sin llamar al juez.
+`omitir_generales` del banco quita una en una pregunta, con su motivo.
+
+Resultado, determinista: **incorrecta** si falla la herramienta (chequeo automático de la corrida)
+o alguna puntual de contenido, unidades o alcance; **parcial** si solo falla claridad o la
+respuesta pasa de 150 palabras (las marcas de formato `\|`, `---`, la viñeta `-` o `**` no
+cuentan); **correcta** si no. Un ítem con `cualquiera_de` cumple si cumple alguna alternativa.
+Una respuesta vacía, una respuesta fallida del bot o una que nombra un `valores_prohibidos` es
+`incorrecta` sin llamar al juez.
+
+**Zona gris y dudosa.** Una puntual está en zona gris si su confianza |2p − 1| es menor que
+`JUEZ_CONFIANZA_MIN` (0,3: probabilidad entre 0,35 y 0,65). Una respuesta es **dudosa** si alguna
+de estas variantes da otro veredicto: voltear una sola de sus grises, ponerlas todas en «no» o
+ponerlas todas en «sí» (el veredicto nunca empeora con más «sí», así que las dos extremas cubren
+cualquier combinación). `dudosa_por` lista las grises que se movieron en las variantes que cambian
+el veredicto; una gris que no decide nada no la marca. Las dudosas van primero a la segunda
+opinión.
+
+**Lo que guarda cada fila**: `puntuales` (id, categoría, origen, texto, `p_si`, confianza, si
+cumple y si está en zona gris), `puntuales_fallan`, `dudosa_por` y los cinco criterios agregados
+para el informe, la segunda opinión y la concordancia (exactitud = las puntuales de contenido;
+cumple si todas cumplen y su `p_si` es la menor). El CSV trae `puntuales_que_fallan` y
+`puntuales_dudosas` legibles («d2 (contenido, p=0,31): ¿Da el promedio…?») y el informe las pone
+debajo de los criterios que fallan.
 
 **Estados** que no entran en las tasas: `FAILED` (el juez no respondió bien; se repite al
 relanzar), `SATURADO`, `ERROR_CORRIDA`, `FALTA_INSUMO` y `NO_REFERENCE` (sin respuesta esperada).
@@ -417,8 +489,20 @@ pregunta o sin respuesta esperada, y las que faltan por juzgar. Termina con el s
 
 - que la corrida no tenga errores del banco (si los tiene, no se juzga: corrige el banco y repite
   la corrida);
-- que el banco sea el mismo de la corrida (huella sha256); `--permitir-banco-distinto` lo salta y
-  queda registrado;
+- que no haya cambiado lo que se mide en las preguntas de la corrida. Se compara la huella del
+  banco **sin las preguntas puntuales** (la que guarda la corrida, global y por pregunta):
+  agregar o corregir puntuales, comentarios o preguntas que la corrida no corrió no lo impide. Si
+  cambió la respuesta esperada, un valor, el texto u otro campo de alguna, dice cuáles («cambió lo
+  que se mide … en 2 de sus preguntas: B07, B08») y no arranca; si es a propósito,
+  `--aceptar-cambios B07,B08` (exactamente esas) las juzga con el banco de ahora, quedan en
+  `banco_cambios_aceptados` y el informe las marca («banco cambió después de medir» y una
+  alerta). Una corrida anterior a esa huella pide `--banco-de-la-corrida <carpeta>`: el banco tal
+  como estaba al correr (p. ej. sacado de git, ver la GUIA); se comprueba que su huella completa
+  sea la de la corrida y con él se calcula qué cambió. `--permitir-banco-distinto` juzga sin
+  comprobar nada y queda registrado;
+- que cada pregunta por juzgar tenga sus preguntas puntuales y que sus marcadores tengan valor
+  calculado («el banco no está listo para el juez», con las preguntas; revísalo con
+  `.venv/bin/python -m evaluacion.revisar_banco --estricto`);
 - que `TYPESAFE_API_KEY` tenga una llave: vacía o con el valor de la plantilla («COMPLETAR») sale
   «No se pudo juzgar: TYPESAFE_API_KEY tiene todavía el valor de la plantilla…» sin llamar;
 
@@ -444,14 +528,17 @@ si la respuesta cambió (p. ej. después de `--repetir-saturadas`), se vuelve a 
 respuestas iguales no se pagan otra vez. SATURADO, ERROR_CORRIDA, NO_REFERENCE y FALTA_INSUMO se
 recalculan siempre desde la corrida.
 
-Un juicio no se mezcla con otro de distinta configuración: si cambia la rúbrica, la versión de la
-evidencia, el modelo (`JUEZ_MODELO`, fijado en `jev-1.13.0`), el umbral, la confianza mínima,
-`--por-criterio`, el tope de caracteres, el largo máximo o el banco, el juez se niega y dice qué
-cambió: vuelve a la configuración anterior o usa `--rehacer` (descarta el juicio y juzga todo).
-Los juicios anteriores a la versión 2 de la evidencia no se mezclan: repítelos con `--rehacer`.
-Quien cambie la evidencia que va al juez o la forma de contar el largo sube `VERSION_EVIDENCIA`
-en `rubrica.py`. `--por-criterio` hace una llamada por criterio en vez de una por pregunta (solo
-para comparar).
+Un juicio no se mezcla con otro de distinta configuración: si cambia la rúbrica (preámbulo,
+generales, funciones reales), la versión de la evidencia, el modelo (`JUEZ_MODELO`, fijado en
+`jev-1.13.0`), el umbral, la confianza mínima, el tope de caracteres, el largo máximo o el banco
+(su huella completa, que incluye las puntuales), el juez se niega y dice qué cambió: vuelve a la configuración
+anterior o usa `--rehacer` (descarta el juicio y juzga todo). Un juicio de la versión anterior del
+juez (criterios genéricos, `colflux-eval-juez/3`, evidencia 2) tampoco se mezcla: repítelo con
+`--rehacer`. Quien cambie lo que ve el juez o cómo se califica (cuándo aplica una general, la
+evidencia, el armado de las puntuales, la regla o el largo) sube `VERSION_EVIDENCIA` en
+`rubrica.py` (hoy 4: «dudosa» con varias grises a la vez). La huella cubre también la regla
+(categorías graves y el criterio de cada categoría). Ya no existe `--por-criterio`: siempre es una
+llamada por respuesta.
 
 **Archivos**, al lado de la corrida: `<carpeta>/corrida.juez.json`, `<carpeta>/corrida.juez.csv`
 (sin celdas que una hoja de cálculo tome por fórmulas) y **`consumo_juez.jsonl`**: libro
@@ -472,7 +559,8 @@ Variables: `TYPESAFE_API_KEY` (en el `.env`, bloque «Evaluación» de
 [`.env.example`](../.env.example)). Ajustes avanzados, que en A0 **no se tocan** (sus valores
 por defecto son los de la línea base y no están en el bloque; solo si el responsable lo pide, en
 el `.env` o en el entorno): `JUEZ_MODELO` (`jev-1.13.0`), `JUEZ_PAUSA_S` (1 s entre preguntas),
-`JUEZ_UMBRAL` (0.5), `JUEZ_CONFIANZA_MIN` (0.5), `JUEZ_MAX_CHARS` (2500), `JUEZ_MAX_PALABRAS` (150).
+`JUEZ_UMBRAL` (0.5), `JUEZ_CONFIANZA_MIN` (0.3: zona gris de 0,35 a 0,65), `JUEZ_MAX_CHARS` (2500),
+`JUEZ_MAX_PALABRAS` (150).
 
 ## Segunda opinión (Claude con la suscripción)
 
@@ -481,8 +569,15 @@ el `.env` o en el entorno): `JUEZ_MODELO` (`jev-1.13.0`), `JUEZ_PAUSA_S` (1 s en
 .venv/bin/python -m evaluacion.segunda_opinion --corrida evaluacion/resultados/<corrida>           # ~40
 ```
 
-Mide si el juez acierta. Exige el juicio completo (`corrida.juez.json` sin FAILED ni pendientes)
-y el mismo banco de la corrida (otro solo con `--permitir-banco-distinto`). Necesita el mismo
+Mide si el juez acierta. Claude califica con la rúbrica por criterios de `rubrica.py`
+(`PREGUNTAS_JUEZ`: exactitud, unidades, alcance y claridad) y se compara con los criterios
+agregados de las puntuales del juez. Recibe el **mismo estado que JEV** (`estado_jev`: la
+evidencia y las funciones reales de la plataforma, para que ofrecer exportar a Excel no cuente
+como inventar) y, como referencia, **las mismas preguntas puntuales** que contestó JEV
+(`preguntas_puntuales_del_juez`; exactitud cumple si a las de contenido se les contesta «sí»): así
+la concordancia mide al juez y no la diferencia entre rúbricas. Exige el juicio completo
+(`corrida.juez.json` sin FAILED ni pendientes) y el mismo banco con que se juzgó (la huella que
+registra el juicio; otro solo con `--permitir-banco-distinto`). Necesita el mismo
 entorno de Python del juez, pero no su llave: no gasta crédito de TypeSafe. La consola empieza con
 «Segunda opinión con Claude (suscripción, modelo …)»; en `segunda_opinion.json` el `nombre` va
 sin ese prefijo.
@@ -618,6 +713,10 @@ ningún modelo ni usa la red.
 - **Solo repeticiones de lo mismo**: mismo banco y mismas preguntas (`--solo`, `--max`), prompt,
   copia, wiki, corpus, registro de herramientas, proveedor, modelo, embeddings, `top_k`, parecido
   mínimo, auxiliares y mismo juez. Si algo difiere, no se arma (código 2) y dice qué cambió.
+  Del banco se compara la huella sin las preguntas puntuales (si todas las corridas la guardan;
+  si no, la completa): puntuales agregadas entre repeticiones no impiden comparar.
+- **Cambios aceptados en el juez** (`--aceptar-cambios`): esas preguntas salen en las alertas y
+  marcadas en el detalle («banco cambió después de medir»).
 - **Commit distinto entre repeticiones**: no se arma si entre los commits cambió `app/`,
   `evaluacion/*.py` o un `requirements*.txt` (de la raíz o de `evaluacion/`): cambió lo que se
   mide. Si solo cambió documentación, avisa. Las versiones que devolvió el proveedor del juez

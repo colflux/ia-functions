@@ -1,11 +1,23 @@
 """Cargador y validador del banco de preguntas (YAML).
 
 Solo depende de PyYAML y de la biblioteca estándar: no importa nada de ``app``.
-El formato está descrito en ``evaluacion/README.md``.
+El formato está descrito en ``evaluacion/README.md`` y, paso a paso, en
+``evaluacion/banco/LEEME.txt``.
+
+Preguntas puntuales del juez (``debe``, ``no_debe``, ``omitir_generales``): el cargador valida su
+forma (claves, listas no vacías, un solo «¿…?» por ítem, largo, marcadores con su parámetro, ids
+que pone él) y rechaza el banco si algo está mal. La polaridad «sí = bueno» solo se revisa con
+una heurística sobre la forma («¿No …?», «…, es no.», «¿Evita …?» o «…, es sí.» en ``no_debe``):
+que el ítem pregunte una sola cosa, que sea verificable y que «sí» sea de verdad lo bueno lo
+revisa una persona con ``python -m evaluacion.revisar_banco --mostrar <id>``. Que una pregunta NO tenga puntuales no es
+un error del cargador (modo de transición mientras se escriben): lo exige el juez antes de gastar
+y lo avisa ``python -m evaluacion.revisar_banco`` (``--estricto`` lo vuelve error).
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 from dataclasses import dataclass, field
@@ -37,6 +49,15 @@ NEGATIVA_INDISTINTA = "indistinto"
 _MARCADOR = re.compile(r"\{(\w+)\}")
 _PREFIJO_COPIA = "copia:"
 
+# Preguntas generales del juez (sus textos y cuándo aplica cada una están en
+# ``evaluacion.rubrica.GENERALES``); aquí solo los nombres, para validar ``omitir_generales``.
+GENERALES = ("unidades", "funciones", "atiende", "claridad_primero", "claridad_sencilla")
+
+# Forma de un ítem de ``debe``/``no_debe``: tope de largo de la pregunta (una sola cosa por ítem).
+MAX_CHARS_PUNTUAL = 500
+_CLAVES_PUNTUAL = {"pregunta", "cuando_si", "cuando_no"}
+_CLAVES_ALTERNATIVAS = {"cualquiera_de"}
+
 _SI = {"si", "sí", "true", "yes", "1"}
 _NO = {"no", "false", "0"}
 
@@ -56,6 +77,20 @@ class CriterioRubrica:
     escala_min: int
     escala_max: int
     niveles: dict[int, str] = field(default_factory=dict)
+
+
+@dataclass
+class ItemPuntual:
+    """Un ítem de ``debe`` o ``no_debe``: una pregunta de sí o no para el juez, con «sí» = bueno.
+
+    ``id`` lo pone el cargador por posición (``d1``, ``d2``… en ``debe``; ``n1``… en
+    ``no_debe``; las alternativas de ``cualquiera_de`` llevan una letra: ``d2a``, ``d2b``).
+    Un ítem con ``alternativas`` no tiene texto propio: cumple si cumple alguna de ellas."""
+    id: str
+    pregunta: str = ""
+    cuando_si: str = ""
+    cuando_no: str = ""
+    alternativas: list["ItemPuntual"] = field(default_factory=list)
 
 
 @dataclass
@@ -84,10 +119,19 @@ class Pregunta:
     # Motivo por el que la copia local no tiene lo que la pregunta necesita (p. ej. un documento
     # que no está). La pregunta corre, pero se reporta aparte y no entra en la precisión.
     falta_insumo: str | None = None
+    # Preguntas puntuales del juez (ver ``ItemPuntual`` y ``evaluacion.rubrica``).
+    debe: list[ItemPuntual] = field(default_factory=list)
+    no_debe: list[ItemPuntual] = field(default_factory=list)
+    # Generales que no aplican a esta pregunta aunque la regla diga que sí: nombre → motivo.
+    omitir_generales: dict[str, str] = field(default_factory=dict)
 
     @property
     def pendiente(self) -> bool:
         return self.texto is None
+
+    @property
+    def tiene_puntuales(self) -> bool:
+        return bool(self.debe or self.no_debe)
 
     def texto_resuelto(self) -> str | None:
         """Texto con los marcadores ``{nombre}`` sustituidos por ``parametros``."""
@@ -198,7 +242,143 @@ _CAMPOS = {
     "id", "tipo", "texto", "respuesta_esperada", "herramientas_aceptadas", "herramientas_prohibidas",
     "espera_negativa", "valores_esperados", "valores_prohibidos", "dato", "parametros", "criterio_revisor", "conversacion",
     "sesion", "intencion", "origen_pregunta", "documentos", "provisional", "requiere", "falta_insumo",
+    "debe", "no_debe", "omitir_generales",
 }
+
+
+def marcadores(texto: str) -> set[str]:
+    """Los nombres de los ``{marcadores}`` de un texto."""
+    return set(_MARCADOR.findall(texto or ""))
+
+
+def _problemas_pregunta_puntual(texto: str, lista: str) -> list[str]:
+    """Lo que está mal en el texto de una pregunta puntual (vacía si está bien): una sola pregunta
+    que empieza por «¿», sin negarla, con «sí» = bueno (en ``no_debe``: «¿Evita…?» o una
+    aclaración «…, es sí.») y de largo acotado."""
+    problemas = []
+    if not texto.startswith("¿"):
+        problemas.append("la pregunta tiene que empezar por «¿» (una pregunta de sí o no; las aclaraciones van "
+                         "después del «?»)")
+    if texto.count("¿") != 1 or texto.count("?") != 1 or texto.find("?") < texto.find("¿"):
+        problemas.append("trae más de una pregunta (o le falta el «?»): una sola por ítem, con un «¿» y un «?»; "
+                         "parte las demás en otros ítems")
+    if re.match(r"¿\s*no\b", texto, re.IGNORECASE):
+        problemas.append("la pregunta está negada («¿No …?»): escríbela en positivo para que «sí» sea lo bueno sin "
+                         "ambigüedad")
+    # «…, es no.» como aclaración (al cerrar una frase), no «el dato es no concluyente».
+    if re.search(r"\bes\s+no\s*(?:[.;:!]|$)", texto, re.IGNORECASE):
+        problemas.append("la aclaración «…, es no» invierte la polaridad: escríbela para que «sí» sea lo bueno")
+    evita = bool(re.match(r"¿\s*evita\b", texto, re.IGNORECASE))
+    if re.match(r"¿\s*evita\s+no\b", texto, re.IGNORECASE):
+        problemas.append("«¿Evita no …?» es una doble negación: pregunta en positivo («¿Da …?», en debe)")
+    aclara_si = bool(re.search(r"\bes\s+s[ií]\b", texto, re.IGNORECASE))
+    if lista == "no_debe" and not (evita or aclara_si):
+        problemas.append("en no_debe «sí» tiene que ser lo bueno: empieza por «¿Evita …?» o cierra con la "
+                         "aclaración del caso sin el error («Si no da cifras, es sí.»)")
+    if lista == "debe" and evita:
+        problemas.append("«¿Evita …?» describe un error que la respuesta no debe cometer: va en no_debe")
+    if len(texto) > MAX_CHARS_PUNTUAL:
+        problemas.append(f"la pregunta pasa de {MAX_CHARS_PUNTUAL} caracteres: pregunta una sola cosa (parte en "
+                         "varios ítems)")
+    return problemas
+
+
+def _item_puntual(raw: Any, id_item: str, lista: str, donde: str, problemas: list[str],
+                  alternativa: bool = False) -> ItemPuntual | None:
+    """Valida un ítem de ``debe``/``no_debe`` (o una alternativa de ``cualquiera_de``). Anota cada
+    problema en ``problemas`` y devuelve None si hubo alguno."""
+    n0 = len(problemas)
+    if not isinstance(raw, dict):
+        problemas.append(f"{donde}: cada ítem es un mapa con pregunta, cuando_si y cuando_no"
+                         f"{'' if alternativa else ' (o cualquiera_de)'}")
+        return None
+    claves = set(raw)
+    if "cualquiera_de" in claves:
+        if alternativa:
+            problemas.append(f"{donde}: una alternativa de cualquiera_de no lleva otro cualquiera_de")
+            return None
+        extras = sorted(str(k) for k in claves - _CLAVES_ALTERNATIVAS)
+        if extras:
+            problemas.append(f"{donde}: un ítem con cualquiera_de no lleva otras claves ({', '.join(extras)}); el "
+                             "texto va en cada alternativa")
+            return None
+        if lista != "debe":
+            problemas.append(f"{donde}: cualquiera_de solo va en debe (en no_debe cada error es su propio ítem)")
+            return None
+        alts = raw["cualquiera_de"]
+        if not isinstance(alts, list) or len(alts) < 2:
+            problemas.append(f"{donde}: cualquiera_de es una lista de 2 o más alternativas")
+            return None
+        hechas = [_item_puntual(a, f"{id_item}{chr(ord('a') + k)}", lista, f"{donde}.cualquiera_de[{k + 1}]",
+                                problemas, alternativa=True) for k, a in enumerate(alts)]
+        if len(problemas) != n0:
+            return None
+        return ItemPuntual(id=id_item, alternativas=[h for h in hechas if h is not None])
+    extras = sorted(str(k) for k in claves - _CLAVES_PUNTUAL)
+    if extras:
+        ayuda = " (los ids los pone el cargador: d1, d2… y n1, n2…)" if "id" in extras else ""
+        problemas.append(f"{donde}: claves desconocidas ({', '.join(extras)}){ayuda}; van pregunta, cuando_si y "
+                         "cuando_no")
+        return None
+    textos = {}
+    for clave in ("pregunta", "cuando_si", "cuando_no"):
+        valor = raw.get(clave)
+        if not isinstance(valor, str) or not valor.strip():
+            problemas.append(f"{donde}: falta {clave} (texto no vacío)")
+            return None
+        textos[clave] = " ".join(valor.split())
+    for problema in _problemas_pregunta_puntual(textos["pregunta"], lista):
+        problemas.append(f"{donde}: {problema}")
+    for clave in ("cuando_si", "cuando_no"):
+        if "?" in textos[clave] or "¿" in textos[clave]:
+            problemas.append(f"{donde}: {clave} describe la respuesta, no es una pregunta (quita «¿?»)")
+    if textos["cuando_si"] == textos["cuando_no"]:
+        problemas.append(f"{donde}: cuando_si y cuando_no son iguales")
+    return ItemPuntual(id=id_item, **textos) if len(problemas) == n0 else None
+
+
+def _textos_item(item: ItemPuntual) -> list[str]:
+    if item.alternativas:
+        return [t for a in item.alternativas for t in _textos_item(a)]
+    return [item.pregunta, item.cuando_si, item.cuando_no]
+
+
+def _marcadores_crudos(valor: Any) -> set[str]:
+    """Los marcadores de todos los textos de un valor del YAML (listas y mapas anidados)."""
+    if isinstance(valor, str):
+        return marcadores(valor)
+    if isinstance(valor, list):
+        return {m for v in valor for m in _marcadores_crudos(v)}
+    if isinstance(valor, dict):
+        return {m for v in valor.values() for m in _marcadores_crudos(v)}
+    return set()
+
+
+def _puntuales(raw: dict[str, Any], err) -> tuple[list[ItemPuntual], list[ItemPuntual]] | None:
+    """``debe`` y ``no_debe`` validados (None si alguno tiene errores; cada error va a ``err``)."""
+    salida: dict[str, list[ItemPuntual]] = {"debe": [], "no_debe": []}
+    problemas: list[str] = []
+    for lista, prefijo in (("debe", "d"), ("no_debe", "n")):
+        if lista not in raw:
+            continue
+        valor = raw[lista]
+        if not isinstance(valor, list) or not valor:
+            problemas.append(f"«{lista}» tiene que ser una lista no vacía de preguntas puntuales (si no hay ninguna, "
+                             "quita el campo)")
+            continue
+        for k, item in enumerate(valor):
+            hecho = _item_puntual(item, f"{prefijo}{k + 1}", lista, f"{lista}[{k + 1}]", problemas)
+            if hecho is not None:
+                salida[lista].append(hecho)
+    if "no_debe" in raw and "debe" not in raw:
+        problemas.append("no_debe sin debe: toda pregunta juzgada dice también lo que la respuesta tiene que traer "
+                         "(debe)")
+    preguntas = [t for lista in salida.values() for i in lista for t in _textos_item(i)[0::3]]
+    for t in sorted({t for t in preguntas if preguntas.count(t) > 1}):
+        problemas.append(f"pregunta puntual repetida: «{t}»")
+    for problema in problemas:
+        err(problema)
+    return None if problemas else (salida["debe"], salida["no_debe"])
 
 
 def _pregunta(raw: Any, indice: int, errores: list[str]) -> Pregunta | None:
@@ -350,6 +530,26 @@ def _pregunta(raw: Any, indice: int, errores: list[str]) -> Pregunta | None:
                 err(f"requiere con piezas desconocidas {malas}; válidas: {', '.join(PIEZAS)}, anexo:<archivo>")
             else:
                 p.requiere = piezas
+    if "debe" in raw or "no_debe" in raw:
+        listas = _puntuales(raw, err)
+        if listas is not None:
+            p.debe, p.no_debe = listas
+        sueltos_p = sorted(_marcadores_crudos([raw.get("debe"), raw.get("no_debe")]) - set(p.parametros))
+        if sueltos_p:
+            err(f"las preguntas puntuales usan {', '.join('{' + m + '}' for m in sueltos_p)} y parametros no lo "
+                "define (agrega el marcador a parametros o quita las llaves)")
+    if "omitir_generales" in raw:
+        og = raw["omitir_generales"]
+        if (isinstance(og, dict) and og and all(isinstance(k, str) and isinstance(v, str) and v.strip()
+                                                for k, v in og.items())):
+            malos = sorted(k for k in og if k not in GENERALES)
+            if malos:
+                err(f"omitir_generales con nombres desconocidos ({', '.join(malos)}); válidos: {', '.join(GENERALES)}")
+            else:
+                p.omitir_generales = {k: v.strip() for k, v in og.items()}
+        else:
+            err("omitir_generales debe ser un mapa no vacío general → motivo (texto), p. ej. "
+                "{atiende: «hola» es un saludo, no pide nada}")
     textos = [p.texto or "", *(t["texto"] for t in p.conversacion if t["rol"] == "usuario")]
     sueltos = sorted({m for t in textos for m in _MARCADOR.findall(t)} - set(p.parametros))
     if sueltos:
@@ -408,15 +608,18 @@ def archivos_banco(ruta: str | os.PathLike[str]) -> list[Path]:
     return [ruta]
 
 
-def cargar_banco(ruta: str | os.PathLike[str]) -> Banco:
-    """Carga un archivo YAML o una carpeta (p. ej. ``evaluacion/banco/``, donde va el YAML
-    exportado por colflux-ia). En una carpeta se juntan las preguntas de todos los YAML; las
-    rúbricas se unen por id y un criterio repetido con otra definición es un error."""
+def datos_banco(ruta: str | os.PathLike[str]) -> Any:
+    """El banco tal como está en el YAML, sin validar: el mapa de un archivo o, en una carpeta, la
+    unión de todos (rúbricas unidas por id, preguntas en orden de archivo). Lanza ``ErrorBanco``
+    si no hay archivos, si un YAML es ilegible o si dos archivos definen distinto un criterio."""
     archivos = archivos_banco(ruta)
     if not archivos:
         raise ErrorBanco([f"{ruta}: no hay ningún archivo .yaml del banco (copia allí el YAML exportado)"])
     if len(archivos) == 1:
-        return cargar_banco_texto(archivos[0].read_text(encoding="utf-8"))
+        try:
+            return yaml.safe_load(archivos[0].read_text(encoding="utf-8"))
+        except yaml.YAMLError as exc:
+            raise ErrorBanco([f"YAML ilegible: {exc}"]) from exc
     rubrica: dict[str, Any] = {}
     preguntas: list[Any] = []
     errores: list[str] = []
@@ -440,14 +643,151 @@ def cargar_banco(ruta: str | os.PathLike[str]) -> Banco:
         preguntas.extend(datos.get("preguntas") or [])
     if errores:
         raise ErrorBanco(errores)
-    return cargar_banco_datos({"rubrica": list(rubrica.values()), "preguntas": preguntas})
+    return {"rubrica": list(rubrica.values()), "preguntas": preguntas}
+
+
+def cargar_banco(ruta: str | os.PathLike[str]) -> Banco:
+    """Carga un archivo YAML o una carpeta (p. ej. ``evaluacion/banco/``, donde va el YAML
+    exportado por colflux-ia). En una carpeta se juntan las preguntas de todos los YAML; las
+    rúbricas se unen por id y un criterio repetido con otra definición es un error."""
+    return cargar_banco_datos(datos_banco(ruta))
 
 
 def sha256_banco(ruta: str | os.PathLike[str]) -> str:
-    """Huella del banco usado (de todos sus archivos, en orden)."""
-    import hashlib
-
+    """Huella del banco usado (de todos sus archivos, en orden, byte a byte): cubre también las
+    preguntas puntuales del juez. Es la que entra en la huella del juicio."""
     h = hashlib.sha256()
     for archivo in archivos_banco(ruta):
         h.update(archivo.name.encode("utf-8") + b"\0" + archivo.read_bytes() + b"\0")
     return h.hexdigest()
+
+
+# ---------------------------------------------------------------- huella sin las puntuales
+
+# Campos que solo usa el juez: no cambian lo que se le pregunta al bot ni lo que se mide.
+CAMPOS_SOLO_JUEZ = ("debe", "no_debe", "omitir_generales")
+
+
+def _canonico(valor: Any) -> str:
+    return json.dumps(valor, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
+def _sha(valor: Any) -> str:
+    return hashlib.sha256(_canonico(valor).encode("utf-8")).hexdigest()
+
+
+@dataclass
+class HuellaSinPuntuales:
+    """Huella del banco sin ``CAMPOS_SOLO_JUEZ``: lo que ve el bot y lo que se mide (texto,
+    conversación, parámetros, respuesta y valores esperados, herramientas, criterio del revisor,
+    tipo…), calculada sobre el YAML leído (comentarios y formato no cuentan). ``preguntas``: la de
+    cada pregunta por id (16 caracteres); ``rubrica``: la de la rúbrica del banco (nadie la usa al
+    juzgar: cuenta en la global, no en ``cambiadas``)."""
+    sha256: str
+    preguntas: dict[str, str]
+    rubrica: str
+
+    def como_registro(self) -> dict[str, Any]:
+        """Lo que guarda la corrida en ``corrida.banco``."""
+        return {"sha256_sin_puntuales": self.sha256,
+                "huellas_sin_puntuales": {"rubrica": self.rubrica, "preguntas": dict(self.preguntas)}}
+
+
+def huella_sin_puntuales(ruta: str | os.PathLike[str]) -> HuellaSinPuntuales:
+    """``HuellaSinPuntuales`` del banco de ``ruta``. Agregar, corregir o quitar preguntas
+    puntuales no la cambia; cambiar la respuesta esperada, un valor o el texto, sí."""
+    datos = datos_banco(ruta)
+    if not isinstance(datos, dict):
+        raise ErrorBanco(["la raíz debe ser un mapa con «rubrica» y «preguntas»"])
+    preguntas: list[Any] = []
+    por_id: dict[str, str] = {}
+    for raw in datos.get("preguntas") or []:
+        limpia = ({k: v for k, v in raw.items() if k not in CAMPOS_SOLO_JUEZ} if isinstance(raw, dict) else raw)
+        preguntas.append(limpia)
+        id_ = raw.get("id") if isinstance(raw, dict) else None
+        if isinstance(id_, str) and id_.strip():
+            por_id[id_.strip()] = _sha(limpia)[:16]
+    rubrica = datos.get("rubrica")
+    return HuellaSinPuntuales(sha256=_sha({"rubrica": rubrica, "preguntas": preguntas}), preguntas=por_id,
+                              rubrica=_sha(rubrica)[:16])
+
+
+def registro_banco(ruta: str | os.PathLike[str], banco: Banco) -> dict[str, Any]:
+    """Lo que la corrida guarda de su banco: ruta, huella completa, huella sin las puntuales (la
+    global y la de cada pregunta) y cuántas preguntas tiene."""
+    return {"ruta": str(ruta), "sha256": sha256_banco(ruta), **huella_sin_puntuales(ruta).como_registro(),
+            "preguntas": len(banco.preguntas)}
+
+
+class BancoNoVerificable(ValueError):
+    """El banco indicado como el de la corrida no tiene la huella que registró la corrida."""
+
+
+@dataclass
+class ComparacionBanco:
+    """Cómo se compara el banco de ahora con el de la corrida.
+
+    ``coincide``: True si lo que se mide es igual (el mismo archivo, o solo cambiaron las
+    puntuales); False si cambió; None si la corrida no registra ninguna huella. ``cambiadas``: las
+    preguntas cuya parte medida cambió o ya no están (None si no se puede saber: corrida vieja sin
+    huellas por pregunta y sin el banco de la corrida). ``nuevas``: las que el banco de ahora tiene
+    y el de la corrida no (la corrida no las corrió). ``fuente``: de dónde salió la huella de la
+    corrida («identico», «corrida», «banco_de_la_corrida» o «ninguna»)."""
+    sha256_actual: str
+    sha256_corrida: str | None
+    sin_puntuales_actual: str
+    sin_puntuales_corrida: str | None
+    coincide: bool | None
+    fuente: str
+    cambiadas: list[str] | None = None
+    nuevas: list[str] = field(default_factory=list)
+
+    @property
+    def identico(self) -> bool:
+        return self.sha256_corrida is not None and self.sha256_actual == self.sha256_corrida
+
+    def cambiadas_en(self, ids: list[str] | set[str]) -> list[str] | None:
+        """Las ``cambiadas`` que están entre ``ids`` (las preguntas que corrió la corrida)."""
+        if self.cambiadas is None:
+            return None
+        return [i for i in self.cambiadas if i in set(ids)]
+
+
+def comparar_con_corrida(info_corrida: dict[str, Any], ruta_actual: str | os.PathLike[str],
+                         banco_de_la_corrida: str | os.PathLike[str] | None = None) -> ComparacionBanco:
+    """Compara el banco de ``ruta_actual`` con el que registra la corrida (``corrida.banco``).
+
+    Si la corrida guardó la huella sin puntuales, se usa esa. Si no (corridas anteriores a esa
+    huella), ``banco_de_la_corrida`` es una copia del banco con que se corrió (p. ej. sacada de git):
+    se comprueba que su huella completa sea la que registró la corrida (si no, lanza
+    ``BancoNoVerificable``) y se le calcula la huella sin puntuales."""
+    actual = huella_sin_puntuales(ruta_actual)
+    sha_actual = sha256_banco(ruta_actual)
+    sha_corrida = info_corrida.get("sha256") or None
+    base = dict(sha256_actual=sha_actual, sha256_corrida=sha_corrida, sin_puntuales_actual=actual.sha256)
+    if sha_corrida and sha_corrida == sha_actual:
+        return ComparacionBanco(**base, sin_puntuales_corrida=actual.sha256, coincide=True, fuente="identico",
+                                cambiadas=[])
+    guardadas = info_corrida.get("huellas_sin_puntuales") or {}
+    sin_puntuales = info_corrida.get("sha256_sin_puntuales") or None
+    fuente = "corrida"
+    if not sin_puntuales and banco_de_la_corrida is not None:
+        sha_dado = sha256_banco(banco_de_la_corrida)
+        if not sha_corrida or sha_dado != sha_corrida:
+            raise BancoNoVerificable(
+                f"el banco {banco_de_la_corrida} no es el de la corrida (su huella es {sha_dado[:12]}…, la corrida "
+                f"registra {(sha_corrida or 'ninguna')[:12]}…)")
+        anterior = huella_sin_puntuales(banco_de_la_corrida)
+        sin_puntuales, fuente = anterior.sha256, "banco_de_la_corrida"
+        guardadas = {"rubrica": anterior.rubrica, "preguntas": anterior.preguntas}
+    if not sin_puntuales:
+        return ComparacionBanco(**base, sin_puntuales_corrida=None, coincide=None if not sha_corrida else False,
+                                fuente="ninguna")
+    if sin_puntuales == actual.sha256:
+        return ComparacionBanco(**base, sin_puntuales_corrida=sin_puntuales, coincide=True, fuente=fuente,
+                                cambiadas=[])
+    antes = guardadas.get("preguntas") if isinstance(guardadas.get("preguntas"), dict) else None
+    cambiadas = None if antes is None else [i for i, h in antes.items() if actual.preguntas.get(i) != h]
+    nuevas = [] if antes is None else [i for i in actual.preguntas if i not in antes]
+    return ComparacionBanco(**base, sin_puntuales_corrida=sin_puntuales, coincide=False, fuente=fuente,
+                            cambiadas=cambiadas, nuevas=nuevas)

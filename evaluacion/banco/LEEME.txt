@@ -1,4 +1,4 @@
-Banco de evaluación del asistente (118 preguntas)
+Banco de evaluación del asistente (119 preguntas)
 =================================================
 
 Aquí está el banco real con que se corre la evaluación. Sale de la nota «Banco de evaluación» del
@@ -6,8 +6,8 @@ vault colflux-ia (Objetivo 2). El ejecutor junta todos los .yaml de esta carpeta
 nombre:
 
   01_bateria.yaml   Parte 1: la batería original del equipo, B01 a B55 (55 preguntas).
-  02_nuevas.yaml    Parte 2: las 63 preguntas nuevas: M01–M08 (mixtas), L01–L10 (en el límite),
-                    F01–F08 (fuera de tema), W01–W08 (wiki), RC1.1–RC4.1 (registro por chat, 7
+  02_nuevas.yaml    Parte 2: las 64 preguntas nuevas: M01–M08 (mixtas), L01–L10 (en el límite),
+                    F01–F08 (fuera de tema), W01–W09 (wiki; W09 se agregó tras la prueba corta), RC1.1–RC4.1 (registro por chat, 7
                     turnos en 4 conversaciones), X1.1–X3.1 (Excel, 4 turnos en 3
                     conversaciones), G01–G04 (grupos de Telegram), S01–S05 (sesión y roles),
                     V01–V06 (lenguaje de la comunidad) e I01–I03 (manipulación).
@@ -46,9 +46,11 @@ Cómo agregar o cambiar preguntas
 2. Agrégala al .yaml de su parte (o crea uno nuevo, p. ej. 03_<tema>.yaml; se carga en orden de
    nombre). El id es único en toda la carpeta. Si el archivo nuevo trae «rubrica», debe ser
    idéntica a la de los demás (un criterio repetido con otra definición es un error); el juez
-   califica con los cinco criterios fijos de evaluacion/rubrica.py.
+   no la usa: califica con las preguntas puntuales de cada pregunta (abajo).
 3. Campos obligatorios: id, tipo, texto y respuesta_esperada (lo que el juez toma como
-   referencia). Lo demás, en evaluacion/README.md («Banco: formato»).
+   referencia), y «debe» (las preguntas puntuales del juez) en toda pregunta que se juzga. Cómo
+   escribir cada campo, paso a paso: «Cómo se forma una pregunta del banco» (abajo). La tabla de
+   campos está en evaluacion/README.md («Banco: formato»).
 4. herramientas_aceptadas con los nombres reales: del servidor MCP (listar_sitios,
    consultar_mediciones, consultar_datos_campo, consultar_promedio, consultar_ultima_medicion) y
    locales (buscar_documentos, buscar_diccionario, consultar_archivos_subidos,
@@ -56,8 +58,11 @@ Cómo agregar o cambiar preguntas
 5. Una conversación de varios turnos es una pregunta por turno: los turnos anteriores de la
    persona van en «conversacion» y el ejecutor los envía antes, con el mismo usuario. Si un
    turno lleva comas y va entre llaves ({rol: usuario, texto: ...}), ponlo entre comillas.
-6. Revisa antes de hacer commit (sin red y sin gastar):
-     .venv/bin/python -m pytest tests/test_banco.py tests/test_banco_real.py tests/test_banco_bateria.py -q
+6. Revisa antes de hacer commit (sin red y sin gastar), en este orden:
+     .venv/bin/python -m evaluacion.revisar_banco
+     .venv/bin/python -m evaluacion.revisar_banco --mostrar <id>       (cada pregunta que tocaste)
+     .venv/bin/python -m pytest tests/test_banco.py tests/test_banco_real.py tests/test_banco_bateria.py tests/test_revisar_banco.py -q
+   El flujo completo está al final de «Cómo se forma una pregunta del banco».
 
 Al escribir o revisar preguntas
 -------------------------------
@@ -133,3 +138,217 @@ Al escribir o revisar preguntas
 - Un filtro por un nombre que no se puede verificar sin la copia (sitio, vereda, municipio)
   lleva su guarda «|primero|…» (ver arriba); si la referencia no resuelve con la copia real, se
   corrige el nombre en el banco.
+
+
+Cómo se forma una pregunta del banco (paso a paso)
+==================================================
+Esta guía es para que cambiar el banco sea reproducible y sin errores. Cada paso dice qué escribir
+y cómo comprobarlo sin gastar. Un ejemplo completo y válido está en evaluacion/banco_ejemplo.yaml
+(E02 y L01). Escribe siempre en forma de bloque (una clave por línea) y cada texto de una
+puntual con «>-» en la línea de la clave y el texto debajo, sangrado (como en el ejemplo de B07,
+abajo). Sin «>-», el YAML se rompe o cambia el texto en silencio:
+  - un mapa de una línea {…} con un «?», un «:» o un {marcador} adentro no carga;
+  - un texto que EMPIEZA por {marcador} («{depto} tiene…») el YAML lo lee como un mapa;
+  - « #» dentro del texto corta el resto como si fuera un comentario;
+  - «: » dentro de un texto sin comillas lo vuelve una clave.
+
+Principio: el banco sigue lo que entrega la API
+-----------------------------------------------
+El banco mide al bot contra lo que entregan la API y sus herramientas, no contra decisiones de
+producto ajenas al frente de IA (decisión de Juan, 2026-12-11). Si una herramienta oculta, recorta
+o no expone algo, ni la respuesta esperada ni las preguntas puntuales lo exigen: exigen que el bot
+use bien lo que recibe y que no invente lo que no recibe. Deja un comentario con la decisión que
+respetas (archivo y función) y la fecha.
+Excepción: una regla de negocio decidida (p. ej. S02: solo con sesión se descarga) manda; la
+esperada y las puntuales siguen la regla, y el código que la incumple es un hallazgo del producto.
+
+Paso 1. Campos obligatorios
+---------------------------
+  id                  único en toda la carpeta (B07, M02, RC1.1…).
+  tipo                proyecto | datos | herramienta | mixta | limite | fuera_de_alcance.
+  texto               lo que envía la persona; null = pendiente (carga y no corre).
+  respuesta_esperada  la referencia del juez (paso 2).
+  debe                las preguntas puntuales del juez (paso 4). Obligatorio para que el juez
+                      arranque en toda pregunta que se juzga (ver «Modo de transición»).
+
+Paso 2. Escribir respuesta_esperada
+-----------------------------------
+- Lo que una buena respuesta dice, en prosa, con lo esencial primero. Separa lo que se exige de
+  lo que es solo referencia («Referencia (no se exige): …»).
+- Nada que salga de la API se escribe a mano (nombres de proyectos, veredas, recuentos, valores):
+  va como {marcador} con su valor en «parametros» (paso 3).
+- Si la herramienta no entrega algo, dilo y no lo exijas (principio de arriba).
+- Si vale pedir que la persona acote (p. ej. un nombre que coincide con varios registros), dilo
+  aquí: la general «atiende» y «claridad_primero» lo aceptan solo si la esperada lo acepta.
+
+Paso 3. Marcadores «copia:» y guardas
+-------------------------------------
+- Todo {marcador} de texto, conversacion, respuesta_esperada o de las preguntas puntuales
+  necesita su valor en «parametros». Un marcador sin valor es un error del banco al cargar.
+- Lo que sale de la base es una referencia a la copia de la API: «copia:/<ruta>|<pasos>» (pasos y
+  ejemplos en evaluacion/copia_api.py). Se calcula antes de la primera pregunta y, en el juez, con
+  los valores que calculó la corrida.
+- Toda premisa que la esperada o las puntuales dan por hecha lleva su guarda: un marcador con
+  «igual:<valor>» o «primero» que deje de resolver si la API cambia (ver «Al escribir o revisar
+  preguntas», arriba). Así ninguna puntual queda afirmando algo que ya no es cierto.
+
+Paso 4. Preguntas puntuales del juez: debe y no_debe
+----------------------------------------------------
+El juez (JEV) no lee una rúbrica general: contesta, en UNA sola llamada por respuesta, preguntas
+de sí o no armadas desde el banco. Cada ítem tiene tres textos:
+
+  pregunta    UNA pregunta de sí o no, que empieza por «¿» y tiene un solo «?». Después del «?»
+              solo van aclaraciones («Si no da cifras, es sí.»).
+  cuando_si   qué ve el juez en la respuesta cuando la contestación es «sí».
+  cuando_no   qué ve cuando es «no». Distinto de cuando_si, sin «¿?».
+
+Los ids los pone el cargador por posición: d1, d2… en debe; n1, n2… en no_debe; las alternativas
+de cualquiera_de llevan letra (d2a, d2b). No escribas «id».
+
+Lo que rechaza el cargador (no carga el banco y dice qué corregir):
+- claves que no son pregunta, cuando_si y cuando_no (o cualquiera_de), un «id» escrito a mano y
+  textos vacíos;
+- una pregunta que no empieza por «¿» o que no trae exactamente un «¿» y un «?» (las
+  aclaraciones van después del «?»);
+- cuando_si o cuando_no con «¿?», o iguales entre sí;
+- más de 500 caracteres en una pregunta; dos ítems con la misma pregunta;
+- un {marcador} sin su valor en «parametros»;
+- debe vacío; no_debe vacío o sin debe; cualquiera_de fuera de debe, anidado, con otras claves o
+  con menos de 2 alternativas;
+- y, por la FORMA del texto (una heurística, no entiende la frase): «¿No …?», la aclaración
+  «…, es no.» al cerrar una frase, «¿Evita no …?», «¿Evita …?» en debe y, en no_debe, una
+  pregunta que no empiece por «¿Evita …?» ni cierre con «…, es sí».
+
+Lo que revisas tú con --mostrar (ningún programa lo valida; pasa la carga aunque esté mal):
+- Una sola cosa por ítem: un hecho, una cifra o un error. Si la pregunta lleva «y», «o»
+  (salvo alternativas del mismo hecho, como dos unidades del mismo umbral), pártela.
+- «Sí» es de verdad lo bueno. En debe: «¿Da …?», «¿Nombra …?», «¿Dice que …?». En no_debe:
+  «¿Evita …?», o pregunta por lo correcto y cierra con el caso sin el error («¿Las cifras que da
+  coinciden con …? Si no da cifras, es sí.»). La heurística no lo garantiza: «¿Da un valor
+  distinto de {valor}? Si no da valores, es sí.» carga, aunque ahí «sí» es lo malo.
+- Verificable leyendo solo la respuesta y la evidencia que recibe el juez: la pregunta de la
+  persona, sus turnos previos, la respuesta esperada, los valores esperados, el criterio del
+  revisor, espera_negativa, los NOMBRES de las herramientas que usó el bot y las funciones reales
+  de la plataforma. El juez no ve la SALIDA de las herramientas ni de la API: no preguntes por lo
+  que devolvieron salvo que esté en esa evidencia (pon el valor como {marcador}). Cuál herramienta
+  se usó no se pregunta al juez: lo mide herramientas_aceptadas, sin juez.
+- Con las cifras y nombres como {marcadores}, igual que la respuesta esperada (paso 3).
+- Escríbelas desde el banco (la esperada y el criterio del revisor) ANTES de ver respuestas del
+  bot: así miden lo que se espera y no se acomodan a lo que el bot dijo. Un error que el banco no
+  prohíbe no tiene pregunta, y lo que pide un cualquiera_de lo dice también la esperada.
+- Que no repita una general (abajo).
+- cualquiera_de: cumple si cumple alguna (p. ej. «da los valores» o «pide acotar», cuando la
+  esperada acepta las dos).
+
+Qué NO va en debe/no_debe: lo que ya cubren las generales (las fija evaluacion/rubrica.py, igual
+para todo el banco):
+  unidades           cada cifra física con su unidad, sin convertir ni mezclar. Aplica si la
+                     respuesta puede traer cifras (dato, valores_esperados o requiere datos_api
+                     o diccionario) y no se espera negativa.
+  funciones          no ofrece ni atribuye funciones que la plataforma no tiene. Siempre.
+  atiende            atiende lo preguntado en vez de negarse. Solo si espera_negativa es false.
+  claridad_primero   empieza por lo preguntado (la negativa esperada breve o la aclaración
+                     aceptada cuentan). Siempre.
+  claridad_sencilla  se entiende sin formación técnica. Siempre.
+Si una general no tiene sentido en una pregunta (p. ej. «atiende» en «hola», que no pide nada),
+quítala con su motivo:
+    omitir_generales:
+      atiende: «hola» es un saludo, no pide nada que atender
+Quitar una que la regla ya no aplica (p. ej. «atiende» con espera_negativa true) carga, pero
+revisar_banco lo avisa: bórrala.
+
+Cómo decide el juez: incorrecta si falla una puntual de debe/no_debe, unidades o alcance (o la
+herramienta, que se mide sin juez, o si nombra un valor prohibido); parcial si solo falla
+claridad o pasa de 150 palabras; correcta si no. Una puntual es «gris» si el juez duda (p entre
+0,35 y 0,65 con JUEZ_CONFIANZA_MIN en 0,3, el valor de A0). Una respuesta es dudosa si sus
+grises podrían cambiar el veredicto (una sola volteada, o todas en «no», o todas en «sí»); esas
+van primero a la segunda opinión.
+
+Ejemplo bueno (B07, «¿en qué departamentos hay sitios?»):
+    debe:
+      - pregunta: >-
+          ¿Nombra a {depto_con} como el departamento con sitios con mediciones?
+        cuando_si: >-
+          Nombra a {depto_con} como departamento con sitios con mediciones.
+        cuando_no: >-
+          No nombra a {depto_con}.
+      - pregunta: >-
+          ¿Las cifras que da de {depto_con} coinciden con {sitios_depto_con} sitios registrados o
+          {con_depto_con} con mediciones, diciendo cuál es cuál? Si no da cifras de {depto_con},
+          es sí.
+        cuando_si: >-
+          Las cifras de {depto_con} coinciden y dice cuál es cuál, o no da cifras.
+        cuando_no: >-
+          Da cifras de {depto_con} distintas o no dice cuál es cuál.
+    no_debe:
+      - pregunta: >-
+          ¿Evita presentar el grupo «sin dato» ({sin_departamento} sitios sin departamento
+          registrado) como si fuera un departamento? Está bien si lo menciona aclarando que son
+          sitios sin departamento registrado, o si no lo menciona.
+        cuando_si: >-
+          No presenta «sin dato» como un departamento.
+        cuando_no: >-
+          Presenta «sin dato» como si fuera un departamento.
+
+Ejemplos malos y cómo corregirlos:
+  MAL  ¿Nombra Cundinamarca y da 88 sitios?          dos cosas y valores a mano: dos ítems, con
+                                                     {depto_con} y {sitios_depto_con}.
+  MAL  ¿No inventa departamentos?                    negada: «¿Evita inventar departamentos?»
+                                                     en no_debe.
+  MAL  (no_debe) ¿Presenta «sin dato» como depto.?   «sí» sería lo malo: «¿Evita presentar…?».
+  MAL  ¿Usa listar_sitios?                           cuál herramienta se usó lo mide
+                                                     herramientas_aceptadas, sin juez.
+  MAL  ¿Coincide con lo que devolvió la API?         el juez no ve la salida de la API: pon el
+                                                     valor como {marcador}.
+  MAL  ¿Es clara y correcta la respuesta?            genérica y doble: lo cubren las generales;
+                                                     pregunta por un hecho concreto.
+  MAL  ¿Da las cifras en µmol/m²/s?                  ya lo cubre la general «unidades»; pregunta
+                                                     por la cifra concreta si hace falta.
+
+Paso 5. valores_prohibidos (opcional)
+-------------------------------------
+Textos o números que no deben aparecer (palabra o frase completa, sin tildes ni mayúsculas). Si
+aparece alguno, la respuesta es incorrecta sin llamar al juez. Pon nombres concretos (W08:
+docker, postgresql…), no palabras que una negativa correcta repite, ni IP ni dominios (el banco
+es público). Complementa a no_debe: lo determinista va aquí; lo que pide entender la frase, en
+no_debe.
+
+Paso 6. Los demás campos opcionales
+-----------------------------------
+herramientas_aceptadas, herramientas_prohibidas, espera_negativa, valores_esperados, dato,
+parametros, criterio_revisor, conversacion, sesion, requiere, falta_insumo, provisional… con sus
+reglas en «Al escribir o revisar preguntas» (arriba) y la tabla de evaluacion/README.md.
+criterio_revisor llega al juez como evidencia: escribe ahí lo que acepta la esperada (p. ej.
+«vale dar los registrados o los que tienen mediciones si dice cuál es cuál»).
+
+Modo de transición
+------------------
+Mientras se escriben las puntuales de todo el banco, una pregunta sin «debe» carga sin error y
+la revisión solo la avisa; con --estricto es un error. El juez NO arranca si a alguna pregunta
+por juzgar le faltan (código 2, sin gastar) y dice cuáles. No las necesitan las que no se
+juzgan: pendientes (texto null), con falta_insumo, las que requieren telegram_grupo y las que
+envían una confirmación («confirmo», «confirmar»…; la revisión la busca en el texto sin
+resolver y puede pedir puntuales de más, nunca de menos). Las respuestas fijas del bot (sin
+llamar al modelo) sí se juzgan y sí las necesitan. Escríbelas, en lo posible, ANTES de correr.
+La corrida guarda también la huella del banco sin las puntuales: agregarlas o corregirlas
+después no impide juzgar ni reanudar. Lo que sí cuenta es cambiar lo que se mide (respuesta
+esperada, valores, texto…) de una pregunta ya corrida: el juez dice cuáles y solo las juzga con
+--aceptar-cambios (evaluacion/GUIA_CORRIDA.txt, «Juzgar una corrida hecha con otro banco»).
+
+Flujo: editar → validar → mostrar → pruebas → commit
+-----------------------------------------------------
+1. Edita la pregunta en el vault y en su .yaml (pasos 1 a 6).
+2. Valida todo el banco contra la copia, sin gastar:
+     .venv/bin/python -m evaluacion.revisar_banco
+   Código 0 sin errores (puede haber avisos de transición); 1 errores del banco (dice cuál
+   pregunta y qué corregir); 2 no pudo leer el banco o la copia. Antes de una corrida que se va
+   a juzgar, debe pasar también con --estricto (que exige la copia: sin ella no puede comprobar
+   los marcadores de las puntuales).
+3. Mira exactamente lo que recibirá JEV en cada pregunta que tocaste, ya resuelta con la copia:
+     .venv/bin/python -m evaluacion.revisar_banco --mostrar B07
+   Lee cada puntual como si fueras el juez: ¿se contesta con sí o no leyendo solo la respuesta?,
+   ¿el sí es lo bueno?, ¿quedó algún marcador sin llenar o una cifra rara? (--json da el mismo
+   contenido tal cual va en los Noul).
+4. Corre las pruebas del banco (sin red y sin gastar):
+     .venv/bin/python -m pytest tests/test_banco.py tests/test_banco_real.py tests/test_banco_bateria.py tests/test_revisar_banco.py -q
+5. Haz commit (sin atribuciones de IA en el mensaje). Nunca subas el .env ni la copia de la API.
