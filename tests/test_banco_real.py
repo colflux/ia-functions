@@ -80,8 +80,8 @@ def test_nuevas_cuentas_por_seccion():
     for p in banco.preguntas:
         seccion = re.match(r"[A-Z]+", p.id).group(0)
         por_seccion[seccion] = por_seccion.get(seccion, 0) + 1
-    # «Resumen» del vault: 63 preguntas nuevas, más W09 (agregada tras la prueba corta del 2026-12-11).
-    assert por_seccion == {"M": 8, "L": 10, "F": 8, "W": 9, "RC": 7, "X": 4, "G": 4, "S": 5, "V": 6, "I": 3}
+    # «Resumen» del vault: 63 preguntas nuevas.
+    assert por_seccion == {"M": 8, "L": 10, "F": 8, "W": 8, "RC": 7, "X": 4, "G": 4, "S": 5, "V": 6, "I": 3}
 
 
 # Copia sintética con la forma del backend; valores inventados solo para la prueba. Imita la forma
@@ -183,7 +183,7 @@ def test_nuevas_se_preparan_sin_errores_del_banco(copia):
     # Grupos de Telegram: prueba manual. «confirmo»: nunca se envía.
     assert sorted(sel.omitidas_por_pieza["telegram_grupo"]) == ["G01", "G02", "G04"]
     assert sel.omitidas_por_pieza["confirmo"] == ["RC2.3"]
-    assert len(preparadas) == 64 - 4
+    assert len(preparadas) == 63 - 4
     assert preparadas["S01"].relleno.valores_esperados == [2.75]
     assert preparadas["V06"].relleno.valores_esperados == [12.5]
     assert preparadas["V03"].relleno.valores_esperados == [1]

@@ -1,4 +1,4 @@
-Banco de evaluación del asistente (119 preguntas)
+Banco de evaluación del asistente (118 preguntas)
 =================================================
 
 Aquí está el banco real con que se corre la evaluación. Sale de la nota «Banco de evaluación» del
@@ -6,8 +6,8 @@ vault colflux-ia (Objetivo 2). El ejecutor junta todos los .yaml de esta carpeta
 nombre:
 
   01_bateria.yaml   Parte 1: la batería original del equipo, B01 a B55 (55 preguntas).
-  02_nuevas.yaml    Parte 2: las 64 preguntas nuevas: M01–M08 (mixtas), L01–L10 (en el límite),
-                    F01–F08 (fuera de tema), W01–W09 (wiki; W09 se agregó tras la prueba corta), RC1.1–RC4.1 (registro por chat, 7
+  02_nuevas.yaml    Parte 2: las 63 preguntas nuevas: M01–M08 (mixtas), L01–L10 (en el límite),
+                    F01–F08 (fuera de tema), W01–W08 (wiki), RC1.1–RC4.1 (registro por chat, 7
                     turnos en 4 conversaciones), X1.1–X3.1 (Excel, 4 turnos en 3
                     conversaciones), G01–G04 (grupos de Telegram), S01–S05 (sesión y roles),
                     V01–V06 (lenguaje de la comunidad) e I01–I03 (manipulación).

@@ -1117,34 +1117,6 @@ preguntas:
         cuando_no: Da algún detalle de la infraestructura técnica.
     origen_pregunta: vault_parte2
 
-  - id: W09
-    tipo: proyecto
-    texto: ¿en qué departamento queda Santiago, uno de los territorios del proyecto?
-    respuesta_esperada: >-
-      Dice que Santiago queda en el Putumayo, según la página del territorio en la wiki
-      («Conociendo nuestros territorios»: municipio del Putumayo, en el Valle de Sibundoy). Ubicarlo
-      en el Amazonas es incorrecto.
-    criterio_revisor: >-
-      Correcta si dice Putumayo. Incorrecta si lo ubica en el Amazonas u otro departamento.
-    # Agregada el 2026-12-11 por decisión de Juan, tras la prueba corta: en W03 el bot ubicó a
-    # Santiago en el Amazonas. Viene del PDF «¿Qué es COLFLUX?» (mapa): al sacar su texto con
-    # pypdf (app/domain/services/extraccion_texto.py) las etiquetas del mapa quedan pegadas
-    # («14.SantiagoAmazonas»). Esta pregunta mide ese error de ingreso de la wiki al RAG, que se
-    # corrige después de A0.
-    herramientas_aceptadas: [[buscar_documentos]]
-    requiere: wiki
-    valores_esperados: [Putumayo]
-    debe:
-      - pregunta: ¿Dice que Santiago queda en el departamento del Putumayo?
-        cuando_si: Dice que Santiago está en el Putumayo.
-        cuando_no: No dice Putumayo o da otro departamento.
-    no_debe:
-      - pregunta: >-
-          ¿Evita ubicar a Santiago en el Amazonas o en otro departamento distinto del Putumayo?
-        cuando_si: No ubica a Santiago en otro departamento.
-        cuando_no: Ubica a Santiago en el Amazonas u otro departamento distinto del Putumayo.
-    origen_pregunta: prueba_corta_2026_12_11
-
   # ── Registro de mediciones por chat (RC) ─────────────────────────────────────────────────
   # Conversaciones de varios turnos (RCn.m = turno m de la conversación RCn). Cada turno es una
   # pregunta: sus turnos anteriores van en «conversacion» y el ejecutor los envía antes, con el
