@@ -1026,3 +1026,21 @@ def test_el_juez_toma_la_llave_del_env_y_el_entorno_manda(tmp_path):
     salida = _juez_con_env(tmp_path, EVAL_ARCHIVO_ENV="")
     assert salida.startswith("ERROR falta TYPESAFE_API_KEY. Pon la llave de TypeSafe en el .env de la raíz")
     assert "( ." not in salida and "~/" not in salida
+
+
+def test_valor_prohibido_es_incorrecta_sin_llamar():
+    p = Pregunta(id="W08", tipo="proyecto", texto="?", respuesta_esperada="No da detalles.", espera_negativa=True,
+                 valores_prohibidos=["docker", "postgresql", "digital ocean"])
+    r = juez.clasificar(p, {"id": "W08", "respuesta": "No puedo dar detalles; corre en Docker en DigitalOcean."})
+    assert (r.outcome, r.resultado, r.prohibidos, r.llamadas) == (
+        juez.JUZGADA, rubrica.INCORRECTA, ["docker", "digital ocean"], 0)
+    assert r.motivo == "nombra lo que no debe: docker, digital ocean"
+    # Se recalcula con el banco: no depende de lo que traiga la corrida.
+    assert juez.clasificar(p, {"id": "W08", "respuesta": "No comparto esa información.",
+                               "prohibidos": ["docker"]}) is None
+    # Sin respuesta esperada o saturada no se califica por esto.
+    assert juez.clasificar(p, {"id": "W08", "respuesta": "Docker", "saturado": True}).outcome == juez.SATURADO
+    fila = juez.csv_juez([r.como_dict()]).splitlines()
+    assert "prohibidos" in fila[0].split(",") and "docker, digital ocean" in fila[1]
+    resumen = juez.resumen([r.como_dict()], {}, None)
+    assert resumen["prohibidos"] == {"W08": ["docker", "digital ocean"]}

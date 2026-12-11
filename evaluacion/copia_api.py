@@ -20,15 +20,26 @@ Referencias en el banco (cadenas que empiezan por ``copia:``)::
     copia:<ruta>|<paso>|<paso>...
 
 Cada paso es una operación o un camino. Operaciones: ``contar``, ``unicos``, ``primero``,
-``ultimo``, ``min``, ``max``, ``max_por:<campo>``, ``min_por:<campo>``, ``redondear:<n>``.
+``ultimo``, ``min``, ``max``, ``promedio`` (media de los números de la lista), ``max_por:<campo>``,
+``min_por:<campo>``, ``redondear:<n>`` e ``igual:<valor>`` (guarda: deja pasar el valor solo si
+es exactamente ese; si no, la referencia no resuelve).
 Un camino usa puntos y corchetes: ``features.properties.id`` (un nombre sobre una lista se
 aplica a cada elemento), ``features[0]``, ``features[-1]``, ``features[properties.id=105]``
-(filtra la lista). Ejemplos:
+(filtra la lista por igualdad), ``features[properties.promedio!=None]`` (por desigualdad; ``=`` y
+``!=`` comparan el texto exacto, con mayúsculas y tildes; «None» es un campo nulo o ausente y un
+valor vacío, ``[campo=]``, es el texto vacío, que «None» no incluye) y
+``features[properties.nombre~=laguna]`` (filtra por texto
+contenido, comparado como lo hace el bot: sin tildes, mayúsculas, espacios ni signos; para nombres
+que se repiten con prefijos y sufijos, como las series «…_lagunaseca_1», «…_lagunaseca_2»; un
+texto vacío no resuelve). Ejemplos:
 
     copia:/api/geo/sitios/|features|contar                          → 113
     copia:/api/geo/sitios/|features.properties.departamento|unicos   → ["Caldas", ...]
     copia:/api/geo/sitios/|features[properties.id=105]|primero|properties.vereda
     copia:/api/geo/series/?gas=CH4&sitio=105|resultados|max_por:fecha|valor
+    copia:/api/geo/series/|resultados[sitio_nombre~=lagunaseca]|contar
+    copia:/api/geo/series/?gas=CO2&sitio=105|resultados[unidad=umol_m2_s].valor|promedio|redondear:4
+    copia:/api/geo/resumen/?nivel=sitio|features[properties.departamento=Caldas][properties.promedio!=None]|contar|igual:0
 """
 
 from __future__ import annotations
@@ -36,6 +47,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -132,6 +144,13 @@ def _campo(objeto: Any, camino: str) -> Any:
     return objeto
 
 
+def _normalizar_texto(texto: str) -> str:
+    """Minúsculas, sin tildes (NFKD), solo letras y dígitos: la misma comparación que hace el bot
+    con los nombres de sitio (``mcp_server.texto.normalizar``), sin importar ese paquete."""
+    base = unicodedata.normalize("NFKD", texto.lower())
+    return "".join(c for c in base if c.isalnum())
+
+
 def _camino(valor: Any, camino: str) -> Any:
     pos = 0
     while pos < len(camino):
@@ -163,7 +182,21 @@ def _camino(valor: Any, camino: str) -> Any:
             campo, buscado = (x.strip() for x in corchete.split("=", 1))
             if not isinstance(valor, list):
                 raise NoResoluble(f"filtro [{corchete}] sobre algo que no es una lista")
-            valor = [v for v in valor if str(_campo(v, campo)) == buscado]
+            if campo.endswith("~"):
+                # Texto contenido, normalizado como lo compara el bot (mcp_server/texto.py: NFKD, sin
+                # tildes, mayúsculas, espacios ni signos). Un texto buscado que queda vacío es un error
+                # del banco (coincidiría con todo); un campo vacío, ausente o no textual no coincide.
+                campo, buscado = campo[:-1].strip(), _normalizar_texto(buscado)
+                if not buscado:
+                    raise NoResoluble(f"filtro [{corchete}] sin texto que buscar")
+                valor = [v for v in valor if isinstance(_campo(v, campo), str)
+                         and buscado in _normalizar_texto(_campo(v, campo))]
+            elif campo.endswith("!"):
+                # Distinto de: [properties.promedio!=None] deja los que tienen valor.
+                campo = campo[:-1].strip()
+                valor = [v for v in valor if str(_campo(v, campo)) != buscado]
+            else:
+                valor = [v for v in valor if str(_campo(v, campo)) == buscado]
         else:
             raise NoResoluble(f"corchete inválido [{corchete}]")
     return valor
@@ -173,6 +206,15 @@ def _lista(valor: Any, op: str) -> list:
     if not isinstance(valor, list):
         raise NoResoluble(f"«{op}» necesita una lista")
     return valor
+
+
+def _igual(valor: Any, esperado: str) -> bool:
+    if isinstance(valor, (int, float)) and not isinstance(valor, bool):
+        try:
+            return float(esperado) == float(valor)
+        except ValueError:
+            return False
+    return str(valor) == esperado
 
 
 def _paso(valor: Any, paso: str) -> Any:
@@ -191,12 +233,27 @@ def _paso(valor: Any, paso: str) -> Any:
         if not numeros:
             raise NoResoluble(f"«{op}» sin números")
         return min(numeros) if op == "min" else max(numeros)
+    if op == "promedio" and not arg:
+        numeros = [v for v in _lista(valor, op) if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        if not numeros:
+            raise NoResoluble("«promedio» sin números")
+        return sum(numeros) / len(numeros)
     if op in ("max_por", "min_por") and arg:
         candidatos = [v for v in _lista(valor, op) if _campo(v, arg) is not None]
         if not candidatos:
             raise NoResoluble(f"«{op}:{arg}» sin elementos con ese campo")
         elegir = max if op == "max_por" else min
         return elegir(candidatos, key=lambda v: _campo(v, arg))
+    if op == "igual":
+        # Guarda: el valor debe ser exactamente ese (p. ej. «contar|igual:0» para «X no tiene
+        # mediciones»); si la API cambia, la referencia deja de resolver y el banco lo reporta.
+        # Un número se compara como número (1 = 1.0); lo demás, como texto exacto.
+        esperado = arg.strip()
+        if not esperado:
+            raise NoResoluble("«igual:» sin valor que comparar")
+        if not _igual(valor, esperado):
+            raise NoResoluble(f"se esperaba {esperado} y la copia da {valor}")
+        return valor
     if op == "redondear" and re.fullmatch(r"\d+", arg):
         if not isinstance(valor, (int, float)) or isinstance(valor, bool):
             raise NoResoluble("«redondear» necesita un número")

@@ -30,11 +30,14 @@ Las que no entran en la precisión
   sin bucket).
 - En prueba (provisional: se califican aparte; cada una dice en un comentario por qué):
   · siempre: B36 y M08 (falta confirmar que la entrevista de ejemplo es la original);
-  · hasta tener la copia de la API (fase 3): B27, B28 y B29 (datos de campo por proyecto) y
-    M01, M02, M04, M06 y M07;
-  · hasta tener el contenido del diccionario y de la wiki (fase 3): B30, B32, B45, V02, X3.1,
-    W01, W02, W03, W06 y W07 (el vault no trae los hechos clave y el juez no tendría contra qué
-    comprobarlos).
+  · B28 y B29: el clima solo está en SWAMP y la copia trae 5 filas sin fecha, así que no se sabe
+    si hay registros de 2023 ni del 5 de octubre de 2021;
+  · M06: qué sitios cumplen «la zona está apagada» pide cruzar CO2 y CH4 por sitio, que los pasos
+    de la copia no calculan.
+  Las demás que estaban en prueba se revisaron en la fase 3 contra la copia de la API del
+  2026-12-11, el diccionario y la wiki cargados, y ya entran en la precisión: B27, M01, M02, M04
+  y M07 (copia) y B30, B32, B45, V02, X3.1, W01, W02, W03, W06 y W07 (diccionario y wiki, con
+  los hechos clave en respuesta_esperada).
 
 Cómo agregar o cambiar preguntas
 --------------------------------
@@ -68,8 +71,11 @@ Al escribir o revisar preguntas
   «copia:/» (p. ej. copia:/api/geo/sitios/|features|contar). La ruta debe estar en la lista
   blanca de capturar_api (/api/geo/sitios/, /api/geo/resumen/, /api/geo/series/,
   /api/proyectos/, /api/proyectos/<id>/datos/…) y los pasos son los del docstring de
-  evaluacion/copia_api.py. Un dato que el juez debe conocer pero que no tiene que aparecer
-  textual va como marcador en «parametros» y se nombra en respuesta_esperada con {nombre}.
+  evaluacion/copia_api.py (entre ellos «promedio» y el filtro por texto contenido
+  [sitio_nombre~=lagunaseca], para las series del IDEAM que repiten un nombre con prefijo y
+  sufijo; compara sin tildes, mayúsculas, espacios ni signos, como el bot, y un texto vacío
+  no resuelve). Un dato que el juez debe conocer pero que no tiene que aparecer textual va como
+  marcador en «parametros» y se nombra en respuesta_esperada con {nombre}.
 - Todo marcador {nombre} del texto o de los turnos del usuario necesita su valor en
   «parametros». Un marcador sin valor o una referencia que no resuelve con la copia es un error
   del banco: el ejecutor se detiene antes de la primera pregunta (código 1, sin gastar) y dice
@@ -77,7 +83,23 @@ Al escribir o revisar preguntas
 - Un filtro por nombre ([properties.municipio=GUATAVITA]) que no encuentra nada da una lista
   vacía, y «contar» da 0 sin avisar. Si el nombre puede estar mal escrito, agrega un marcador
   con «|primero|…» sobre el mismo filtro: si no hay ninguno, la referencia no resuelve y el
-  ejecutor lo dice.
+  ejecutor lo dice. Para fijar una premisa (p. ej. «este departamento no tiene mediciones»)
+  usa «igual:<valor>»: «…|contar|igual:0» deja de resolver si la API cambia. «!=» filtra por
+  desigualdad ([properties.promedio!=None]). «=» y «!=» comparan el texto exacto; «None» es nulo
+  o ausente y [campo=] es el texto vacío.
+- Toda premisa sobre la API que la esperada o el criterio dan por hecha («sin mediciones», «el
+  único proyecto», «todos en el mismo punto», «no tienen nombre propio», «si son 0…») lleva su
+  guarda: un marcador con «igual:…» o «primero» que deje de resolver si la premisa cambia. Si un
+  filtro usa un nombre a mano, átalo a un marcador que lo compruebe («|unicos|primero|igual:X»).
+- Nada que salga de la API se escribe a mano en respuesta_esperada, valores_esperados ni
+  criterio_revisor (nombres de proyectos, veredas, series, recuentos): va como marcador o
+  referencia. criterio_revisor no se rellena: ahí se nombra «la vereda de la respuesta
+  esperada», no la vereda. Los cálculos en comentarios sí pueden llevar cifras.
+- valores_prohibidos: textos (o números) que no deben aparecer en la respuesta: palabra o frase
+  completa, sin tildes ni mayúsculas, con las palabras separadas por espacio, guion, punto o nada.
+  Si aparece alguno, falla el chequeo de valores y el juez la deja incorrecta sin llamar al
+  modelo. Pon nombres concretos (W08: docker, postgresql…), no palabras que una negativa correcta
+  repite, ni direcciones IP ni dominios (el banco es público).
 - falta_insumo: <motivo> para las preguntas cuya evidencia no está en la copia local o en el
   entorno de evaluación: corren, pero no se juzgan ni entran en la precisión.
 - requiere: telegram_grupo hace que la pregunta no corra (prueba manual); «confirmo» en el

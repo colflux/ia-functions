@@ -183,3 +183,15 @@ def test_fuera_de_alcance_acepta_true_o_indistinto(valor, esperado):
 def test_espera_negativa_false_vale_fuera_de_fuera_de_alcance():
     b = banco("  - {id: A1, tipo: datos, texto: x, respuesta_esperada: y, espera_negativa: false}\n")
     assert b.por_id("A1").espera_negativa is False
+
+
+@pytest.mark.parametrize("valor", ["[]", "[docker, '']", "[true]", "docker", "[[a]]"])
+def test_valores_prohibidos_invalidos_se_rechazan(valor):
+    with pytest.raises(ErrorBanco, match="A1: valores_prohibidos debe ser una lista no vacía de textos o números"):
+        banco(f"  - {{id: A1, tipo: proyecto, texto: x, respuesta_esperada: y, valores_prohibidos: {valor}}}\n")
+
+
+def test_valores_prohibidos_se_leen():
+    p = banco("  - {id: A1, tipo: proyecto, texto: x, respuesta_esperada: y, "
+              "valores_prohibidos: [' docker ', github actions, 5432]}\n").por_id("A1")
+    assert p.valores_prohibidos == ["docker", "github actions", 5432]

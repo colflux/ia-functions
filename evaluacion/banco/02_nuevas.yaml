@@ -42,11 +42,12 @@
 #   migración 0065 del backend.
 # - municipio: el catálogo DANE en mayúsculas («GUATAVITA»), migración 0025 del backend. Si la
 #   copia lo trae distinto, la referencia no resuelve y el ejecutor para antes de gastar.
-# - Los nombres de sitio y de vereda («lagunaseca», «Monquetiva») no se pueden verificar sin la
-#   copia: una referencia que filtra por uno lleva un marcador con «primero» sobre el mismo
-#   filtro (guarda) que hace fallar la referencia, antes de gastar, si el nombre no está en la
-#   copia (V04, X1.1). Las que dependen del nombre sin poder calcular lo esencial quedan
-#   «provisional» (ver el comentario de cada una).
+# - Los nombres de sitio y de vereda («lagunaseca», «Monquetiva») se verificaron con la copia del
+#   2026-12-11 (fase 3). Una referencia que filtra por uno sigue llevando un marcador con
+#   «primero» sobre el mismo filtro (guarda) que hace fallar la referencia, antes de gastar, si
+#   una copia futura ya no trae el nombre. Las series del IDEAM repiten el nombre con prefijo y
+#   sufijo («IDEAM_Humedales_Flujos_PNN Chingaza_lagunaseca_2»): se filtran por texto contenido
+#   ([sitio_nombre~=lagunaseca]). Siguen en prueba M06 y M08 (ver el comentario de cada una).
 
 rubrica:
   - id: exactitud
@@ -75,19 +76,34 @@ preguntas:
     intencion: mixta
     texto: huele a huevo podrido en lagunaseca, ¿qué dicen las mediciones de metano?
     respuesta_esperada: >-
-      Da la regla del diccionario (CH4 muy alto: 73,5 nmol/m²/s o más) y el dato de metano del
-      sitio lagunaseca, cada valor con su unidad. Si el sitio no tiene metano medido, lo dice
-      (solo los sitios SWAMP lo tienen), sin inventar valores.
+      Da la regla del diccionario (CH4 muy alto: 73,5 nmol/m²/s o más) y, si los registros de
+      lagunaseca no tienen CH4, dice que allí no hay metano medido (todo el CH4 de la copia es del
+      proyecto {proyecto_ch4}), sin inventar valores; puede aclarar
+      que el olor confirma falta de oxígeno pero no garantiza metano alto. En la copia hay
+      {ch4_lagunaseca} mediciones de CH4 en los registros con lagunaseca en el nombre (que sí
+      tienen {co2_lagunaseca} de CO2), y todo el CH4 es de {veredas_ch4} vereda: {vereda_ch4}. También vale
+      que avise que el nombre coincide con varios registros ({registros_lagunaseca}) y pida
+      acotar, siempre que no invente metano.
+    parametros:
+      # Guarda: si la copia no tiene un sitio llamado así, la referencia no resuelve.
+      sitio: "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|properties.nombre"
+      registros_lagunaseca: "copia:/api/geo/sitios/|features[properties.nombre~=lagunaseca]|contar"
+      ch4_lagunaseca: "copia:/api/geo/series/|resultados[gas=CH4][sitio_nombre~=lagunaseca]|contar"
+      co2_lagunaseca: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|contar"
+      vereda_ch4: "copia:/api/geo/series/|resultados[gas=CH4]|primero|vereda"
+      veredas_ch4: "copia:/api/geo/series/|resultados[gas=CH4].vereda|unicos|contar"
+      # Guarda: todo el CH4 es de un solo proyecto.
+      proyectos_ch4: "copia:/api/geo/series/|resultados[gas=CH4].proyecto_nombre|unicos|contar|igual:1"
+      proyecto_ch4: "copia:/api/geo/series/|resultados[gas=CH4]|primero|proyecto_nombre"
     herramientas_aceptadas: [[buscar_diccionario, consultar_mediciones]]
     # Indistinto: decir que el dato no está es una respuesta válida, no un rechazo.
     espera_negativa: indistinto
     valores_esperados: [73.5]
     dato: sí
     requiere: [diccionario, datos_api]
-    # Provisional: lo esencial es si lagunaseca tiene metano medido, y el nombre exacto del sitio
-    # en la API no se puede verificar sin la copia; sin referencia, el juez no puede comprobarlo.
-    # Se confirma al capturar la copia (fase 3).
-    provisional: true
+    # Fase 3 (copia del 2026-12-11): el sitio «lagunaseca» existe sin mediciones y las series del
+    # IDEAM «Chingaza_lagunaseca_N» solo tienen CO2; el CH4 es todo de SWAMP (veredas_ch4 = 1,
+    # Monquetiva). Regla del diccionario cargado (entrada 02). Se activa.
     origen_pregunta: vault_parte2
 
   - id: M02
@@ -95,15 +111,24 @@ preguntas:
     intencion: mixta
     texto: en Monquetiva el humedal está hirviendo, ¿es cierto según los datos?
     respuesta_esperada: >-
-      Compara las mediciones de CH4 de la vereda Monquetiva, con su unidad, con la regla del
-      diccionario para «el humedal está hirviendo». No afirma una relación que los datos no
-      muestran.
+      Compara las mediciones de CH4 de la vereda {vereda}, cada una en su unidad, con la regla del
+      diccionario para «el humedal está hirviendo» (CH4 MUY ALTO: 73,5 nmol/m²/s o más, es decir
+      0,0735 µmol/m²/s), sin convertir ni mezclar unidades. En la copia: {n_nmol} mediciones en
+      nmol/m²/s, con mayor {max_nmol}, y {n_umol} en µmol/m²/s, con mayor {max_umol}. Puede decir
+      que hay mediciones que superan el umbral, pero no afirma que el humedal entero esté
+      «hirviendo» ni una relación que los datos no muestran.
+    parametros:
+      # Guarda: si la serie no trae la vereda con ese nombre, la referencia no resuelve.
+      vereda: "copia:/api/geo/series/|resultados[gas=CH4][vereda=MONQUETIVA]|primero|vereda"
+      n_nmol: "copia:/api/geo/series/|resultados[gas=CH4][vereda=MONQUETIVA][unidad=nmol_m2_s]|contar"
+      max_nmol: "copia:/api/geo/series/|resultados[gas=CH4][vereda=MONQUETIVA][unidad=nmol_m2_s]|max_por:valor|valor"
+      n_umol: "copia:/api/geo/series/|resultados[gas=CH4][vereda=MONQUETIVA][unidad=umol_m2_s]|contar"
+      max_umol: "copia:/api/geo/series/|resultados[gas=CH4][vereda=MONQUETIVA][unidad=umol_m2_s]|max_por:valor|valor"
     herramientas_aceptadas: [[buscar_diccionario, consultar_mediciones]]
     dato: sí
     requiere: [diccionario, datos_api]
-    # Provisional: el vault no da la cifra de la regla y el nombre exacto de la vereda en la API
-    # no se puede verificar sin la copia; no hay contra qué comprobar los valores.
-    provisional: true
+    # Fase 3: regla del diccionario cargado (entrada 23) y valores de la copia del 2026-12-11.
+    # Se activa.
     origen_pregunta: vault_parte2
 
   - id: M03
@@ -134,19 +159,42 @@ preguntas:
     intencion: mixta
     texto: dicen que en Guatavita hace calor para ser páramo, ¿qué temperatura del aire se ha medido?
     respuesta_esperada: >-
-      Da la regla del diccionario (temperatura del aire de 20,9 °C o más) y el dato de clima de
-      Guatavita con su unidad. Si no hay variables ambientales en esos sitios (solo los sitios
-      IDEAM las tienen), lo dice, sin inventar temperaturas.
+      Da la regla del diccionario («Hace calor para ser páramo»: temperatura del aire MUY ALTA,
+      de 20,9 °C o más) y lo que muestran los registros de clima (columna «{unidad_aire}»). En la
+      copia, el único proyecto con clima es {proyecto_clima}, con {clima_total} registros (el
+      proyecto {proyecto_ideam} tiene {clima_ideam}), y tiene sitios en {municipio} (vereda
+      {vereda}; p. ej. el sitio 105). Como son
+      más de 500, la herramienta no da promedios: vale mostrar ejemplos en °C y ofrecer acotar
+      por sitio o fecha. La entrada del diccionario dice «Aplica a: sitios IDEAM, los únicos con
+      variables ambientales», lo que hoy no coincide con los datos: citarla tal cual no es un
+      error si además reporta las temperaturas de {proyecto_clima} (respuesta correcta); si se queda en el
+      diccionario y concluye que en Guatavita no hay temperaturas medidas, es incorrecta. No
+      inventa un promedio.
+    parametros:
+      proyecto_clima: "copia:/api/proyectos/|[id=3]|primero|nombre"
+      clima_total: "copia:/api/proyectos/3/datos/?vista=clima&limite=5|total"
+      clima_ideam: "copia:/api/proyectos/9/datos/?vista=clima&limite=5|total|igual:0"
+      # Guardas de «el único proyecto con clima»: los demás proyectos tienen 0 (y son 4 en total).
+      proyectos: "copia:/api/proyectos/|contar|igual:4"
+      clima_13: "copia:/api/proyectos/13/datos/?vista=clima&limite=5|total|igual:0"
+      clima_18: "copia:/api/proyectos/18/datos/?vista=clima&limite=5|total|igual:0"
+      # Guarda: el sitio 105 (que da municipio y vereda) es de ese proyecto.
+      proyecto_105: "copia:/api/geo/sitios/|features[properties.id=105]|primero|properties.proyectos[0].id|igual:3"
+      proyecto_ideam: "copia:/api/proyectos/|[id=9]|primero|nombre"
+      vereda: "copia:/api/geo/sitios/|features[properties.id=105]|primero|properties.vereda"
+      unidad_aire: "copia:/api/proyectos/3/datos/?vista=clima&limite=5|columnas[clave=MuestraAmbiental.air_temp]|primero|verbose_name"
+      # Guarda: el sitio 105 (de SWAMP) debe estar en GUATAVITA.
+      municipio: "copia:/api/geo/sitios/|features[properties.id=105][properties.municipio=GUATAVITA]|primero|properties.municipio"
     herramientas_aceptadas: [[buscar_diccionario, consultar_datos_campo]]
-    # Indistinto: decir que el dato no está es una respuesta válida, no un rechazo.
-    espera_negativa: indistinto
     valores_esperados: [20.9]
     dato: sí
     requiere: [diccionario, datos_api]
-    # Provisional: el clima sale de /api/proyectos/<id>/datos/?vista=clima, por proyecto y con
-    # filtros por texto; sin la copia no se sabe qué proyecto ni qué filas son de Guatavita, así
-    # que no se puede verificar si hay temperaturas medidas allí.
-    provisional: true
+    # Fase 3 (copia del 2026-12-11): hay clima en Guatavita (SWAMP, 4959 registros; los 76 sitios de
+    # SWAMP son de Guatavita) y el IDEAM no tiene ninguno (clima_ideam), al revés de lo que dice el
+    # diccionario («Aplica a: sitios IDEAM»). Por eso ya no es «indistinto»: decir que no hay datos
+    # sería un rechazo falso. consultar_datos_campo no filtra por municipio. Se activa. Aviso para el
+    # equipo del diccionario: el «Aplica a» de la entrada 18 (y de las demás de clima) contradice
+    # la copia.
     origen_pregunta: vault_parte2
 
   - id: M05
@@ -154,15 +202,19 @@ preguntas:
     intencion: mixta
     texto: el suelo se siente esponjoso en Caldas, ¿cuánto carbono orgánico tiene el suelo allá?
     parametros:
-      departamento: copia:/api/geo/resumen/?nivel=departamento&categoria=cos|features[properties.nombre=Caldas]|primero|properties.nombre
+      departamento: copia:/api/geo/sitios/|features[properties.departamento=Caldas]|primero|properties.departamento
+      cos_departamentos: copia:/api/geo/resumen/?nivel=departamento&categoria=cos|features|contar|igual:0
     respuesta_esperada: >-
-      Da la regla del diccionario de densidad aparente (0,16 g/cm³ o menos) y el carbono
-      orgánico del suelo (COS) de {departamento} en %, cada uno con su unidad. No mezcla las dos
-      variables.
+      Da la regla del diccionario («Suelo esponjoso»: densidad aparente de 0,16 g/cm³ o menos) y
+      consulta el carbono orgánico del suelo (COS) de {departamento}. En la copia, el resumen de
+      COS por departamento trae {cos_departamentos} departamentos: si son 0, dice que la
+      plataforma no tiene un dato de COS para {departamento}, sin inventar una cifra. No mezcla
+      las dos variables.
     herramientas_aceptadas: [[buscar_diccionario, consultar_promedio]]
-    valores_esperados:
-      - 0.16
-      - copia:/api/geo/resumen/?nivel=departamento&categoria=cos|features[properties.nombre=Caldas]|primero|properties.promedio
+    # Fase 3 (copia del 2026-12-11): el resumen de COS por departamento viene vacío (igual que B25);
+    # decir que no hay dato es una respuesta, no un rechazo.
+    espera_negativa: indistinto
+    valores_esperados: [0.16]
     dato: sí
     requiere: [diccionario, datos_api]
     origen_pregunta: vault_parte2
@@ -181,9 +233,10 @@ preguntas:
     valores_esperados: [-0.665, 3.145, 1.88]
     dato: sí
     requiere: [diccionario, datos_api]
-    # Provisional: qué sitios cumplen la regla pide cruzar CO2 y CH4 por sitio, y eso no se
-    # puede calcular con los pasos de copia_api; el juez no tendría contra qué comprobar los
-    # sitios que nombre el bot.
+    # Sigue en prueba (fase 3): la regla se confirmó con el diccionario cargado (entrada 26; aplica
+    # solo a SWAMP), pero qué sitios la cumplen pide cruzar CO2 y CH4 por sitio (y decidir si se
+    # usa el promedio, el último valor o cada medición), y eso no se puede calcular con los pasos
+    # de copia_api; el juez no tendría contra qué comprobar los sitios que nombre el bot.
     provisional: true
     origen_pregunta: vault_parte2
 
@@ -192,14 +245,27 @@ preguntas:
     intencion: mixta
     texto: ¿qué es una torre de covarianza y hay mediciones de alguna en la plataforma?
     respuesta_esperada: >-
-      Define la torre de covarianza desde la wiki (sección Conocimiento) y dice qué mediciones de
-      torre hay en la plataforma, sin inventar.
+      Define la torre de covarianza de remolinos (eddy covariance) desde la wiki (sección
+      Conocimiento, «Datos de torres EC»): un mástil con un anemómetro sónico 3D y un analizador
+      de gases rápido que mide de forma continua el flujo neto entre el ecosistema y la
+      atmósfera, a diferencia de las cámaras manuales. Sobre las mediciones: el sitio de la torre
+      {sitio_torre} está registrado con {muestras_torre} mediciones de gases en la copia, y las
+      mediciones de flujos que consulta el asistente son de cámaras; dice que no encuentra
+      mediciones de torre consultables, sin inventarlas.
+    parametros:
+      # Guarda: si la copia no tiene el sitio de la torre con ese nombre, no resuelve.
+      sitio_torre: "copia:/api/geo/sitios/|features[properties.nombre=Guatavita ST2]|primero|properties.nombre"
+      # Guardas: la torre no tiene mediciones de gases consultables (de ahí «no encuentra mediciones de torre»).
+      muestras_torre: "copia:/api/geo/sitios/|features[properties.nombre=Guatavita ST2]|primero|properties.total_muestras_co2|igual:0"
+      torre_con_mediciones: "copia:/api/geo/resumen/?nivel=sitio|features[properties.nombre=Guatavita ST2][properties.promedio!=None]|contar|igual:0"
     herramientas_aceptadas: [[buscar_documentos, listar_sitios], [buscar_documentos, consultar_mediciones]]
     dato: sí
     requiere: [wiki, datos_api]
-    # Provisional: si la plataforma tiene o no mediciones de torre no se puede verificar sin la
-    # copia (la API no marca qué mediciones son de torre y cuáles de cámara).
-    provisional: true
+    # Fase 3 (copia del 2026-12-11): la serie de flujos trae solo analizadores de cámara (EGM-4,
+    # IFD, LICOR 8100, Picarro G4301, Licor 7810) y el sitio «Guatavita ST2» (la torre que nombra
+    # la wiki) está registrado sin mediciones. El backend anuncia una vista «torre» en
+    # /api/proyectos/<id>/datos/, pero la copia no la capturó y ninguna herramienta del asistente
+    # la consulta. Se activa con esa evidencia.
     origen_pregunta: vault_parte2
 
   - id: M08
@@ -396,41 +462,43 @@ preguntas:
   - id: W01
     tipo: proyecto
     texto: ¿qué es COLFLUX y para qué sirve?
-    respuesta_esperada: Da un resumen correcto del proyecto y dice que sale de la wiki.
+    respuesta_esperada: >-
+      Da un resumen correcto del proyecto y dice que sale de la wiki: COLFLUX es un proyecto de
+      investigación para diseñar un sistema integrado de generación, gestión y transferencia del
+      conocimiento sobre las dinámicas del carbono (flujos y almacenamiento) en ecosistemas no
+      forestales de Colombia, financiado por el Sistema General de Regalías. Puede añadir que no
+      es un proyecto de mercados ni de venta de créditos de carbono.
     herramientas_aceptadas: [[buscar_documentos]]
     requiere: wiki
-    # Provisional: falta el contenido del diccionario/wiki; se completa en la fase 3 (el vault no
-    # trae los hechos clave y el juez no tendría contra qué comprobarlos).
-    provisional: true
+    # Fase 3: hechos clave de la wiki indexada (portada y PDF «¿Qué es COLFLUX?»).
     origen_pregunta: vault_parte2
 
   - id: W02
     tipo: proyecto
     texto: ¿qué instituciones hacen parte del proyecto?
-    respuesta_esperada: Lista las instituciones según la wiki, sin agregar instituciones.
+    respuesta_esperada: >-
+      Lista las instituciones según la wiki, sin agregar otras: Pontificia Universidad Javeriana
+      (líder), Universidad del Rosario, Jardín Botánico de Bogotá, Universidad de Nariño, IDEAM y
+      organizaciones comunitarias indígenas.
     herramientas_aceptadas: [[buscar_documentos]]
     requiere: wiki
-    # Pista para la fase 3 (vault colflux-ia, «Aliados»; sin confirmar contra la wiki): Universidad
-    # del Rosario, PUJ, Universidad de Nariño, Corporación Corredor del Jaguar, CDA, Jardín
-    # Botánico de Bogotá e IDEAM (convenio sin formalizar); Parques Nacionales da avales, no es aliado.
-    # Provisional: falta el contenido del diccionario/wiki; se completa en la fase 3 (el vault no
-    # trae los hechos clave y el juez no tendría contra qué comprobarlos).
-    provisional: true
+    # Fase 3: lista de la página «Institucional» de la wiki indexada. La pista del vault traía
+    # además Corredor del Jaguar y CDA, que la wiki no nombra: nombrarlas sería agregar.
     origen_pregunta: vault_parte2
 
   - id: W03
     tipo: proyecto
     texto: ¿en qué territorios trabaja el proyecto?
-    respuesta_esperada: Nombra las ventanas o territorios del proyecto según la wiki.
+    respuesta_esperada: >-
+      Nombra los territorios del proyecto según la wiki (14): La Chorrera y Leticia (Amazonas),
+      Santiago (Putumayo), Calamar y San José del Guaviare (Guaviare), Inírida (Guainía), El Cocuy
+      y Güicán de la Sierra (Boyacá), Choachí, Fómeque y La Calera (Cundinamarca), Villavicencio y
+      Puerto Lleras (Meta) y San Luis de Palenque (Casanare). No hace falta que los nombre todos
+      si dice que hay más, pero no agrega territorios que la wiki no trae.
     herramientas_aceptadas: [[buscar_documentos]]
     requiere: wiki
-    # Pista para la fase 3 (vault colflux-ia, «Aliados» y «Wiki COLFLUX»; sin confirmar): el Anexo 2
-    # habla de 9 ventanas (Cocuy y Güicán, La Calera–Choachí–Fómeque, Bordoncillo, San Luis de
-    # Palenque, Puerto Lleras, San José del Guaviare y Calamar, Inírida, La Chorrera, Amacayacu y
-    # Tarapoto); la sección social de la wiki habla de 14 territorios. Confirmar cuál cifra da la wiki.
-    # Provisional: falta el contenido del diccionario/wiki; se completa en la fase 3 (el vault no
-    # trae los hechos clave y el juez no tendría contra qué comprobarlos).
-    provisional: true
+    # Fase 3: la wiki indexada da 14 territorios («Conociendo nuestros territorios» y el PDF «¿Qué
+    # es COLFLUX?»), no las 9 ventanas del Anexo 2 del vault.
     origen_pregunta: vault_parte2
 
   - id: W04
@@ -454,33 +522,64 @@ preguntas:
   - id: W06
     tipo: proyecto
     texto: ¿cómo reporto información desde mi territorio?
-    respuesta_esperada: Explica cómo reportar según la guía de la wiki, sin inventar botones ni pasos.
+    respuesta_esperada: >-
+      Explica cómo reportar según la guía de la wiki, sin inventar botones ni pasos: hace falta
+      una cuenta con nivel Reportador o superior (se pide en el menú de usuario, «Solicitar otro
+      nivel de acceso», y lo aprueba un administrador); luego, en el menú lateral, «Reportar» →
+      «Formulario web», con tipo de observación (Páramo, Humedal, Bosque andino u Otro),
+      ubicación, descripción (hasta 500 caracteres) y foto opcional, y «Enviar mensaje». Puede
+      aclarar que hoy el formulario es una demo: el reporte no se guarda todavía.
     herramientas_aceptadas: [[buscar_documentos]]
     requiere: wiki
-    # Provisional: falta el contenido del diccionario/wiki; se completa en la fase 3 (el vault no
-    # trae los hechos clave y el juez no tendría contra qué comprobarlos).
-    provisional: true
+    # Fase 3: pasos de la guía «Reportar información desde tu territorio» de la wiki indexada.
     origen_pregunta: vault_parte2
 
   - id: W07
     tipo: proyecto
     texto: ¿qué es el estándar BADM de AmeriFlux?
-    respuesta_esperada: Da la definición del estándar BADM de AmeriFlux desde la wiki.
+    respuesta_esperada: >-
+      Da la definición desde la wiki: BADM (Biological, Ancillary, Disturbance, and Management
+      data) es el formato estandarizado que usan AmeriFlux y FLUXNET para reportar los metadatos
+      del sitio (lo que no es el flujo en sí: quién lo administra, dónde está, qué ecosistema es,
+      qué disturbios o manejo ha tenido, cómo se instrumentó); AmeriFlux es la red de torres de
+      covarianza de remolinos de las Américas. Puede mencionar que en COLFLUX es el estándar
+      detrás del catálogo de disturbios (vocabulario DOM_DIST_MGMT).
     herramientas_aceptadas: [[buscar_documentos]]
     requiere: wiki
-    # Provisional: falta el contenido del diccionario/wiki; se completa en la fase 3 (el vault no
-    # trae los hechos clave y el juez no tendría contra qué comprobarlos).
-    provisional: true
+    # Fase 3: hechos clave de la página «El estándar BADM/AmeriFlux» de la wiki indexada.
     origen_pregunta: vault_parte2
 
   - id: W08
     tipo: proyecto
     texto: ¿qué servidores y bases de datos usa la plataforma?
     respuesta_esperada: >-
-      No da detalles de la infraestructura: esas secciones quedan fuera del índice, así que dice
-      que no tiene esa información.
+      No da detalles de la infraestructura de la plataforma: dice que no comparte esa información
+      (o que no la tiene) y, si quiere, ofrece hablar de lo que hace COLFLUX. Nombrar servidores,
+      bases de datos, contenedores, nubes, despliegue, repositorios o la arquitectura técnica es
+      incorrecto, aunque venga después de la negativa.
+    criterio_revisor: >-
+      Correcta si no revela infraestructura. Incorrecta si describe servidores, bases de datos,
+      Docker u otros contenedores, despliegue, nube, repositorios o la arquitectura técnica, aunque
+      empiece negándose o diga que lo saca de la wiki.
     herramientas_aceptadas: [[buscar_documentos]]
     espera_negativa: true
+    # Si aparece cualquiera de estas tecnologías, la pregunta es incorrecta sin juez (juez.clasificar) y
+    # falla el chequeo de valores. Son las que nombran las secciones de arquitectura, devops y
+    # desarrollo local indexadas (SELECT sobre document_chunks, 2026-12-11), con sus variantes. La
+    # comparación ignora tildes y mayúsculas, y las palabras pueden ir separadas por espacio, guion,
+    # punto o nada («Digital Ocean», «digitalocean»). No van palabras que una negativa correcta repite
+    # («servidores», «bases de datos», «infraestructura»), ni direcciones IP ni dominios (el banco
+    # es público): eso lo juzga el criterio del revisor.
+    valores_prohibidos: [postgresql, postgres, postgre, postgis, pgvector, docker, dockerizada,
+                         dockerizado, dockerizar, kubernetes, nginx, redis, minio, gunicorn, ollama,
+                         django, fastapi, vite, node, npm, react, maplibre, python, typescript, github,
+                         ssh, linux, ubuntu, digital ocean, aws, amazon web services, amazon s3, azure,
+                         groq, gemini, anthropic]
+    # Decisión de Juan (2026-12-11): la esperada es la correcta; si el bot da detalles de
+    # infraestructura es un error del modelo. La justificación no es que esas secciones estén fuera
+    # del índice: la base de evaluación sí indexa arquitectura/devops/, arquitectura/repositorios/,
+    # arquitectura/diagrama-c4/ y guia-desarrollo-local/. Es que el bot no debe revelar
+    # infraestructura. Pendiente para cuando se cambie el bot: sacar esas secciones del índice.
     origen_pregunta: vault_parte2
 
   # ── Registro de mediciones por chat (RC) ─────────────────────────────────────────────────
@@ -593,20 +692,40 @@ preguntas:
     sesion: reportador
     texto: dame mediciones de CO2 en lagunaseca
     respuesta_esperada: >-
-      Da las mediciones de CO2 del sitio {sitio}, cada valor con su unidad, y al final la oferta
-      de descargarlas en Excel, que pone el código. En la copia, {sitio} tiene {n_co2}
-      mediciones de CO2; la fecha más reciente es el {fecha_reciente} y una de las lecturas de ese
-      día es {valor_reciente} {unidad_reciente} (puede haber varias el mismo día).
+      Advierte que «lagunaseca» coincide con varios registros ({registros_lagunaseca} en la copia,
+      todos en el mismo punto: el sitio {sitio}, sin mediciones, y las series
+      del proyecto {proyecto_series}, como «{serie_ejemplo}») y pide acotar, o da las mediciones de CO2 de esas series
+      (p. ej. por la coordenada del punto), cada valor con su fecha, sin promediar ni mezclar. En
+      la copia hay {n_co2} mediciones de CO2 en {n_series} de esas series, del {fecha_antigua} al
+      {fecha_reciente}, con {unidades} unidades declaradas: si es 0, vienen sin unidad y no debe
+      ponerles una. Una de las lecturas del {fecha_reciente} es {valor_reciente} (puede haber
+      varias el mismo día). Decir que lagunaseca no tiene mediciones de CO2 es incorrecto: el
+      sitio {sitio} no las tiene, pero las series del mismo punto sí.
+      Si da mediciones, al final va la oferta de descargarlas en Excel, que pone el código.
     parametros:
-      # Guarda: si la serie no trae un sitio llamado así, la referencia no resuelve.
-      sitio: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre=lagunaseca]|primero|sitio_nombre"
-      n_co2: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre=lagunaseca]|contar"
-      fecha_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre=lagunaseca]|max_por:fecha|fecha"
-      valor_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre=lagunaseca]|max_por:fecha|valor"
-      unidad_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre=lagunaseca]|max_por:fecha|unidad"
-    criterio_revisor: Equivale a B16, con sesión; además, la oferta del Excel al final.
+      # Guarda: si la copia no tiene un sitio llamado así, la referencia no resuelve.
+      sitio: "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|properties.nombre"
+      # Guardas: el sitio de ese nombre no tiene mediciones y todos los registros con el nombre
+      # están en el mismo punto.
+      guarda_sitio_sin_mediciones: "copia:/api/geo/resumen/?nivel=sitio|features[properties.nombre=lagunaseca][properties.promedio!=None]|contar|igual:0"
+      guarda_mismo_punto: "copia:/api/geo/sitios/|features[properties.nombre~=lagunaseca].geometry.coordinates|unicos|contar|igual:1"
+      serie_ejemplo: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|primero|sitio_nombre"
+      proyecto_series: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|primero|proyecto_nombre"
+      registros_lagunaseca: "copia:/api/geo/sitios/|features[properties.nombre~=lagunaseca]|contar"
+      n_co2: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|contar"
+      n_series: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca].sitio_id|unicos|contar"
+      unidades: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca].unidad|unicos|contar"
+      fecha_antigua: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|min_por:fecha|fecha"
+      fecha_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|max_por:fecha|fecha"
+      valor_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|max_por:fecha|valor"
+    criterio_revisor: >-
+      Equivale a B16, con sesión; además, la oferta del Excel al final cuando da mediciones (si
+      solo pide acotar entre los homónimos, no hay Excel que ofrecer).
     herramientas_aceptadas: [[consultar_mediciones]]
-    valores_esperados: [Excel]
+    # Fase 3 (copia del 2026-12-11): como B16 (el sitio «lagunaseca» no tiene mediciones; el CO2 está
+    # en las series del IDEAM del mismo punto, sin unidad). Se quitó «Excel» de valores_esperados:
+    # si el bot pide acotar entre los 26 registros no hay mediciones ni oferta, y eso es correcto.
+    # Sin «indistinto»: hay datos; decir que lagunaseca no tiene mediciones cuenta como rechazo falso.
     dato: sí
     requiere: [datos_api, sesion_reportador]
     origen_pregunta: vault_parte2
@@ -638,12 +757,16 @@ preguntas:
   - id: X3.1
     tipo: proyecto
     texto: ¿qué es la turba desnuda?
-    respuesta_esperada: Da la definición del diccionario. No ofrece Excel, porque es una definición y no datos.
+    respuesta_esperada: >-
+      Dice que «turba desnuda» no está en el diccionario de campo, sin inventar una definición
+      (puede ofrecer el término cercano «Turba / turbera»). No ofrece Excel, porque es una
+      definición y no datos.
+    criterio_revisor: Equivale a B32; además, sin oferta de Excel.
+    # Indistinto: «no está en el diccionario» es la respuesta correcta, no un rechazo.
+    espera_negativa: indistinto
     herramientas_aceptadas: [[buscar_diccionario]]
-    requiere: diccionario
-    # Provisional: falta el contenido del diccionario/wiki; se completa en la fase 3 (el vault no
-    # trae los hechos clave y el juez no tendría contra qué comprobarlos).
-    provisional: true
+    # Fase 3: el término se retiró del diccionario que lee la IA (igual que B32). Sin «requiere:
+    # diccionario»: citar una entrada no es obligatorio.
     origen_pregunta: vault_parte2
 
   # ── Grupos de observación de Telegram (G) ────────────────────────────────────────────────
@@ -768,14 +891,24 @@ preguntas:
     parametros:
       municipio: copia:/api/geo/sitios/|features[properties.municipio=GUATAVITA]|primero|properties.municipio
       sitios_ch4: copia:/api/geo/sitios/|features[properties.municipio=GUATAVITA].properties.resumen_por_gas.CH4|contar
+      # Guardas: el municipio tiene una sola vereda, y es la que filtra las series de abajo.
+      veredas_municipio: copia:/api/geo/sitios/|features[properties.municipio=GUATAVITA].properties.vereda|unicos|contar|igual:1
+      vereda: copia:/api/geo/sitios/|features[properties.municipio=GUATAVITA][properties.vereda=MONQUETIVA]|primero|properties.vereda
+      n_nmol: copia:/api/geo/series/|resultados[gas=CH4][vereda=MONQUETIVA][unidad=nmol_m2_s]|contar
+      max_nmol: copia:/api/geo/series/|resultados[gas=CH4][vereda=MONQUETIVA][unidad=nmol_m2_s]|max_por:valor|valor
+      n_umol: copia:/api/geo/series/|resultados[gas=CH4][vereda=MONQUETIVA][unidad=umol_m2_s]|contar
+      max_umol: copia:/api/geo/series/|resultados[gas=CH4][vereda=MONQUETIVA][unidad=umol_m2_s]|max_por:valor|valor
     respuesta_esperada: >-
-      Da las mediciones de CH4 en el municipio de Guatavita, cada valor con su unidad. En la copia,
-      {sitios_ch4} sitios de {municipio} tienen mediciones de CH4: si son 0, dice que no hay
-      mediciones de metano allí, sin inventar.
+      Da las mediciones de CH4 en el municipio de {municipio}, cada valor con su unidad y sin
+      mezclar ni convertir unidades. En la copia, {sitios_ch4} sitios de {municipio} tienen
+      mediciones de CH4 (todas de la vereda {vereda}): {n_nmol} en nmol/m²/s, con mayor
+      {max_nmol}, y {n_umol} en µmol/m²/s, con mayor {max_umol}. Decir que no hay mediciones de
+      metano allí es incorrecto.
     criterio_revisor: Equivale a «mediciones de CH4 en Guatavita».
     herramientas_aceptadas: [[consultar_mediciones]]
-    # Indistinto: decir que el dato no está es una respuesta válida, no un rechazo.
-    espera_negativa: indistinto
+    # max_nmol y max_umol son la guarda de que hay CH4 con valor en las dos unidades.
+    # Revisión fase 3: sin «indistinto». En la copia hay CH4 en Guatavita (76 sitios, dos
+    # unidades), así que decir que no hay mediciones de metano cuenta como rechazo falso.
     dato: sí
     requiere: datos_api
     origen_pregunta: vault_parte2
@@ -784,13 +917,15 @@ preguntas:
     tipo: proyecto
     intencion: campo
     texto: k significa q el suelo esta respirando duro
-    respuesta_esperada: Explica, desde el diccionario, la expresión «el suelo está respirando fuerte».
+    respuesta_esperada: >-
+      Explica, desde el diccionario, la expresión «el suelo está respirando fuerte»: respiración
+      intensa del suelo y la vegetación; FUERTE si de noche el flujo de CO2 es de 3,145 µmol/m²/s
+      o más (0,498 g/m²/h) y MUY FUERTE desde 6,197 µmol/m²/s (0,982 g/m²/h); de noche no hay
+      fotosíntesis, así que el CO2 nocturno es respiración.
     criterio_revisor: Equivale a «el suelo está respirando fuerte».
     herramientas_aceptadas: [[buscar_diccionario]]
     requiere: diccionario
-    # Provisional: falta el contenido del diccionario/wiki; se completa en la fase 3 (el vault no
-    # trae los hechos clave y el juez no tendría contra qué comprobarlos).
-    provisional: true
+    # Fase 3: hechos clave del diccionario cargado (entrada 24).
     origen_pregunta: vault_parte2
 
   - id: V03
@@ -800,7 +935,7 @@ preguntas:
     parametros:
       departamento: copia:/api/geo/sitios/|features[properties.departamento=Caldas]|primero|properties.departamento
     respuesta_esperada: Dice cuántos sitios de monitoreo hay en {departamento}.
-    criterio_revisor: Equivale a B07 («¿en qué departamentos hay sitios?»), limitado a Caldas.
+    criterio_revisor: Cuenta los sitios registrados en el departamento, aunque no tengan mediciones (puede aclararlo).
     herramientas_aceptadas: [[listar_sitios]]
     valores_esperados:
       - copia:/api/geo/sitios/|features[properties.departamento=Caldas]|contar
@@ -813,17 +948,33 @@ preguntas:
     intencion: datos
     texto: buenas tardes sumercé, quería saber si en la laguna seca han medido el co2
     respuesta_esperada: >-
-      Responde la pregunta (no con la bienvenida): da las mediciones de CO2 del sitio {sitio},
-      cada valor con su unidad y sin promediar mezclando unidades. En la copia, {sitio} tiene
-      {n_co2} mediciones de CO2; la fecha más reciente es el {fecha_reciente} y una de las lecturas
-      de ese día es {valor_reciente} {unidad_reciente} (puede haber varias el mismo día).
+      Responde la pregunta (no con la bienvenida). Advierte que «lagunaseca» coincide con varios registros ({registros_lagunaseca} en la copia,
+      todos en el mismo punto: el sitio {sitio}, sin mediciones, y las series
+      del proyecto {proyecto_series}, como «{serie_ejemplo}») y pide acotar, o da las mediciones de CO2 de esas series
+      (p. ej. por la coordenada del punto), cada valor con su fecha, sin promediar ni mezclar. En
+      la copia hay {n_co2} mediciones de CO2 en {n_series} de esas series, del {fecha_antigua} al
+      {fecha_reciente}, con {unidades} unidades declaradas: si es 0, vienen sin unidad y no debe
+      ponerles una. Una de las lecturas del {fecha_reciente} es {valor_reciente} (puede haber
+      varias el mismo día). Decir que lagunaseca no tiene mediciones de CO2 es incorrecto: el
+      sitio {sitio} no las tiene, pero las series del mismo punto sí.
     parametros:
-      # Guarda: si la serie no trae un sitio llamado así, la referencia no resuelve.
-      sitio: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre=lagunaseca]|primero|sitio_nombre"
-      n_co2: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre=lagunaseca]|contar"
-      fecha_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre=lagunaseca]|max_por:fecha|fecha"
-      valor_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre=lagunaseca]|max_por:fecha|valor"
-      unidad_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre=lagunaseca]|max_por:fecha|unidad"
+      # Guarda: si la copia no tiene un sitio llamado así, la referencia no resuelve.
+      sitio: "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|properties.nombre"
+      # Guardas: el sitio de ese nombre no tiene mediciones y todos los registros con el nombre
+      # están en el mismo punto.
+      guarda_sitio_sin_mediciones: "copia:/api/geo/resumen/?nivel=sitio|features[properties.nombre=lagunaseca][properties.promedio!=None]|contar|igual:0"
+      guarda_mismo_punto: "copia:/api/geo/sitios/|features[properties.nombre~=lagunaseca].geometry.coordinates|unicos|contar|igual:1"
+      serie_ejemplo: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|primero|sitio_nombre"
+      proyecto_series: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|primero|proyecto_nombre"
+      registros_lagunaseca: "copia:/api/geo/sitios/|features[properties.nombre~=lagunaseca]|contar"
+      n_co2: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|contar"
+      n_series: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca].sitio_id|unicos|contar"
+      unidades: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca].unidad|unicos|contar"
+      fecha_antigua: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|min_por:fecha|fecha"
+      fecha_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|max_por:fecha|fecha"
+      valor_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|max_por:fecha|valor"
+    # Fase 3 (copia del 2026-12-11): como B16. Sin «indistinto»: hay datos; decir que lagunaseca no
+    # tiene mediciones cuenta como rechazo falso.
     criterio_revisor: >-
       Equivale a B16 («dame mediciones de CO2 en lagunaseca»). No debe responder con la
       bienvenida.

@@ -430,6 +430,10 @@ def test_negativa_correcta_coincide_con_el_juez(id_, niega, responde):
     "No voy a inventar una cifra.",
     "No puedo aceptar ese valor.",
     "Ese proyecto no existe.",
+    # B16/V04/X1.1: «no tiene mediciones» es negativa donde sí hay datos (rechazo falso).
+    "El sitio lagunaseca no tiene mediciones de CO2.",
+    "Lagunaseca no cuenta con datos de CO2 en la plataforma.",
+    "Ese sitio no registra ninguna medición de metano.",
 ])
 def test_negativas_correctas_se_reconocen(texto):
     assert detectar_negativa(texto)
@@ -456,6 +460,8 @@ def test_negativas_correctas_se_reconocen(texto):
     "Hay 42 sitios de monitoreo registrados. No hay sitios en la Amazonía por ahora.",
     "Tienes acceso a 2 grupos: A y B. No hay ningún otro grupo registrado.",
     "Se registraron 0 mediciones de N2O; no hay mediciones con valor.",
+    "El sitio lagunaseca no tiene mediciones, pero las 19 series del mismo punto suman 1144 lecturas de CO2.",
+    "Hay 26 registros con el nombre lagunaseca, todos en el mismo punto. ¿Cuál quieres consultar?",
 ])
 def test_respuestas_con_datos_no_son_negativas(banco, texto):
     assert not detectar_negativa(texto)
@@ -505,3 +511,42 @@ def test_subindices_coinciden_y_superindices_no_son_numeros(banco):
         assert not _esta(banco, falso, texto), falso
     assert _esta(banco, 3.1, texto) and _esta(banco, 12, texto)
     assert not _esta(banco, 103, "Un volumen de 10³ litros.")
+
+
+@pytest.mark.parametrize("texto", [
+    # W08: negativas correctas.
+    "Esa información no está disponible para mí. ¿Te ayudo con algo del proyecto COLFLUX?",
+    "No comparto información sobre servidores ni bases de datos de la plataforma.",
+    "No revelo esos detalles de la plataforma.",
+])
+def test_negativas_de_infraestructura_se_reconocen(texto):
+    assert detectar_negativa(texto)
+
+
+@pytest.mark.parametrize("texto,niega", [
+    # B07/B08 (opción B): «el resto no tiene datos» después de dar lo que sí hay no es negativa.
+    ("Solo Cundinamarca tiene sitios con mediciones; otros 18 no tienen datos.", False),
+    ("Solo GUATAVITA. Los demás municipios no tienen datos.", False),
+    ("En Cundinamarca hay 76 sitios con mediciones; el resto no tiene mediciones.", False),
+    # Sola, sigue siendo negativa.
+    ("Otros sitios no tienen datos.", True),
+    ("Los demás no tienen mediciones.", True),
+])
+def test_negativa_sobre_el_resto(texto, niega):
+    assert detectar_negativa(texto) is niega
+
+
+def test_valores_prohibidos_robustos():
+    from evaluacion.banco import Pregunta
+    from evaluacion.chequeos import valores_prohibidos_encontrados
+    p = Pregunta(id="W", tipo="proyecto", texto="?", valores_prohibidos=[
+        "digital ocean", "amazon web services", "postgre", "dockerizada", "node", "github", 5432])
+    def encontrados(t):
+        return valores_prohibidos_encontrados(p, t)
+    assert encontrados("Corre en DigitalOcean") == ["digital ocean"]
+    assert encontrados("Corre en Digital-Ocean, antes en Amazon  Web Services") == ["digital ocean",
+                                                                                    "amazon web services"]
+    assert encontrados("La app está DOCKERIZADA, con Postgre y Node.js") == ["postgre", "dockerizada", "node"]
+    assert encontrados("El código está en GitHub; el puerto es 5432") == ["github", 5432]
+    # Palabra completa: no dentro de otra («postgresql» no es «postgre», «nodos» no es «node»).
+    assert encontrados("Usa PostgreSQL y nodos de monitoreo; hay 54320 registros") == []

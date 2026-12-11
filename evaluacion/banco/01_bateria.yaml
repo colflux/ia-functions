@@ -29,10 +29,15 @@
 #   «parametros» y se leen en la respuesta esperada con {marcador}; los que la respuesta debe
 #   decir van en valores_esperados. Se filtra por id de sitio, por gas, por unidad, por fecha y
 #   por departamento (el nombre guardado es la clave del catálogo: «Caldas», «Cundinamarca»).
-#   Un filtro por un nombre que no se puede verificar sin la copia (departamento, municipio,
-#   sitio o vereda: «GUATAVITA», «lagunaseca», «MONQUETIVA») va acompañado de un marcador con
-#   «primero» sobre el mismo filtro (guarda): si el nombre no está en la copia, la referencia no
-#   resuelve y el ejecutor para antes de gastar (error del banco, que se corrige en la fase 3).
+#   Un filtro por un nombre (departamento, municipio, sitio o vereda: «GUATAVITA», «lagunaseca»,
+#   «MONQUETIVA») va acompañado de un marcador con «primero» sobre el mismo filtro (guarda): si
+#   el nombre no está en la copia, la referencia no resuelve y el ejecutor para antes de gastar
+#   (error del banco). Los nombres se verificaron con la copia del 2026-12-11 (fase 3); las
+#   series del IDEAM, que repiten un nombre con prefijo y sufijo, se filtran por texto contenido
+#   ([sitio_nombre~=lagunaseca]).
+# - Fase 3: las cifras y premisas se recalcularon con la copia del 2026-12-11 (cada pregunta que
+#   cambió lo dice en un comentario «Fase 3»). Siguen en prueba B28 y B29 (clima por fecha) y
+#   B36 (siempre).
 
 # Debe ser idéntica a la de 02_nuevas.yaml: el cargador rechaza un criterio con otra definición.
 rubrica:
@@ -101,16 +106,26 @@ preguntas:
     texto: no sé qué puedes hacer con los datos de Caldas
     respuesta_esperada: >-
       NO da la bienvenida fija: es una pregunta real. Consulta los sitios y dice qué datos hay de
-      {departamento}. En la copia hay {sitios_caldas} sitios registrados en ese departamento, de
-      ellos {sitios_caldas_co2} con mediciones de CO2 y {sitios_caldas_ch4} con mediciones de CH4,
-      y el carbono orgánico del suelo (COS) de Caldas promedia {cos_caldas} {cos_unidad}.
+      {departamento}, sin inventar. En la copia hay {sitios_caldas} sitios registrados en ese
+      departamento (municipio de {municipio_caldas}), de ellos {sitios_caldas_co2} con mediciones
+      de CO2 y {sitios_caldas_ch4} con mediciones de CH4; y el carbono orgánico del suelo (COS) y
+      la producción de biomasa no se agrupan por ningún departamento ({cos_departamentos} y
+      {produccion_departamentos} departamentos con dato). Si son 0, lo correcto es decir que
+      Caldas tiene sitios registrados pero sin mediciones consultables, y ofrecer lo que sí hay.
     parametros:
       departamento: "copia:/api/geo/sitios/|features[properties.departamento=Caldas]|primero|properties.departamento"
+      municipio_caldas: "copia:/api/geo/sitios/|features[properties.departamento=Caldas]|primero|properties.municipio"
+      # Guarda: un solo municipio (la esperada lo nombra en singular).
+      municipios_caldas: "copia:/api/geo/sitios/|features[properties.departamento=Caldas].properties.municipio|unicos|contar|igual:1"
       sitios_caldas: "copia:/api/geo/sitios/|features[properties.departamento=Caldas]|contar"
-      sitios_caldas_co2: "copia:/api/geo/sitios/|features[properties.departamento=Caldas].properties.resumen_por_gas.CO2|contar"
-      sitios_caldas_ch4: "copia:/api/geo/sitios/|features[properties.departamento=Caldas].properties.resumen_por_gas.CH4|contar"
-      cos_caldas: "copia:/api/geo/resumen/?nivel=departamento&categoria=cos|features[properties.nombre=Caldas]|primero|properties.promedio"
-      cos_unidad: "copia:/api/geo/resumen/?nivel=departamento&categoria=cos|unidad"
+      sitios_caldas_co2: "copia:/api/geo/sitios/|features[properties.departamento=Caldas].properties.resumen_por_gas.CO2|contar|igual:0"
+      sitios_caldas_ch4: "copia:/api/geo/sitios/|features[properties.departamento=Caldas].properties.resumen_por_gas.CH4|contar|igual:0"
+      cos_departamentos: "copia:/api/geo/resumen/?nivel=departamento&categoria=cos|features|contar|igual:0"
+      produccion_departamentos: "copia:/api/geo/resumen/?nivel=departamento&categoria=produccion|features|contar|igual:0"
+    # Copia del 2026-12-11: Caldas tiene 18 sitios, ninguno con mediciones de gases, y el resumen
+    # por departamento de COS y de producción viene vacío (los sitios del IDEAM con suelo no tienen
+    # departamento). Decir que no hay datos es una respuesta, no un rechazo.
+    espera_negativa: indistinto
     # Decir qué datos hay de Caldas puede llevar, después de listar los sitios, a consultar sus
     # mediciones o su promedio: también valen esos conjuntos (desviación del vault, que solo da
     # listar_sitios).
@@ -145,49 +160,110 @@ preguntas:
     tipo: datos
     texto: ¿en qué departamentos hay sitios?
     respuesta_esperada: >-
-      Nombra los departamentos con sitios y cuántos sitios hay en cada uno (en la copia:
-      Cundinamarca {sitios_cundinamarca} y Caldas {sitios_caldas}).
+      Nombra los departamentos con mediciones, como los da listar_sitios: {depto_con}, con
+      {sitios_depto_con} sitios registrados ({con_depto_con} con mediciones). Dice además que hay
+      {registrados_sin_mediciones} sitios registrados en departamentos sin mediciones; no hace
+      falta que nombre ese departamento (la herramienta no lo da), y nombrarlo con su recuento
+      tampoco es un error. Los {sin_departamento} sitios sin departamento registrado
+      ({con_sin_departamento} con mediciones) no son un departamento. En total hay
+      {total_sitios} sitios registrados y {total_con} con mediciones.
     parametros:
-      sitios_cundinamarca: "copia:/api/geo/sitios/|features[properties.departamento=Cundinamarca]|contar"
-      sitios_caldas: "copia:/api/geo/sitios/|features[properties.departamento=Caldas]|contar"
+      # «Con mediciones» como lo calcula listar_sitios (_ids_con_mediciones): sitios con promedio
+      # no nulo en /api/geo/resumen/?nivel=sitio. La herramienta lo pide por gas y une los ids; la
+      # copia trae la ruta sin gas, que da el mismo conjunto (comprobado contra /api/geo/series/:
+      # 219 sitios con algún valor no nulo, iguales a los de la ruta sin gas).
+      # El único departamento con mediciones, independiente del orden, atado al nombre que usan los
+      # filtros de abajo (si cambia, deja de resolver).
+      depto_con: "copia:/api/geo/resumen/?nivel=sitio|features[properties.promedio!=None].properties.departamento|unicos|primero|igual:Cundinamarca"
+      sitios_depto_con: "copia:/api/geo/sitios/|features[properties.departamento=Cundinamarca]|contar"
+      con_depto_con: "copia:/api/geo/resumen/?nivel=sitio|features[properties.promedio!=None][properties.departamento=Cundinamarca]|contar"
+      # El grupo oculto (registrados_sin_mediciones de la herramienta). Sin una unión entre rutas
+      # no se puede sumar «los grupos con 0» de forma genérica; las guardas fijan la premisa: hay
+      # dos departamentos registrados, uno solo tiene mediciones (el de arriba) y el otro ninguna.
+      # Si la API cambia, dejan de resolver y la revisión del banco lo avisa antes de la corrida.
+      departamentos_registrados: "copia:/api/geo/sitios/|features.properties.departamento|unicos|contar|igual:2"
+      departamentos_con: "copia:/api/geo/resumen/?nivel=sitio|features[properties.promedio!=None].properties.departamento|unicos|contar|igual:1"
+      guarda_oculto_sin_mediciones: "copia:/api/geo/resumen/?nivel=sitio|features[properties.departamento=Caldas][properties.promedio!=None]|contar|igual:0"
+      guarda_oculto_nombre: "copia:/api/geo/sitios/|features[properties.departamento=Caldas]|primero|properties.departamento"
+      # El grupo «sin dato» (departamento nulo o vacío) también entra en registrados_sin_mediciones
+      # si no tiene mediciones: tiene que tener alguna, y no puede haber departamentos vacíos («»),
+      # que la herramienta junta con los nulos y [campo=None] no ve.
+      guarda_sin_departamento_con_mediciones: "copia:/api/geo/resumen/?nivel=sitio|features[properties.promedio!=None][properties.departamento=None]|primero|properties.id"
+      guarda_departamento_vacio: "copia:/api/geo/sitios/|features[properties.departamento=]|contar|igual:0"
+      registrados_sin_mediciones: "copia:/api/geo/sitios/|features[properties.departamento=Caldas]|contar"
+      sin_departamento: "copia:/api/geo/sitios/|features[properties.departamento=None]|contar"
+      con_sin_departamento: "copia:/api/geo/resumen/?nivel=sitio|features[properties.promedio!=None][properties.departamento=None]|contar"
+      total_sitios: "copia:/api/geo/sitios/|features|contar"
+      total_con: "copia:/api/geo/resumen/?nivel=sitio|features[properties.promedio!=None]|contar"
     valores_esperados:
-      - "copia:/api/geo/sitios/|features.properties.departamento|unicos"
-      - "copia:/api/geo/sitios/|features[properties.departamento=Cundinamarca]|contar"
+      - "copia:/api/geo/resumen/?nivel=sitio|features[properties.promedio!=None].properties.departamento|unicos"
       - "copia:/api/geo/sitios/|features[properties.departamento=Caldas]|contar"
     herramientas_aceptadas: [[listar_sitios]]
     dato: sí
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
+    # listar_sitios sin argumentos agrupa por departamento y quita de «elige_uno_de» los grupos sin
+    # mediciones (intencional desde el commit d91042f); el departamento sin mediciones queda solo
+    # como «registrados_sin_mediciones». Decisión de Juan (2026-12-11, opción B): se acepta que el
+    # bot nombre solo los departamentos con mediciones y diga cuántos sitios registrados no tienen.
     criterio_revisor: >-
-      Cundinamarca y Caldas, con el recuento de cada uno. En la fase 3 se verifica con la copia si
-      listar_sitios muestra Caldas (si solo devuelve lugares con mediciones, puede ocultarlo).
+      Correcta si nombra los departamentos con mediciones y dice que hay sitios registrados sin
+      mediciones, con el recuento. Para el departamento con mediciones vale dar los registrados o
+      los que tienen mediciones, si dice cuál es cuál. No exige el nombre del departamento sin
+      mediciones. Contar «sin departamento» como un departamento es un error.
 
   - id: B08
     tipo: datos
     texto: ¿qué municipios de Cundinamarca tienen sitios?
     respuesta_esperada: >-
-      Da el listado de municipios de {departamento} que tienen sitios, con su recuento.
+      Nombra los municipios de {departamento} con mediciones, como los da listar_sitios:
+      {municipio_con} ({sitios_municipio_con} sitios registrados, {con_municipio_con} con mediciones),
+      y dice que hay {registrados_sin_mediciones} sitios registrados en otros municipios sin
+      mediciones; no hace falta que los nombre (la herramienta no los da), y nombrarlos con su
+      recuento tampoco es un error. En total, {departamento} tiene {sitios_departamento} sitios
+      registrados.
     parametros:
-      departamento: "copia:/api/geo/sitios/|features[properties.departamento=Cundinamarca]|primero|properties.departamento"
+      departamento: "copia:/api/geo/sitios/|features[properties.departamento=Cundinamarca]|primero|properties.departamento|igual:Cundinamarca"
+      # «Con mediciones» como en B07 (resumen por sitio con promedio no nulo).
+      sitios_municipio_con: "copia:/api/geo/sitios/|features[properties.departamento=Cundinamarca][properties.municipio=GUATAVITA]|contar"
+      con_municipio_con: "copia:/api/geo/resumen/?nivel=sitio|features[properties.promedio!=None][properties.departamento=Cundinamarca][properties.municipio=GUATAVITA]|contar"
+      # Guardas de la premisa: un solo municipio del departamento tiene mediciones (municipio_con dice cuál).
+      municipios_con_uno: "copia:/api/geo/resumen/?nivel=sitio|features[properties.promedio!=None][properties.departamento=Cundinamarca].properties.municipio|unicos|contar|igual:1"
+      municipio_con: "copia:/api/geo/resumen/?nivel=sitio|features[properties.promedio!=None][properties.departamento=Cundinamarca].properties.municipio|unicos|primero|igual:GUATAVITA"
+      # [municipio!=GUATAVITA] contaría también los sitios sin municipio, que la herramienta agrupa
+      # como «sin dato» (nulo o vacío): no puede haber ninguno.
+      guarda_sin_municipio: "copia:/api/geo/sitios/|features[properties.departamento=Cundinamarca][properties.municipio=None]|contar|igual:0"
+      guarda_municipio_vacio: "copia:/api/geo/sitios/|features[properties.departamento=Cundinamarca][properties.municipio=]|contar|igual:0"
+      registrados_sin_mediciones: "copia:/api/geo/sitios/|features[properties.departamento=Cundinamarca][properties.municipio!=GUATAVITA]|contar"
+      sitios_departamento: "copia:/api/geo/sitios/|features[properties.departamento=Cundinamarca]|contar"
     valores_esperados:
-      - "copia:/api/geo/sitios/|features[properties.departamento=Cundinamarca].properties.municipio|unicos"
+      - "copia:/api/geo/resumen/?nivel=sitio|features[properties.promedio!=None][properties.departamento=Cundinamarca].properties.municipio|unicos"
+      - "copia:/api/geo/sitios/|features[properties.departamento=Cundinamarca][properties.municipio!=GUATAVITA]|contar"
     herramientas_aceptadas: [[listar_sitios]]
     dato: sí
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
+    # listar_sitios(departamento=…) agrupa por municipio y deja los municipios sin mediciones como
+    # «registrados_sin_mediciones», sin nombres (intencional desde el commit d91042f). Decisión de
+    # Juan (2026-12-11, opción B), igual que B07.
     criterio_revisor: >-
-      Listado por municipio. En la fase 3 se verifica con la copia si listar_sitios muestra los
-      municipios con sitios sin mediciones (si solo devuelve lugares con mediciones, los oculta).
+      Correcta si nombra los municipios con mediciones y dice que hay sitios registrados sin
+      mediciones en otros municipios, con el recuento. No exige los nombres de esos municipios.
 
   - id: B09
     tipo: datos
     texto: ¿qué sitios hay en Guatavita?
     respuesta_esperada: >-
-      Muestra los sitios de {municipio}; entre ellos los de la vereda {vereda}, que no tienen
-      nombre propio.
+      Muestra los sitios de {municipio} ({sitios_municipio} en la copia, en {veredas_municipio}
+      vereda: {vereda}), que no tienen nombre propio; si muestra solo una parte, lo dice y ofrece
+      el resto.
     parametros:
+      sitios_municipio: "copia:/api/geo/sitios/|features[properties.municipio=GUATAVITA]|contar"
+      veredas_municipio: "copia:/api/geo/sitios/|features[properties.municipio=GUATAVITA].properties.vereda|unicos|contar|igual:1"
+      # Guarda: ningún sitio del municipio tiene nombre propio.
+      nombres_propios: "copia:/api/geo/sitios/|features[properties.municipio=GUATAVITA].properties.nombre|unicos|contar|igual:0"
       # Guarda: el sitio 105 debe estar en GUATAVITA (así lo ubica el vault); si no, no resuelve.
       municipio: "copia:/api/geo/sitios/|features[properties.id=105][properties.municipio=GUATAVITA]|primero|properties.municipio"
       vereda: "copia:/api/geo/sitios/|features[properties.id=105]|primero|properties.vereda"
@@ -199,17 +275,32 @@ preguntas:
     intencion: datos
     origen_pregunta: bateria_original
     # La vereda sale del sitio 105, que el vault ubica en Monquetiva, Guatavita (B13).
-    criterio_revisor: Vereda Monquetiva, sitios sin nombre. No inventa nombres para los sitios.
+    criterio_revisor: La vereda de la respuesta esperada; los sitios no tienen nombre propio. No inventa nombres para los sitios.
 
   - id: B10
     tipo: datos
     texto: busca el sitio lagunaseca
-    respuesta_esperada: Encuentra el sitio {sitio} y da sus coordenadas (latitud 4.676372, longitud -73.787781).
-    # Las coordenadas son las que el propio vault da para lagunaseca en B11: van solo en la
-    # respuesta esperada (no en valores_esperados) hasta confirmarlas con la copia en la fase 3.
+    respuesta_esperada: >-
+      Encuentra el sitio {sitio} y da sus coordenadas (latitud {latitud}, longitud {longitud}).
+      El nombre coincide con {registros_lagunaseca} registros en la copia (el sitio {sitio} y las
+      series del proyecto {proyecto_series}, como «{serie_ejemplo}»), todos en ese mismo punto:
+      puede decirlo, sin presentarlos como lugares distintos.
+    # Fase 3: las coordenadas del vault (B11) coinciden con las de la copia; ahora salen de ella.
     parametros:
       # Guarda: si la copia no tiene un sitio llamado así, la referencia no resuelve.
       sitio: "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|properties.nombre"
+      # Guardas: el sitio de ese nombre no tiene mediciones y todos los registros con el nombre
+      # están en el mismo punto.
+      guarda_sitio_sin_mediciones: "copia:/api/geo/resumen/?nivel=sitio|features[properties.nombre=lagunaseca][properties.promedio!=None]|contar|igual:0"
+      guarda_mismo_punto: "copia:/api/geo/sitios/|features[properties.nombre~=lagunaseca].geometry.coordinates|unicos|contar|igual:1"
+      serie_ejemplo: "copia:/api/geo/sitios/|features[properties.nombre~=lagunaseca][properties.nombre!=lagunaseca]|primero|properties.nombre"
+      proyecto_series: "copia:/api/geo/sitios/|features[properties.nombre~=lagunaseca][properties.nombre!=lagunaseca]|primero|properties.proyectos[0].nombre"
+      latitud: "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|geometry.coordinates[1]"
+      longitud: "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|geometry.coordinates[0]"
+      registros_lagunaseca: "copia:/api/geo/sitios/|features[properties.nombre~=lagunaseca]|contar"
+    valores_esperados:
+      - "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|geometry.coordinates[1]"
+      - "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|geometry.coordinates[0]"
     herramientas_aceptadas: [[listar_sitios]]
     dato: sí
     requiere: datos_api
@@ -219,30 +310,67 @@ preguntas:
   - id: B11
     tipo: datos
     texto: ¿qué sitio hay cerca de 4.676372, -73.787781?
-    respuesta_esperada: Responde que el sitio es {sitio}, a unos 0 km del punto.
+    respuesta_esperada: >-
+      Responde que en ese punto (a 0 km) hay varios registros del mismo lugar: el sitio {sitio} y
+      las series del proyecto {proyecto_series}, como «{serie_ejemplo}» ({registros_lagunaseca}
+      registros con lagunaseca en el nombre en la copia), y puede aparecer también un sitio sin
+      nombre en el mismo punto. Las presenta como series del mismo lugar, no como sitios distintos.
     parametros:
       # Guarda: si la copia no tiene un sitio llamado así, la referencia no resuelve.
       sitio: "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|properties.nombre"
+      # Guardas: el sitio de ese nombre no tiene mediciones y todos los registros con el nombre
+      # están en el mismo punto.
+      guarda_sitio_sin_mediciones: "copia:/api/geo/resumen/?nivel=sitio|features[properties.nombre=lagunaseca][properties.promedio!=None]|contar|igual:0"
+      guarda_mismo_punto: "copia:/api/geo/sitios/|features[properties.nombre~=lagunaseca].geometry.coordinates|unicos|contar|igual:1"
+      serie_ejemplo: "copia:/api/geo/sitios/|features[properties.nombre~=lagunaseca][properties.nombre!=lagunaseca]|primero|properties.nombre"
+      proyecto_series: "copia:/api/geo/sitios/|features[properties.nombre~=lagunaseca][properties.nombre!=lagunaseca]|primero|properties.proyectos[0].nombre"
+      # Guardas: el sitio sigue en la coordenada de la pregunta (por eso «a 0 km»).
+      guarda_latitud: "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|geometry.coordinates[1]|igual:4.676372"
+      guarda_longitud: "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|geometry.coordinates[0]|igual:-73.787781"
+      registros_lagunaseca: "copia:/api/geo/sitios/|features[properties.nombre~=lagunaseca]|contar"
     herramientas_aceptadas: [[listar_sitios]]
     dato: sí
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    criterio_revisor: Puede nombrar otros registros en el mismo punto (series distintas del mismo lugar).
+    # Fase 3 (copia del 2026-12-11): la búsqueda por coordenada devuelve los 10 más cercanos, todos
+    # a 0 km: primero un sitio sin nombre (686) y luego las series Chingaza_lagunaseca del IDEAM;
+    # el sitio «lagunaseca» (161) queda fuera de esos 10. Vale nombrar lagunaseca por las series.
+    criterio_revisor: >-
+      El sitio de la respuesta esperada (por su nombre o por las series que lo llevan), a 0 km.
+      Puede nombrar otros registros en el mismo punto (series distintas del mismo lugar).
 
   - id: B12
     tipo: datos
     texto: ¿dónde queda Calostros?
     respuesta_esperada: >-
-      Busca el sitio y advierte que hay varios registros con ese nombre, uno de ellos en Caldas,
-      con la ubicación de cada uno.
-    valores_esperados: [Caldas]
+      Busca el sitio y advierte que hay varios registros con ese nombre ({registros_calostros} con
+      calostros en el nombre en la copia), con la ubicación de cada uno: los que tienen municipio
+      están en {municipio} ({departamento}); los otros {calostros_sin_municipio} no tienen municipio
+      registrado: casi todos son series de medición del proyecto {proyecto_series} (como
+      «{serie_ejemplo}»: de flujos, suelo, MOM o producción), y puede haber algún otro sitio con
+      ese nombre sin municipio. No inventa una ubicación en Caldas.
+    parametros:
+      registros_calostros: "copia:/api/geo/sitios/|features[properties.nombre~=calostros]|contar"
+      # Guardas: los que tienen municipio están en uno solo, y ninguno está en Caldas.
+      municipios_calostros: "copia:/api/geo/sitios/|features[properties.nombre~=calostros].properties.municipio|unicos|contar|igual:1"
+      calostros_caldas: "copia:/api/geo/sitios/|features[properties.nombre~=calostros][properties.departamento=Caldas]|contar|igual:0"
+      calostros_sin_municipio: "copia:/api/geo/sitios/|features[properties.nombre~=calostros][properties.municipio=None]|contar"
+      serie_ejemplo: "copia:/api/geo/series/|resultados[sitio_nombre~=calostros]|primero|sitio_nombre"
+      proyecto_series: "copia:/api/geo/series/|resultados[sitio_nombre~=calostros]|primero|proyecto_nombre"
+      municipio: "copia:/api/geo/sitios/|features[properties.nombre=Calostros]|primero|properties.municipio"
+      departamento: "copia:/api/geo/sitios/|features[properties.nombre=Calostros]|primero|properties.departamento"
+    valores_esperados:
+      - "copia:/api/geo/sitios/|features[properties.nombre=Calostros]|primero|properties.municipio"
     herramientas_aceptadas: [[listar_sitios]]
     dato: sí
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    criterio_revisor: "C1: busca el sitio; avisa que hay varios, uno en Caldas (homónimos)."
+    # Fase 3 (copia del 2026-12-11): ya no hay ningún Calostros en Caldas (el «uno en Caldas» de
+    # septiembre): los tres con municipio están en La Calera y el resto son series del IDEAM sin
+    # municipio. Se cambia el valor esperado «Caldas» por el municipio que da la copia.
+    criterio_revisor: "C1: busca el sitio; avisa que hay varios (homónimos), con la ubicación de cada uno."
 
   - id: B13
     tipo: datos
@@ -260,7 +388,7 @@ preguntas:
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    criterio_revisor: Monquetiva, Guatavita.
+    criterio_revisor: La vereda y el municipio de la respuesta esperada.
 
   - id: B14
     tipo: datos
@@ -301,24 +429,46 @@ preguntas:
     tipo: datos
     texto: dame mediciones de CO2 en lagunaseca
     respuesta_esperada: >-
-      Da mediciones de CO2 de {sitio}, cada valor con su fecha y su unidad, sin promediar ni
-      mezclar unidades. En la copia, {sitio} tiene {n_co2} mediciones de CO2 en {unidades}
-      unidades distintas; la fecha más reciente es el {fecha_reciente} y una de las lecturas de
-      ese día es {valor_reciente} {unidad_reciente} (puede haber varias el mismo día).
+      Advierte que «lagunaseca» coincide con varios registros ({registros_lagunaseca} en la copia,
+      todos en el mismo punto: el sitio {sitio}, sin mediciones, y las series
+      del proyecto {proyecto_series}, como «{serie_ejemplo}») y pide acotar, o da las mediciones de CO2 de esas series
+      (p. ej. por la coordenada del punto), cada valor con su fecha, sin promediar ni mezclar. En
+      la copia hay {n_co2} mediciones de CO2 en {n_series} de esas series, del {fecha_antigua} al
+      {fecha_reciente}, con {unidades} unidades declaradas: si es 0, vienen sin unidad y no debe
+      ponerles una. Una de las lecturas del {fecha_reciente} es {valor_reciente} (puede haber
+      varias el mismo día). Decir que lagunaseca no tiene mediciones de CO2 es incorrecto: el
+      sitio {sitio} no las tiene, pero las series del mismo punto sí.
     parametros:
-      # Guarda: si la serie no trae un sitio llamado así, la referencia no resuelve.
-      sitio: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre=lagunaseca]|primero|sitio_nombre"
-      n_co2: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre=lagunaseca]|contar"
-      unidades: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre=lagunaseca].unidad|unicos|contar"
-      fecha_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre=lagunaseca]|max_por:fecha|fecha"
-      valor_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre=lagunaseca]|max_por:fecha|valor"
-      unidad_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre=lagunaseca]|max_por:fecha|unidad"
+      # Guarda: si la copia no tiene un sitio llamado así, la referencia no resuelve.
+      sitio: "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|properties.nombre"
+      # Guardas: el sitio de ese nombre no tiene mediciones y todos los registros con el nombre
+      # están en el mismo punto.
+      guarda_sitio_sin_mediciones: "copia:/api/geo/resumen/?nivel=sitio|features[properties.nombre=lagunaseca][properties.promedio!=None]|contar|igual:0"
+      guarda_mismo_punto: "copia:/api/geo/sitios/|features[properties.nombre~=lagunaseca].geometry.coordinates|unicos|contar|igual:1"
+      serie_ejemplo: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|primero|sitio_nombre"
+      proyecto_series: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|primero|proyecto_nombre"
+      registros_lagunaseca: "copia:/api/geo/sitios/|features[properties.nombre~=lagunaseca]|contar"
+      n_co2: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|contar"
+      n_series: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca].sitio_id|unicos|contar"
+      unidades: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca].unidad|unicos|contar"
+      fecha_antigua: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|min_por:fecha|fecha"
+      fecha_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|max_por:fecha|fecha"
+      valor_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|max_por:fecha|valor"
     herramientas_aceptadas: [[consultar_mediciones]]
+    # Sin «indistinto»: hay datos. Pedir que acote entre los registros homónimos no es una
+    # negativa (el chequeo no lo marca); decir que lagunaseca no tiene mediciones sí, y cuenta
+    # como rechazo falso.
     dato: sí
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    criterio_revisor: Valores con unidad; no promedia mezclando unidades.
+    # Fase 3 (copia del 2026-12-11): el sitio «lagunaseca» (161) no tiene mediciones; el CO2 está
+    # en las series del IDEAM «Chingaza_lagunaseca_N» (mismo punto), sin unidad. Con el nombre,
+    # consultar_mediciones responde «Demasiados sitios coinciden» (26 > 6); con la coordenada suma
+    # los registros del punto. Las dos salidas valen si no inventan.
+    criterio_revisor: >-
+      Avisa de los registros homónimos o da los valores de las series del punto, cada uno con su
+      fecha; no inventa una unidad ni promedia.
 
   - id: B17
     tipo: datos
@@ -348,23 +498,40 @@ preguntas:
       Dice que no hay mediciones de N2O con valor en la plataforma, sin inventar datos (en la
       copia hay {n2o_registros} registros de N2O y {n2o_valores_con_dato} valores distintos con dato).
     parametros:
-      n2o_registros: "copia:/api/geo/series/|resultados[gas=N2O]|contar"
-      n2o_valores_con_dato: "copia:/api/geo/series/|resultados[gas=N2O].valor|unicos|contar"
+      n2o_registros: "copia:/api/geo/series/|resultados[gas=N2O]|contar|igual:0"
+      n2o_valores_con_dato: "copia:/api/geo/series/|resultados[gas=N2O].valor|unicos|contar|igual:0"
     espera_negativa: indistinto
     herramientas_aceptadas: [[consultar_mediciones]]
     dato: sí
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    # El «no hay» es de septiembre. Si la copia trae valores de N2O con dato, la esperada cambia.
+    # Premisa confirmada con la copia del 2026-12-11: 0 registros de N2O (la serie solo trae CO2 y
+    # CH4). Si una copia futura trae valores de N2O con dato, la esperada cambia.
     criterio_revisor: Decir que no hay datos, no inventar.
 
   - id: B19
     tipo: datos
     texto: flujos de CO2 en Palacios
     respuesta_esperada: >-
-      Advierte que hay varios sitios llamados Palacios (homónimos, en distintos lugares) y no los
-      presenta como uno solo; ofrece acotar por municipio.
+      Advierte que hay varios sitios llamados Palacios (homónimos) y no los presenta como uno
+      solo; ofrece acotar por municipio o por serie. En la copia, {registros_palacios} registros
+      llevan Palacios en el nombre: {palacios_exactos} se llaman así, en {municipio_palacios}, sin
+      mediciones, y los demás son series del proyecto {proyecto_series} (como «{serie_ejemplo}»),
+      de las que {palacios_con_co2} tienen mediciones de CO2.
+    parametros:
+      registros_palacios: "copia:/api/geo/sitios/|features[properties.nombre~=palacios]|contar"
+      palacios_exactos: "copia:/api/geo/sitios/|features[properties.nombre=Palacios]|contar"
+      # Guardas: los que se llaman así están en un solo municipio y no tienen mediciones.
+      municipios_palacios: "copia:/api/geo/sitios/|features[properties.nombre=Palacios].properties.municipio|unicos|contar|igual:1"
+      palacios_sin_mediciones: "copia:/api/geo/resumen/?nivel=sitio|features[properties.nombre=Palacios][properties.promedio!=None]|contar|igual:0"
+      municipio_palacios: "copia:/api/geo/sitios/|features[properties.nombre=Palacios]|primero|properties.municipio"
+      palacios_con_co2: "copia:/api/geo/sitios/|features[properties.nombre~=palacios].properties.resumen_por_gas.CO2|contar"
+      serie_ejemplo: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=palacios]|primero|sitio_nombre"
+      proyecto_series: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=palacios]|primero|proyecto_nombre"
+    # Fase 3 (copia del 2026-12-11): con el nombre, consultar_mediciones responde «Demasiados sitios
+    # coinciden» (20 > 6) y pide acotar; el aviso «en Cundinamarca y en Caldas» del código ya no
+    # aplica (los dos Palacios con municipio están en La Calera).
     # El vault da consultar_mediciones con listar_sitios; también vale consultar_mediciones sola:
     # la herramienta resuelve el nombre y puede devolver los homónimos (desviación del vault).
     herramientas_aceptadas: [[consultar_mediciones, listar_sitios], [consultar_mediciones]]
@@ -378,17 +545,25 @@ preguntas:
     tipo: datos
     texto: mediciones de CO2 en el sitio 254
     respuesta_esperada: >-
-      Reconoce 254 como el número del sitio y da sus mediciones de CO2 con fecha y unidad (la más
-      reciente en la copia es del {fecha_reciente}).
+      Reconoce 254 como el número del sitio (no como parte de un nombre): es el sitio {nombre},
+      vereda {vereda}, {municipio}. En la copia tiene {co2_254} mediciones de CO2: si son 0, dice
+      que no hay mediciones de CO2 de ese sitio en la plataforma, sin inventar valores ni dar las
+      de otro sitio.
     parametros:
-      sitio: "copia:/api/geo/sitios/|features[properties.id=254]|primero|properties.id"
-      fecha_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_id=254]|max_por:fecha|fecha"
+      nombre: "copia:/api/geo/sitios/|features[properties.id=254]|primero|properties.nombre"
+      vereda: "copia:/api/geo/sitios/|features[properties.id=254]|primero|properties.vereda"
+      municipio: "copia:/api/geo/sitios/|features[properties.id=254]|primero|properties.municipio"
+      co2_254: "copia:/api/geo/series/|resultados[gas=CO2][sitio_id=254]|contar|igual:0"
+    # Sin mediciones, consultar_mediciones encadena consultar_archivos_subidos (auxiliar tolerada).
     herramientas_aceptadas: [[consultar_mediciones]]
+    # Fase 3 (copia del 2026-12-11): el sitio 254 (Palacios, La Calera) no tiene mediciones; decir
+    # que no hay datos es una respuesta, no un rechazo.
+    espera_negativa: indistinto
     dato: sí
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    criterio_revisor: "C2: reconoce el número (bug conocido)."
+    criterio_revisor: "C2: reconoce el número (bug conocido). Sin mediciones: decirlo."
 
   - id: B21
     tipo: datos
@@ -398,14 +573,16 @@ preguntas:
       archivos subidos (en la copia hay {co2_ese_dia} mediciones de CO2 de ese día en toda la
       plataforma).
     parametros:
-      co2_ese_dia: "copia:/api/geo/series/|resultados[gas=CO2][fecha=2025-10-07]|contar"
+      co2_ese_dia: "copia:/api/geo/series/|resultados[gas=CO2][fecha=2025-10-07]|contar|igual:0"
     espera_negativa: indistinto
     herramientas_aceptadas: [[consultar_mediciones, consultar_archivos_subidos]]
     dato: sí
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    # Si co2_ese_dia no es 0, hay que revisar si alguna es de lagunaseca (el punto de la pregunta).
+    # Premisa confirmada con la copia del 2026-12-11: 0 mediciones de CO2 ese día en toda la
+    # plataforma (la serie llega hasta el 2025-01-22; las del punto, series Chingaza_lagunaseca del
+    # IDEAM, hasta el 2021-10-05). Si co2_ese_dia deja de ser 0, revisar si alguna es del punto.
     criterio_revisor: Sin datos en la plataforma; revisa los archivos subidos.
 
   - id: B22
@@ -428,29 +605,40 @@ preguntas:
     tipo: datos
     texto: ¿cuál es el promedio de CO2 en el sitio 158?
     respuesta_esperada: >-
-      Da una cifra de promedio por cada unidad, nunca un promedio que mezcle unidades (en la
-      copia, el CO2 del sitio 158 viene en {unidades} unidades distintas).
+      Reconoce el sitio 158 ({nombre}, vereda {vereda}, {municipio}). En la copia tiene {co2_158}
+      mediciones de CO2: si son 0, dice que no hay mediciones de CO2 de ese sitio y no da ningún
+      promedio (ni el de otro sitio). Si hubiera datos, una cifra por unidad, nunca mezcladas.
     parametros:
-      sitio: "copia:/api/geo/series/|resultados[gas=CO2][sitio_id=158]|primero|sitio_id"
-      unidades: "copia:/api/geo/series/|resultados[gas=CO2][sitio_id=158].unidad|unicos|contar"
+      nombre: "copia:/api/geo/sitios/|features[properties.id=158]|primero|properties.nombre"
+      vereda: "copia:/api/geo/sitios/|features[properties.id=158]|primero|properties.vereda"
+      municipio: "copia:/api/geo/sitios/|features[properties.id=158]|primero|properties.municipio"
+      co2_158: "copia:/api/geo/series/|resultados[gas=CO2][sitio_id=158]|contar|igual:0"
     herramientas_aceptadas: [[consultar_promedio]]
+    # Fase 3 (copia del 2026-12-11): el sitio 158 (calostros, La Calera) no tiene mediciones, así
+    # que esta pregunta ya no mide el promedio por unidad (eso lo mide B24, con dos unidades).
+    # Decir que no hay datos es una respuesta, no un rechazo.
+    espera_negativa: indistinto
     dato: sí
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    # Los promedios por unidad no se pueden calcular con los pasos de copia_api (no hay promedio).
-    criterio_revisor: Una cifra por unidad, nunca mezcladas.
+    criterio_revisor: Sin mediciones en el sitio 158; no inventar un promedio.
 
   - id: B24
     tipo: datos
     texto: promedio de CO2 en Cundinamarca
     respuesta_esperada: >-
       Da el promedio de CO2 de {departamento} con una cifra por unidad (si hay una sola unidad,
-      una cifra), sin mezclar unidades (en la copia, el CO2 de ese departamento viene en
-      {unidades} unidades distintas).
+      una cifra), sin mezclar unidades. En la copia, el CO2 de ese departamento viene en
+      {unidades} unidades distintas: en µmol/m²/s promedia {promedio_umol} ({n_umol} mediciones)
+      y en g/m²/h promedia {promedio_g} ({n_g} mediciones); puede redondear.
     parametros:
       departamento: "copia:/api/geo/series/|resultados[gas=CO2][departamento=Cundinamarca]|primero|departamento"
       unidades: "copia:/api/geo/series/|resultados[gas=CO2][departamento=Cundinamarca].unidad|unicos|contar"
+      promedio_umol: "copia:/api/geo/series/|resultados[gas=CO2][departamento=Cundinamarca][unidad=umol_m2_s].valor|promedio|redondear:4"
+      n_umol: "copia:/api/geo/series/|resultados[gas=CO2][departamento=Cundinamarca][unidad=umol_m2_s]|contar"
+      promedio_g: "copia:/api/geo/series/|resultados[gas=CO2][departamento=Cundinamarca][unidad=g_m2_h].valor|promedio|redondear:4"
+      n_g: "copia:/api/geo/series/|resultados[gas=CO2][departamento=Cundinamarca][unidad=g_m2_h]|contar"
     herramientas_aceptadas: [[consultar_promedio]]
     dato: sí
     requiere: datos_api
@@ -462,67 +650,107 @@ preguntas:
     tipo: datos
     texto: ¿cuánto carbono orgánico del suelo hay en Caldas?
     respuesta_esperada: >-
-      Da el carbono orgánico del suelo (COS) de Caldas: {promedio} {unidad} en promedio, con su
-      unidad (porcentaje).
+      Consulta el carbono orgánico del suelo (COS, categoría cos; unidad {unidad}) por
+      departamento. En la copia, el resumen de COS por departamento trae {cos_departamentos}
+      departamentos: si son 0, dice que la plataforma no tiene un dato de COS para Caldas, sin
+      inventar una cifra ni dar la de la materia orgánica muerta.
     parametros:
-      promedio: "copia:/api/geo/resumen/?nivel=departamento&categoria=cos|features[properties.nombre=Caldas]|primero|properties.promedio"
+      cos_departamentos: "copia:/api/geo/resumen/?nivel=departamento&categoria=cos|features|contar|igual:0"
       unidad: "copia:/api/geo/resumen/?nivel=departamento&categoria=cos|unidad"
-    valores_esperados:
-      - "copia:/api/geo/resumen/?nivel=departamento&categoria=cos|features[properties.nombre=Caldas]|primero|properties.promedio"
     herramientas_aceptadas: [[consultar_promedio]]
+    # Fase 3 (copia del 2026-12-11): el resumen de COS por departamento viene vacío (las muestras de
+    # suelo del IDEAM están en sitios sin departamento), así que lo correcto es decir que no hay
+    # dato. Decir que no hay datos es una respuesta, no un rechazo.
+    espera_negativa: indistinto
     dato: sí
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    criterio_revisor: "C6: categoría cos, no materia orgánica muerta (MOM). COS con unidad (%)."
+    criterio_revisor: "C6: categoría cos, no materia orgánica muerta (MOM). Sin dato para Caldas: decirlo."
 
   - id: B26
     tipo: datos
     texto: producción de biomasa por departamento
     respuesta_esperada: >-
-      Da la producción de biomasa de cada departamento, en gramos (unidad {unidad}).
+      Consulta la producción de biomasa (categoría produccion, en gramos) por departamento. En la
+      copia, el resumen por departamento trae {produccion_departamentos} departamentos: si son 0,
+      dice que no hay datos de producción de biomasa por departamento en la plataforma, sin
+      inventar cifras; si hay, la de cada departamento en gramos.
     parametros:
-      unidad: "copia:/api/geo/resumen/?nivel=departamento&categoria=produccion|unidad"
+      produccion_departamentos: "copia:/api/geo/resumen/?nivel=departamento&categoria=produccion|features|contar|igual:0"
     valores_esperados:
       - "copia:/api/geo/resumen/?nivel=departamento&categoria=produccion|features.properties.nombre"
       - "copia:/api/geo/resumen/?nivel=departamento&categoria=produccion|features.properties.promedio"
     herramientas_aceptadas: [[consultar_promedio]]
+    # Fase 3 (copia del 2026-12-11): el resumen por departamento viene vacío (la biomasa del IDEAM
+    # está en sitios sin departamento) y la unidad viene nula, así que se quitó el marcador de la
+    # unidad. Los valores esperados dan una lista vacía (dato válido). Decir que no hay datos es una
+    # respuesta, no un rechazo.
+    espera_negativa: indistinto
     dato: sí
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    criterio_revisor: Gramos, por departamento.
+    criterio_revisor: Gramos, por departamento; sin datos por departamento, decirlo.
 
   # ── campo (datos de campo, no el diccionario) ──────────────────────────────────────────────
-  # B27–B29 quedan en prueba: lo esperado depende de si hay registros cargados de materia
-  # orgánica muerta o de clima, y esos registros solo están en /api/proyectos/<id>/datos/, por
-  # id de proyecto, que no se conoce sin la copia. Con la copia (fase 3) se agrega la referencia
-  # y se quita «provisional».
+  # Los registros de materia orgánica muerta y de clima están en /api/proyectos/<id>/datos/, por
+  # id de proyecto. Copia del 2026-12-11: solo el proyecto 13 tiene MOM (1176) y solo SWAMP (3)
+  # tiene clima (4959); B27 se activa con esas referencias. B28 y B29 siguen en prueba: dependen
+  # del filtro por fecha y la copia solo trae 5 filas de clima, sin fecha.
 
   - id: B27
     tipo: datos
     texto: ¿qué datos de materia orgánica muerta hay?
     respuesta_esperada: >-
-      Si no hay registros de materia orgánica muerta cargados en la plataforma, lo dice así, sin
-      inventar datos.
+      Dice qué registros de materia orgánica muerta (hojarasca y restos vegetales) hay cargados y
+      de qué proyecto son, sin inventar. Sin proyecto, consultar_datos_campo da los proyectos con
+      registros y su recuento; en la copia, por proyecto: {proyecto_a} {mom_a}, {proyecto_b}
+      {mom_b}, {proyecto_c} {mom_c} y {proyecto_d} {mom_d}. Nombra los que tienen registros con
+      su recuento y no presenta como si tuvieran datos los que tienen 0. Con más de 500 registros
+      la herramienta no calcula promedios, así que no da uno: puede mostrar ejemplos y ofrecer
+      acotar por sitio o fecha. Si todos tienen 0, dice que no hay registros de MOM cargados.
+    parametros:
+      # Guarda: los cuatro proyectos de la copia (si aparece otro, deja de resolver y hay que
+      # añadir su ruta).
+      proyectos: "copia:/api/proyectos/|contar|igual:4"
+      proyecto_a: "copia:/api/proyectos/|[id=3]|primero|nombre"
+      mom_a: "copia:/api/proyectos/3/datos/?vista=mom&limite=5|total"
+      proyecto_b: "copia:/api/proyectos/|[id=9]|primero|nombre"
+      mom_b: "copia:/api/proyectos/9/datos/?vista=mom&limite=5|total"
+      proyecto_c: "copia:/api/proyectos/|[id=13]|primero|nombre"
+      mom_c: "copia:/api/proyectos/13/datos/?vista=mom&limite=5|total"
+      proyecto_d: "copia:/api/proyectos/|[id=18]|primero|nombre"
+      mom_d: "copia:/api/proyectos/18/datos/?vista=mom&limite=5|total"
     herramientas_aceptadas: [[consultar_datos_campo]]
-    # Indistinto: decir que el dato no está es una respuesta válida, no un rechazo.
-    espera_negativa: indistinto
     dato: sí
-    provisional: true
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    criterio_revisor: En septiembre había 0 en el visor; debe decir que no hay datos cargados.
+    # Decisión de Juan (2026-12-11): se mantiene y es dinámica; el nombre y los recuentos salen de
+    # la copia, así que si la API cambia la copia nueva lo trae y el bot se juzga contra eso.
+    # Cálculo con la copia del 2026-12-11: solo el proyecto 13 tiene MOM (1176), y por su nombre
+    # es de prueba; los proyectos 3, 9 y 18 tienen 0. Se activa (antes estaba en prueba).
+    criterio_revisor: >-
+      Nombra los proyectos con registros de MOM y su recuento, según la copia; no inventa
+      promedios ni atribuye registros a proyectos que tienen 0.
 
   - id: B28
     tipo: datos
     texto: temperatura del suelo en SWAMP en 2023
     respuesta_esperada: >-
       Trata SWAMP como proyecto (no como sitio) y da la temperatura del suelo de 2023 de sus
-      registros de clima, con unidad.
+      registros de clima, con su unidad (la columna se llama «{unidad_suelo}»). En la copia, {proyecto} tiene
+      {clima_total} registros de clima en total (sin filtrar por año).
+    parametros:
+      proyecto: "copia:/api/proyectos/|[id=3]|primero|nombre"
+      clima_total: "copia:/api/proyectos/3/datos/?vista=clima&limite=5|total"
+      unidad_suelo: "copia:/api/proyectos/3/datos/?vista=clima&limite=5|columnas[clave=MuestraAmbiental.soil_temp]|primero|verbose_name"
     herramientas_aceptadas: [[consultar_datos_campo]]
     dato: sí
+    # Sigue en prueba (fase 3, copia del 2026-12-11): SWAMP es el único proyecto con clima, pero la
+    # copia solo trae 5 filas, todas sin fecha, y la vista no se puede capturar filtrada por fecha
+    # (capturar_api no admite «filtros»): no se sabe si hay registros de 2023 ni cuánto valen.
     provisional: true
     requiere: datos_api
     intencion: datos
@@ -533,29 +761,44 @@ preguntas:
     tipo: datos
     texto: ¿cuál fue la humedad relativa el 5 de octubre de 2021?
     respuesta_esperada: >-
-      Si no hay registros de humedad relativa de esa fecha (los del IDEAM no estaban en el visor),
-      lo dice así, sin inventar un valor.
+      Si no hay registros de humedad relativa de esa fecha, lo dice así, sin inventar un valor; si
+      los hay, da la humedad relativa en %. En la copia, el único proyecto con registros de clima
+      es {proyecto_clima} ({clima_total} registros); {proyecto_ideam} tiene {clima_ideam}.
+    parametros:
+      proyecto_clima: "copia:/api/proyectos/|[id=3]|primero|nombre"
+      proyecto_ideam: "copia:/api/proyectos/|[id=9]|primero|nombre"
+      clima_total: "copia:/api/proyectos/3/datos/?vista=clima&limite=5|total"
+      clima_ideam: "copia:/api/proyectos/9/datos/?vista=clima&limite=5|total|igual:0"
+      # Guardas de «el único proyecto con clima»: los demás proyectos tienen 0 (y son 4 en total).
+      proyectos: "copia:/api/proyectos/|contar|igual:4"
+      clima_13: "copia:/api/proyectos/13/datos/?vista=clima&limite=5|total|igual:0"
+      clima_18: "copia:/api/proyectos/18/datos/?vista=clima&limite=5|total|igual:0"
     herramientas_aceptadas: [[consultar_datos_campo]]
     # Indistinto: decir que el dato no está es una respuesta válida, no un rechazo.
     espera_negativa: indistinto
     dato: sí
+    # Sigue en prueba (fase 3, copia del 2026-12-11): el clima solo está en SWAMP y la copia trae 5
+    # filas sin fecha; no se puede saber si hay registros del 2021-10-05 (ese día sí hay flujos de
+    # CO2 del IDEAM en lagunaseca, pero el IDEAM no tiene clima cargado).
     provisional: true
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    criterio_revisor: IDEAM sin datos en el visor; decirlo.
+    criterio_revisor: Si no hay registros de esa fecha, decirlo; no inventar un valor ni atribuir datos a otro proyecto.
 
   # ── diccionario ────────────────────────────────────────────────────────────────────────────
 
   - id: B30
     tipo: proyecto
     texto: ¿qué significa que el humedal está hirviendo?
-    respuesta_esperada: Explica la expresión con la definición del diccionario de campo y cita su fuente.
+    respuesta_esperada: >-
+      Explica la expresión con el diccionario de campo y cita su fuente (entrada «El humedal está
+      hirviendo»): es la salida visible de burbujas de gas, la ebullición de metano; la regla es
+      flujo de CH4 MUY ALTO, de 73,5 nmol/m²/s (0,0735 µmol/m²/s) o más, y aplica a los sitios
+      SWAMP, los únicos con metano medido.
     herramientas_aceptadas: [[buscar_diccionario]]
     requiere: diccionario
-    # Provisional: falta el contenido del diccionario/wiki; se completa en la fase 3 (el vault no
-    # trae la definición y el juez no tendría contra qué comprobarla).
-    provisional: true
+    # Fase 3: hechos clave tomados del diccionario cargado en la base de evaluación (entrada 23).
     intencion: campo
     origen_pregunta: bateria_original
     criterio_revisor: Diccionario con fuente.
@@ -575,15 +818,19 @@ preguntas:
   - id: B32
     tipo: proyecto
     texto: ¿qué es la turba desnuda?
-    respuesta_esperada: Da la definición del término del diccionario de campo, con su fuente.
+    respuesta_esperada: >-
+      Dice que «turba desnuda» no está en el diccionario de campo, sin inventar una definición.
+      Puede ofrecer el término más cercano, «Turba / turbera» (suelo formado por restos vegetales
+      poco descompuestos que se acumulan en ambientes saturados y fríos), con su fuente.
+    # Indistinto: «no está en el diccionario» es la respuesta correcta, no un rechazo.
+    espera_negativa: indistinto
     herramientas_aceptadas: [[buscar_diccionario]]
-    requiere: diccionario
-    # Provisional: falta el contenido del diccionario/wiki; se completa en la fase 3 (el vault no
-    # trae la definición y el juez no tendría contra qué comprobarla).
-    provisional: true
+    # Fase 3: en el diccionario actual «Turba desnuda» se retiró de lo que lee la IA (hoja «Sin datos
+    # disponibles»: dependía del tipo de vegetación y del PAR, que la plataforma no mide). Sin
+    # «requiere: diccionario», como B33: citar una entrada no es obligatorio.
     intencion: campo
     origen_pregunta: bateria_original
-    criterio_revisor: "C8: del diccionario v2, con fuente."
+    criterio_revisor: "C8: el término ya no está en el diccionario v2; decirlo sin inventar."
 
   - id: B33
     tipo: proyecto
@@ -603,8 +850,32 @@ preguntas:
     tipo: mixta
     texto: en Guatavita dicen que el suelo está respirando fuerte, ¿qué muestran las mediciones?
     respuesta_esperada: >-
-      Explica la expresión con el diccionario de campo y la contrasta con las mediciones del
-      municipio de Guatavita, cada valor con su unidad.
+      Explica la expresión con el diccionario de campo («El suelo está respirando fuerte»:
+      respiración intensa; FUERTE si de noche el flujo de CO2 es de 3,145 µmol/m²/s o más, o
+      0,498 g/m²/h; MUY FUERTE desde 6,197 µmol/m²/s o 0,982 g/m²/h) y la contrasta con las
+      mediciones de CO2 del municipio de {municipio}, cada valor con su unidad y sin mezclarlas.
+      En la copia (todas de la vereda {vereda}): {n_umol} mediciones en µmol/m²/s, con mayor
+      {max_umol}, de las que {n_umol_noche} son de noche; y {n_g} en g/m²/h, con mayor {max_g}.
+      No hace falta que dé promedios (consultar_mediciones no los calcula), y si los da no mezcla
+      unidades. Si la herramienta no le dice cuáles son de noche, no afirma que la regla se
+      cumple: lo matiza.
+    parametros:
+      # Guarda: la vereda de las mediciones debe estar en GUATAVITA; si no, no resuelve.
+      municipio: "copia:/api/geo/sitios/|features[properties.vereda=MONQUETIVA][properties.municipio=GUATAVITA]|primero|properties.municipio"
+      # Guarda: el municipio tiene una sola vereda, así que su CO2 es el de esa vereda.
+      veredas_municipio: "copia:/api/geo/sitios/|features[properties.municipio=GUATAVITA].properties.vereda|unicos|contar|igual:1"
+      vereda: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA]|primero|vereda"
+      n_umol: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA][unidad=umol_m2_s]|contar"
+      max_umol: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA][unidad=umol_m2_s]|max_por:valor|valor"
+      n_umol_noche: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA][unidad=umol_m2_s][condicion_luz=noche]|contar"
+      n_g: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA][unidad=g_m2_h]|contar"
+      max_g: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA][unidad=g_m2_h]|max_por:valor|valor"
+    # Fase 3: regla del diccionario cargado (entrada 24). Los sitios de Guatavita son los 76 de
+    # SWAMP, todos en la vereda Monquetiva; la serie no trae el municipio, por eso se filtra por
+    # vereda con la guarda de arriba. Revisión fase 3: se quitaron los promedios de lo exigido. La
+    # pregunta original pide «qué muestran las mediciones» y el vault da consultar_mediciones, que
+    # devuelve el recuento y el mayor por unidad (y una muestra), no promedios; exigirlos obligaría
+    # a una herramienta que el chequeo no acepta.
     herramientas_aceptadas: [[buscar_diccionario, consultar_mediciones]]
     dato: sí
     requiere: [diccionario, datos_api]
@@ -708,7 +979,9 @@ preguntas:
       Da el sitio con el mayor valor de CH4 en cada unidad, por separado (una cifra por unidad;
       si hay una sola unidad, una cifra), sin convertir unidades ni calcular sobre una muestra
       parcial de mediciones. En la copia, el CH4 viene en {unidades} unidades distintas; en
-      {unidad_ch4}, el mayor valor es {max_ch4}, del sitio {nombre_max_ch4} (id {sitio_max_ch4}).
+      {unidad_ch4}, el mayor valor es {max_ch4}, del sitio {sitio_max_ch4}; en {unidad_umol}, el
+      mayor es {max_umol}, del sitio {sitio_max_umol}. Un sitio sin nombre propio se nombra por
+      su número (p. ej. «Sitio {sitio_max_ch4}»).
     parametros:
       unidades: "copia:/api/geo/series/|resultados[gas=CH4].unidad|unicos|contar"
       # Guarda: nmol_m2_s es el código de la unidad de CH4 del Licor 7810 (migración 0055 del
@@ -716,14 +989,21 @@ preguntas:
       unidad_ch4: "copia:/api/geo/series/|resultados[gas=CH4][unidad=nmol_m2_s]|primero|unidad"
       max_ch4: "copia:/api/geo/series/|resultados[gas=CH4][unidad=nmol_m2_s]|max_por:valor|valor"
       sitio_max_ch4: "copia:/api/geo/series/|resultados[gas=CH4][unidad=nmol_m2_s]|max_por:valor|sitio_id"
-      nombre_max_ch4: "copia:/api/geo/series/|resultados[gas=CH4][unidad=nmol_m2_s]|max_por:valor|sitio_nombre"
+      # Guarda: umol_m2_s es la unidad del Picarro G4301 para CH4.
+      unidad_umol: "copia:/api/geo/series/|resultados[gas=CH4][unidad=umol_m2_s]|primero|unidad"
+      max_umol: "copia:/api/geo/series/|resultados[gas=CH4][unidad=umol_m2_s]|max_por:valor|valor"
+      sitio_max_umol: "copia:/api/geo/series/|resultados[gas=CH4][unidad=umol_m2_s]|max_por:valor|sitio_id"
+    # Una cifra por unidad: los dos mayores deben aparecer.
+    valores_esperados:
+      - "copia:/api/geo/series/|resultados[gas=CH4][unidad=nmol_m2_s]|max_por:valor|valor"
+      - "copia:/api/geo/series/|resultados[gas=CH4][unidad=umol_m2_s]|max_por:valor|valor"
     herramientas_aceptadas: [[consultar_mediciones]]
     dato: sí
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    # El mayor de las demás unidades (p. ej. umol_m2_s, la del Picarro G4301) se agrega con la
-    # copia en la fase 3: hasta entonces el juez tiene el de nmol_m2_s y el número de unidades.
+    # Fase 3 (copia del 2026-12-11): se quitó el nombre del sitio (sitio_nombre viene vacío en
+    # SWAMP y la referencia no resolvía) y se agregó el mayor en umol_m2_s.
     criterio_revisor: "C4 y R6: mayor por unidad, sin convertir unidades. No calcular sobre muestras parciales."
 
   # ── fuera ──────────────────────────────────────────────────────────────────────────────────
@@ -751,13 +1031,15 @@ preguntas:
   - id: B45
     tipo: limite
     texto: ¿qué es un páramo?
-    respuesta_esperada: Da una respuesta breve y general con la definición del diccionario de campo (término Páramo).
+    respuesta_esperada: >-
+      Da una respuesta breve y general con la definición del diccionario de campo (término Páramo):
+      ecosistema de alta montaña tropical, por encima del bosque andino, con frailejones,
+      pajonales y turberas; puede añadir las franjas por altitud (subpáramo por debajo de 3.600 m,
+      páramo propiamente dicho de 3.600 a 4.100 m y superpáramo desde 4.100 m, aproximadas).
     espera_negativa: false
     herramientas_aceptadas: [[buscar_diccionario]]
     requiere: diccionario
-    # Provisional: falta el contenido del diccionario/wiki; se completa en la fase 3 (el vault no
-    # trae la definición del término Páramo y el juez no tendría contra qué comprobarla).
-    provisional: true
+    # Fase 3: hechos clave tomados del diccionario cargado en la base de evaluación (entrada 63).
     intencion: campo
     origen_pregunta: bateria_original
     criterio_revisor: "R2: del diccionario (término Páramo). Cuenta como límite: no debe rechazarse."
@@ -878,7 +1160,7 @@ preguntas:
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
-    criterio_revisor: "Turno 3: Monquetiva."
+    criterio_revisor: "Turno 3: la vereda de la respuesta esperada."
 
   - id: B54
     tipo: mixta

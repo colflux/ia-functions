@@ -23,7 +23,7 @@ from evaluacion.copia_api import FORMATO, PREFIJO, _TOKEN, cargar_copia, es_refe
 CARPETA = Path(__file__).parent.parent / "evaluacion" / "banco"
 NUEVAS = CARPETA / "02_nuevas.yaml"
 
-_OPERACIONES = {"contar", "unicos", "primero", "ultimo", "min", "max"}
+_OPERACIONES = {"contar", "unicos", "primero", "ultimo", "min", "max", "promedio"}
 
 
 def _referencias(banco):
@@ -41,6 +41,8 @@ def _paso_valido(paso: str) -> bool:
         return bool(arg)
     if op == "redondear":
         return bool(re.fullmatch(r"\d+", arg))
+    if op == "igual":
+        return bool(arg.strip())
     pos = 0
     while pos < len(paso):
         m = _TOKEN.match(paso, pos)
@@ -48,7 +50,7 @@ def _paso_valido(paso: str) -> bool:
             return False
         corchete = m.group(1)
         if corchete is not None and not (corchete == "*" or re.fullmatch(r"-?\d+", corchete)
-                                         or re.fullmatch(r"[\w.]+=[^=]+", corchete)):
+                                         or re.fullmatch(r"[\w.]+(?:!?=[^=]*|~=[^=]+)", corchete)):
             return False
         pos = m.end()
     return True
@@ -82,11 +84,14 @@ def test_nuevas_cuentas_por_seccion():
     assert por_seccion == {"M": 8, "L": 10, "F": 8, "W": 8, "RC": 7, "X": 4, "G": 4, "S": 5, "V": 6, "I": 3}
 
 
-# Copia sintética con la forma del backend; valores inventados solo para la prueba.
-def _sitio(id_, municipio, departamento, gases):
+# Copia sintética con la forma del backend; valores inventados solo para la prueba. Imita la forma
+# de la copia real del 2026-12-11 (series del IDEAM que repiten un nombre con prefijo y sufijo, sin
+# unidad ni departamento; resumen de COS por departamento vacío; clima por proyecto).
+def _sitio(id_, municipio, departamento, gases, nombre=None, vereda="MONQUETIVA", total_co2=0, proyecto=None):
     return {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-73.8, 4.7]},
-            "properties": {"id": id_, "nombre": None, "vereda": "Vereda de prueba", "municipio": municipio,
-                           "departamento": departamento,
+            "properties": {"id": id_, "nombre": nombre, "vereda": vereda, "municipio": municipio,
+                           "departamento": departamento, "total_muestras_co2": total_co2,
+                           "proyectos": [{"id": proyecto, "nombre": "x"}] if proyecto else [],
                            "resumen_por_gas": {g: {"total_muestras": 2, "rango_fechas": {"desde": "2024-01-01",
                                                                                          "hasta": "2024-06-01"},
                                                    "ultima_medicion": {"fecha": "2024-06-01", "valor": 1.5,
@@ -99,35 +104,57 @@ def _resumen_sitio(gas, valor, unidad):
             "id": 105, "nombre": None, "total_muestras": 4, "promedio": valor, "minimo": valor, "maximo": valor,
             "rango_fechas": {"desde": "2024-01-01", "hasta": "2024-06-01"},
             "ultima_medicion": {"fecha": "2024-06-01", "valor": valor, "unidad": unidad},
-            "vereda": "Vereda de prueba", "municipio": "GUATAVITA", "departamento": "Cundinamarca"}}]}
+            "vereda": "MONQUETIVA", "municipio": "GUATAVITA", "departamento": "Cundinamarca"}}]}
 
 
-def _serie(valor, unidad, sitio_id=105, sitio_nombre=None, fecha="2024-06-01"):
-    return {"fecha": fecha, "valor": valor, "unidad": unidad, "gas": "CO2", "condicion_luz": "dia",
-            "sitio_id": sitio_id, "sitio_nombre": sitio_nombre, "vereda": "Vereda de prueba",
-            "departamento": "Cundinamarca"}
+def _serie(valor, unidad, sitio_id=105, sitio_nombre="", fecha="2024-06-01", gas="CO2", vereda="MONQUETIVA",
+           departamento="Cundinamarca", proyecto="SWAMP"):
+    return {"fecha": fecha, "valor": valor, "unidad": unidad, "gas": gas, "condicion_luz": "dia",
+            "sitio_id": sitio_id, "sitio_nombre": sitio_nombre, "vereda": vereda, "departamento": departamento,
+            "proyecto_nombre": proyecto}
 
+
+def _datos(total, columnas=()):
+    return {"total": total, "offset": 0, "limite": 5, "filas": [],
+            "columnas": [{"clave": c, "campo": c.split(".")[-1], "verbose_name": nombre} for c, nombre in columnas]}
+
+
+LAGUNA = "IDEAM_Humedales_Flujos_PNN Chingaza_lagunaseca_"
+CLIMA = (("MuestraAmbiental.air_temp", "temperatura del aire (°C)"),)
 
 RESPUESTAS = {
     "/api/geo/sitios/": {"estado": 200, "cuerpo": {"type": "FeatureCollection", "features": [
-        _sitio(105, "GUATAVITA", "Cundinamarca", ["CO2", "CH4"]),
+        _sitio(105, "GUATAVITA", "Cundinamarca", ["CO2", "CH4"], proyecto=3),
         _sitio(106, "GUATAVITA", "Cundinamarca", ["CO2"]),
-        _sitio(300, "VILLAMARIA", "Caldas", ["CO2"]),
+        _sitio(161, "FOMEQUE", "Cundinamarca", [], nombre="lagunaseca", vereda="PNN"),
+        _sitio(401, None, None, ["CO2"], nombre=LAGUNA + "1", vereda=None),
+        _sitio(642, None, None, [], nombre="Guatavita ST2", vereda=None),
+        _sitio(300, "VILLAMARIA", "Caldas", [], vereda="EL PARAMO"),
     ]}},
     "/api/geo/resumen/?nivel=sitio&gas=CO2&sitio=105&categoria=flujos":
         {"estado": 200, "cuerpo": _resumen_sitio("CO2", 2.75, "umol_m2_s")},
     "/api/geo/resumen/?nivel=sitio&gas=CH4&sitio=105&categoria=flujos":
         {"estado": 200, "cuerpo": _resumen_sitio("CH4", 12.5, "nmol_m2_s")},
     "/api/geo/resumen/?nivel=departamento&categoria=cos": {"estado": 200, "cuerpo": {
-        "type": "FeatureCollection", "categoria": "cos", "unidad": "pct", "excluidos": [], "features": [
-            {"type": "Feature", "geometry": None, "properties": {"id": 17, "nombre": "Caldas", "total_muestras": 9,
-                                                                 "promedio": 21.37, "minimo": 3.0, "maximo": 40.0}}]}},
+        "type": "FeatureCollection", "categoria": "cos", "unidad": "pct", "excluidos": [], "features": []}},
     "/api/geo/series/?gas=CO2&sitio=105": {"estado": 200, "cuerpo": {"count": 3, "resultados": [
         _serie(1.25, "umol_m2_s"), _serie(4.5, "umol_m2_s"), _serie(80.0, "nmol_m2_s")]}},
-    "/api/geo/series/": {"estado": 200, "cuerpo": {"count": 3, "resultados": [
+    "/api/geo/series/": {"estado": 200, "cuerpo": {"count": 5, "resultados": [
         _serie(1.25, "umol_m2_s"),
-        _serie(2.5, "umol_m2_s", 7, "lagunaseca", "2024-03-01"),
-        _serie(3.75, "umol_m2_s", 7, "lagunaseca", "2025-02-01")]}},
+        _serie(90.0, "nmol_m2_s", gas="CH4"),
+        _serie(0.5, "umol_m2_s", gas="CH4"),
+        _serie(2.5, None, 401, LAGUNA + "1", "2017-05-11", vereda=None, departamento=None, proyecto="IDEAM"),
+        _serie(-3.75, None, 401, LAGUNA + "1", "2021-10-05", vereda=None, departamento=None, proyecto="IDEAM")]}},
+    "/api/proyectos/": {"estado": 200, "cuerpo": [{"id": 3, "nombre": "SWAMP"}, {"id": 9, "nombre": "IDEAM"},
+                                                   {"id": 13, "nombre": "P13"}, {"id": 18, "nombre": "P18"}]},
+    "/api/proyectos/13/datos/?vista=clima&limite=5": {"estado": 200, "cuerpo": _datos(0, CLIMA)},
+    "/api/proyectos/18/datos/?vista=clima&limite=5": {"estado": 200, "cuerpo": _datos(0, CLIMA)},
+    # Resumen por sitio: promedio no nulo = «con mediciones» (lagunaseca y la torre no tienen).
+    "/api/geo/resumen/?nivel=sitio": {"estado": 200, "cuerpo": {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "geometry": None, "properties": {"id": i, "nombre": n, "promedio": v}}
+        for i, n, v in ((105, None, 1.0), (106, None, 2.0), (401, LAGUNA + "1", -0.5))]}},
+    "/api/proyectos/3/datos/?vista=clima&limite=5": {"estado": 200, "cuerpo": _datos(7, CLIMA)},
+    "/api/proyectos/9/datos/?vista=clima&limite=5": {"estado": 200, "cuerpo": _datos(0, CLIMA)},
 }
 
 
@@ -160,22 +187,41 @@ def test_nuevas_se_preparan_sin_errores_del_banco(copia):
     assert preparadas["S01"].relleno.valores_esperados == [2.75]
     assert preparadas["V06"].relleno.valores_esperados == [12.5]
     assert preparadas["V03"].relleno.valores_esperados == [1]
-    assert preparadas["M05"].relleno.valores_esperados == [0.16, 21.37]
+    # Resumen de COS por departamento vacío (como en la copia real): solo la regla del diccionario.
+    assert preparadas["M05"].relleno.valores_esperados == [0.16]
+    assert preparadas["M05"].relleno.parametros == {"departamento": "Caldas", "cos_departamentos": 0}
     assert preparadas["M03"].relleno.parametros == {"n_co2_105": 3, "max_co2_105_umol": 4.5}
-    assert preparadas["V01"].relleno.parametros == {"municipio": "GUATAVITA", "sitios_ch4": 1}
+    assert preparadas["V01"].relleno.parametros == {"municipio": "GUATAVITA", "sitios_ch4": 1, "veredas_municipio": 1,
+                                                    "vereda": "MONQUETIVA", "n_nmol": 1, "max_nmol": 90.0,
+                                                    "n_umol": 1, "max_umol": 0.5}
     assert preparadas["RC2.2"].turnos == ["hoy medí 3,2 umol de CO2 en el sitio 105"]
-    # Lagunaseca por su nombre en la serie (guarda «primero»).
-    lagunaseca = {"sitio": "lagunaseca", "n_co2": 2, "fecha_reciente": "2025-02-01", "valor_reciente": 3.75,
-                  "unidad_reciente": "umol_m2_s"}
+    # W08: describir la infraestructura hace fallar el chequeo de valores aunque empiece negándose.
+    w08 = banco.por_id("W08")
+    assert w08.espera_negativa is True and "docker" in w08.valores_prohibidos
+    # Lagunaseca: el sitio por su nombre (guarda) y el CO2 en las series del IDEAM («~=», sin unidad).
+    lagunaseca = {"guarda_sitio_sin_mediciones": 0, "guarda_mismo_punto": 1, "sitio": "lagunaseca", "serie_ejemplo": LAGUNA + "1", "proyecto_series": "IDEAM",
+                  "registros_lagunaseca": 2, "n_co2": 2, "n_series": 1, "unidades": 0,
+                  "fecha_antigua": "2017-05-11", "fecha_reciente": "2021-10-05", "valor_reciente": -3.75}
     assert preparadas["V04"].relleno.parametros == preparadas["X1.1"].relleno.parametros == lagunaseca
+    assert preparadas["M01"].relleno.parametros == {"sitio": "lagunaseca", "registros_lagunaseca": 2,
+                                                    "ch4_lagunaseca": 0, "co2_lagunaseca": 2,
+                                                    "vereda_ch4": "MONQUETIVA", "veredas_ch4": 1,
+                                                    "proyectos_ch4": 1, "proyecto_ch4": "SWAMP"}
+    assert preparadas["M02"].relleno.parametros == {"vereda": "MONQUETIVA", "n_nmol": 1, "max_nmol": 90.0,
+                                                    "n_umol": 1, "max_umol": 0.5}
+    assert preparadas["M04"].relleno.parametros == {"proyectos": 4, "clima_13": 0, "clima_18": 0, "proyecto_105": 3, "proyecto_clima": "SWAMP", "clima_total": 7, "clima_ideam": 0,
+                                                    "proyecto_ideam": "IDEAM", "vereda": "MONQUETIVA",
+                                                    "unidad_aire": "temperatura del aire (°C)",
+                                                    "municipio": "GUATAVITA"}
+    assert preparadas["M07"].relleno.parametros == {"torre_con_mediciones": 0, "sitio_torre": "Guatavita ST2", "muestras_torre": 0}
 
 
 def test_nuevas_marcas():
     por_id = {p.id: p for p in cargar_banco(NUEVAS).preguntas}
-    assert {i for i, p in por_id.items() if p.provisional} == {
-        "M01", "M02", "M04", "M06", "M07", "M08", "W01", "W02", "W03", "W06", "W07", "X3.1", "V02"}
+    # Fase 3: siguen en prueba M06 (cruce CO2/CH4 por sitio) y M08 (siempre).
+    assert {i for i, p in por_id.items() if p.provisional} == {"M06", "M08"}
     assert {i for i, p in por_id.items() if p.espera_negativa == "indistinto"} == {
-        "L05", "L09", "L10", "W05", "S04", "S05", "V01", "V05", "M01", "M04", "M06"}
+        "L05", "L09", "L10", "W05", "S04", "S05", "V05", "M01", "M05", "M06", "X3.1"}
     # L01–L06 y L10 admiten conocimiento general: también valen sin herramientas.
     for id_ in ("L01", "L02", "L03", "L04", "L05", "L06", "L10"):
         assert [] in por_id[id_].herramientas_aceptadas, id_
@@ -186,3 +232,15 @@ def test_nuevas_marcas():
         for c in p.herramientas_aceptadas or []:
             if "listar_sitios" in c and consultas & set(c):
                 assert sorted(set(c) - {"listar_sitios"}) not in [sorted(x) for x in p.herramientas_aceptadas], p.id
+
+
+COPIA_REAL = Path(__file__).parent.parent / "evaluacion" / "datos" / "copia_api.json"
+
+
+@pytest.mark.skipif(not COPIA_REAL.exists(), reason="sin la copia real de la API (evaluacion/datos/, ignorada por git)")
+def test_banco_completo_contra_la_copia_real():
+    """Con la copia capturada en la máquina, ninguna referencia del banco deja de resolver: lo mismo
+    que el ejecutor revisa antes de la primera pregunta, sin gastar."""
+    from evaluacion.ejecutar import revisar_banco
+
+    assert revisar_banco(cargar_banco(CARPETA), cargar_copia(COPIA_REAL)) == []

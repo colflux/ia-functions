@@ -177,6 +177,7 @@ class ResultadoPregunta:
     rechazo_falso: bool = False
     herramientas_ok: bool | None = None
     valores: dict[str, bool] = field(default_factory=dict)
+    prohibidos: list[str] = field(default_factory=list)  # valores_prohibidos que aparecieron
     # Chequeos automáticos restantes (None = no aplica a esta pregunta)
     negativa_ok: bool | None = None
     valores_ok: bool | None = None
@@ -247,7 +248,7 @@ class ResultadoPregunta:
 COLUMNAS_PREGUNTA = [
     "id", "tipo", "provisional", "sesion", "turnos_previos", "texto_enviado", "respuesta",
     "herramientas_usadas", "fuentes", "saturado", "error", "negativa_por_patron", "revisar_a_mano",
-    "rechazo_falso", "herramientas_ok", "negativa_ok", "valores_ok", "fuentes_ok", "enrutamiento_ok",
+    "rechazo_falso", "herramientas_ok", "negativa_ok", "valores_ok", "prohibidos", "fuentes_ok", "enrutamiento_ok",
     "respuesta_fija", "llamadas_llm", "tokens_entrada", "tokens_salida", "tokens_total",
     "tokens_estimados", "sin_usage", "latencia_s", "latencia_llm_s", "proveedores", "modelos",
     "propuesta_pendiente", "falta_insumo", "llamadas_llm_previas", "tokens_entrada_previos",

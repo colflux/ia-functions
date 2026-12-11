@@ -12,7 +12,9 @@ La herramienta sale del chequeo automático de la corrida y el largo se cuenta a
 ``correcta``, ``parcial`` (falla solo claridad) o ``incorrecta``. Un criterio con confianza baja
 marca la pregunta como ``dudosa`` (para revisarla o pasarla a un juez más fuerte). Una fila que
 el ejecutor marcó con ``fallo_bot`` (el proveedor rechazó la llamada por un error del bot, p. ej.
-«HTTP 400» o «sin respuesta a tiempo, dos veces») es ``incorrecta`` sin llamar al juez.
+«HTTP 400» o «sin respuesta a tiempo, dos veces») es ``incorrecta`` sin llamar al juez. Lo mismo
+una respuesta que nombra un ``valores_prohibidos`` de su pregunta (p. ej. W08: «docker»): es
+``incorrecta`` de forma determinista, con los términos en ``prohibidos`` y en el motivo.
 
 Antes de la primera llamada comprueba que la corrida no tenga errores del banco (``errores_banco``:
 esa corrida no se juzga, se repite), que el banco sea el mismo de la corrida (huella sha256;
@@ -71,13 +73,13 @@ import os
 import re
 import sys
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
 from evaluacion.banco import ErrorBanco, Pregunta, cargar_banco, sha256_banco
-from evaluacion.chequeos import es_saturado
+from evaluacion.chequeos import es_saturado, valores_prohibidos_encontrados
 from evaluacion.esquema import (
     COBRO_COBRADA, COBRO_DESCONOCIDO, COBRO_RECHAZADA, cobro_de, escribir_atomico, leer_corrida, mensaje_error_so,
     motivo_error_so, tokens_por_modelo,
@@ -140,7 +142,7 @@ ERROR_CORRIDA, NO_REFERENCE, FALTA_INSUMO = "ERROR_CORRIDA", "NO_REFERENCE", "FA
 # Al reanudar solo se conservan las JUZGADA con la misma huella de respuesta; lo demás se
 # recalcula desde la corrida o se vuelve a juzgar (ver ``juzgar_corrida``).
 
-COLUMNAS_CSV = ["id", "tipo", "outcome", "resultado", "dudosa", *CRITERIOS, "motivo",
+COLUMNAS_CSV = ["id", "tipo", "outcome", "resultado", "dudosa", *CRITERIOS, "motivo", "prohibidos",
                 "modelo", "modelo_devuelto", "llamadas", "tokens_entrada", "tokens_salida"]
 
 # Nombres legibles de lo que forma la huella del juicio (para decir qué cambió).
@@ -177,6 +179,7 @@ class ResultadoJuez:
     tokens_salida: int = 0
     provisional: bool = False
     fallo_bot: str | None = None          # causa que marcó el ejecutor (la fila es incorrecta)
+    prohibidos: list[str] = field(default_factory=list)  # valores_prohibidos que nombra (incorrecta)
     respuesta_sha256: str = ""            # huella de la respuesta juzgada (ver ``huella_respuesta``)
     consumo_perdido: bool = False         # alguna llamada pudo cobrarse sin que se conozca su consumo
 
@@ -271,8 +274,9 @@ def clasificar(pregunta: Pregunta | None, r: dict[str, Any]) -> ResultadoJuez | 
 
     Orden (cada fila sale una sola vez): falta de insumo; falla del bot (``fallo_bot``, cuenta
     como ``incorrecta``); SATURADO; falla de infraestructura de la corrida; sin respuesta
-    esperada; respuesta vacía (``incorrecta``). Falta de insumo, SATURADO, ERROR_CORRIDA y
-    NO_REFERENCE quedan fuera de las tasas."""
+    esperada; respuesta vacía (``incorrecta``); respuesta que nombra un valor prohibido de la
+    pregunta (``incorrecta``, se recalcula con el banco, no se toma de la corrida). Falta de
+    insumo, SATURADO, ERROR_CORRIDA y NO_REFERENCE quedan fuera de las tasas."""
     base = {"id": r["id"], "tipo": r.get("tipo") or (pregunta.tipo if pregunta else ""),
             "provisional": bool(r.get("provisional")), "respuesta_sha256": huella_respuesta(r)}
     respuesta = (r.get("respuesta") or "").strip()
@@ -292,6 +296,10 @@ def clasificar(pregunta: Pregunta | None, r: dict[str, Any]) -> ResultadoJuez | 
         return ResultadoJuez(**base, outcome=NO_REFERENCE, motivo="sin respuesta esperada")
     if not respuesta:
         return ResultadoJuez(**base, outcome=JUZGADA, resultado=INCORRECTA, motivo="respuesta vacía")
+    prohibidos = valores_prohibidos_encontrados(pregunta, respuesta)
+    if prohibidos:
+        return ResultadoJuez(**base, outcome=JUZGADA, resultado=INCORRECTA, prohibidos=prohibidos,
+                             motivo=limpiar(f"nombra lo que no debe: {', '.join(prohibidos)}")[:MAX_MOTIVO])
     return None
 
 
@@ -481,6 +489,7 @@ def resumen(resultados: list[dict[str, Any]], corrida: dict[str, Any],
         "fallidas": [x["id"] for x in resultados if x["outcome"] == FAILED],
         "falta_insumo": [x["id"] for x in resultados if x["outcome"] == FALTA_INSUMO],
         "fallo_bot": [x["id"] for x in resultados if x.get("fallo_bot")],
+        "prohibidos": {x["id"]: list(x["prohibidos"]) for x in resultados if x.get("prohibidos")},
         "precision_enrutamiento": {"valor": glob.get("precision_enrutamiento"),
                                    "ok": glob.get("enrutamiento_ok"), "con_chequeo": glob.get("con_chequeo")},
         "consumo": {
@@ -509,6 +518,7 @@ def csv_juez(resultados: list[dict[str, Any]]) -> str:
     escritor.writeheader()
     for r in resultados:
         fila = {c: ("" if r.get(c) is None else r.get(c)) for c in COLUMNAS_CSV}
+        fila["prohibidos"] = ", ".join(r.get("prohibidos") or [])
         for nombre in CRITERIOS:
             c = (r.get("criterios") or {}).get(nombre)
             fila[nombre] = ("" if not c else "no aplica" if not c["aplica"]
@@ -774,6 +784,9 @@ def informe_consola(doc: dict[str, Any]) -> tuple[str, int]:
                   f"incorrectas {c['incorrecta']} · correctas {porcentaje_co(c['tasa_correctas'])}")
     if s["fallo_bot"]:
         lineas.append("      " + lista_co("De ellas, el bot falló (cuentan como incorrectas)", s["fallo_bot"]))
+    if s.get("prohibidos"):
+        lineas.append("      De ellas, nombran lo que no deben (incorrectas sin juez): "
+                      + "; ".join(f"{i} ({', '.join(t)})" for i, t in s["prohibidos"].items()))
     lineas.append("      " + lista_co("Dudosas", s["dudosas"]))
     lineas += ["    " + lista_co("En prueba (preguntas del banco en prueba; no entran en la cifra)", en_prueba),
                "    " + lista_co("FAILED (el juez no pudo responder)", s["fallidas"]),

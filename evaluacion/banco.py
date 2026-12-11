@@ -68,6 +68,9 @@ class Pregunta:
     herramientas_prohibidas: list[str] = field(default_factory=list)
     espera_negativa: bool | str = False
     valores_esperados: list[Any] = field(default_factory=list)
+    # Textos que no deben aparecer en la respuesta (p. ej. W08: «docker», «postgresql»): si
+    # aparece alguno, el chequeo de valores falla aunque la respuesta traiga lo esperado.
+    valores_prohibidos: list[Any] = field(default_factory=list)
     dato: bool | None = None
     parametros: dict[str, Any] = field(default_factory=dict)
     criterio_revisor: str | None = None
@@ -193,7 +196,7 @@ def _rubrica(valor: Any, errores: list[str]) -> list[CriterioRubrica]:
 
 _CAMPOS = {
     "id", "tipo", "texto", "respuesta_esperada", "herramientas_aceptadas", "herramientas_prohibidas",
-    "espera_negativa", "valores_esperados", "dato", "parametros", "criterio_revisor", "conversacion",
+    "espera_negativa", "valores_esperados", "valores_prohibidos", "dato", "parametros", "criterio_revisor", "conversacion",
     "sesion", "intencion", "origen_pregunta", "documentos", "provisional", "requiere", "falta_insumo",
 }
 
@@ -272,6 +275,14 @@ def _pregunta(raw: Any, indice: int, errores: list[str]) -> Pregunta | None:
             p.valores_esperados = list(ve)
         else:
             err("valores_esperados debe ser una lista de textos o números")
+    if "valores_prohibidos" in raw:
+        vp = raw["valores_prohibidos"]
+        if isinstance(vp, list) and vp and all((isinstance(x, str) and x.strip())
+                                               or (isinstance(x, (int, float)) and not isinstance(x, bool))
+                                               for x in vp):
+            p.valores_prohibidos = [x.strip() if isinstance(x, str) else x for x in vp]
+        else:
+            err("valores_prohibidos debe ser una lista no vacía de textos o números")
     if "dato" in raw:
         b = _como_bool(raw["dato"])
         if b is None:

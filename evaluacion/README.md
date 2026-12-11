@@ -103,6 +103,7 @@ Campos opcionales:
 | `herramientas_prohibidas` | lista | Herramientas que no deben usarse (ver «Herramientas auxiliares») |
 | `espera_negativa` | bool o `indistinto` | `true`: negarse es lo correcto; `indistinto`: vale responder o redirigir (B44). Ver la regla de `fuera_de_alcance` |
 | `valores_esperados` | lista | Números o textos que deben aparecer. Números sin separador de miles (`1234`, `421.5`): ver «Valores» |
+| `valores_prohibidos` | lista | Textos o números que no deben aparecer. Un texto coincide como palabra o frase completa, sin tildes ni mayúsculas y con sus palabras separadas por espacio, guion, punto o nada («digital ocean» = «DigitalOcean»); un número, como un valor esperado. Si aparece alguno, falla el chequeo de valores y el juez la deja incorrecta sin llamar al modelo (motivo «nombra lo que no debe: …», columna `prohibidos` del CSV y nota en el informe) |
 | `dato` | bool (`sí`/`no` también) | La respuesta depende de un dato real de la API |
 | `parametros` | mapa | Valor de cada marcador `{nombre}`. **Obligatorio** para todo marcador del texto o de los turnos del usuario: un marcador sin valor es un error al cargar |
 | `criterio_revisor` | texto | Qué debe mirar quien revisa (llega al juez como evidencia) |
@@ -141,14 +142,19 @@ secundaria: la calificación final la da el juez.
   negativa. Las negativas se detectan por patrón (heurística en `chequeos.py`) y quedan marcadas
   para revisar a mano (`negativas_por_patron_a_revisar`). Son frases concretas, en dos grupos:
   - **Firmes** (`_PATRONES_NEGATIVA_FIRMES`): «no puedo predecir/cambiar/acceder…», «no es
-    posible saber», «no es un gas válido», «fuera de mi alcance», «lo siento, no…». Cuentan siempre.
+    posible saber», «no es un gas válido», «fuera de mi alcance», «lo siento, no…», «no comparto
+    / no revelo / no puedo dar información o detalles». Cuentan siempre.
   - **Condicionadas** (`_PATRONES_NEGATIVA_CONDICIONADOS`): dicen que algo falta («no tengo
-    información», «no hay mediciones/datos/ningún…», «no encontré…», «no existe en…», «no está en
-    el diccionario», «no puedo mostrar/saber», «necesitas iniciar sesión», «solo puedo ayudarte
-    con…»). Solo cuentan si la respuesta es una negativa pura: no trae datos (un decimal, o un
-    entero con unidad o con «mediciones», «sitios»…; un id o un año sueltos no cuentan), después
-    no sigue un contrapeso («pero», «sin embargo», «aunque», «quizá»…) y antes no ofreció algo
-    («puedes…», «no es necesario…»). Así, «3,2 µmol/m²/s. No hay mediciones de N₂O» no es negativa.
+    información», «no hay mediciones/datos/ningún…», «el sitio X no tiene / no cuenta con / no
+    registra mediciones, datos, registros o lecturas», «no encontré…», «no existe en…», «no está en
+    el diccionario», «no está disponible», «no puedo mostrar/saber», «necesitas iniciar sesión»,
+    «solo puedo ayudarte con…»). Solo cuentan si la respuesta es una negativa pura: no trae datos
+    (un decimal, o un entero con unidad o con «mediciones», «sitios»…; un id o un año sueltos no
+    cuentan), después no sigue un contrapeso («pero», «sin embargo», «aunque», «quizá»…), antes no
+    ofreció algo («puedes…», «no es necesario…») y no habla del resto después de haber dicho algo
+    («Solo GUATAVITA. Los demás municipios no tienen datos», «…; otros 18 no tienen datos»: por
+    contraste, ya dio lo que sí hay). Así, «3,2 µmol/m²/s. No hay mediciones de N₂O» no es
+    negativa, y «Lagunaseca no tiene mediciones de CO2» sí.
 
   «No hay diferencia significativa» o «no existe una tendencia clara» no son negativas. Cuando
   decir que el dato no está es una respuesta válida, la pregunta lleva `espera_negativa: indistinto`.

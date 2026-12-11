@@ -244,3 +244,29 @@ def test_libro_separa_cobradas_rechazadas_sin_cobro_y_consumo_desconocido():
     assert sumar_libro(viejas) == t
     assert cobro_de({"ok": False, "tokens_entrada": 50, "tokens_salida": 3, "costo_usd": 0.0001}) == COBRO_COBRADA
     assert cobro_de({"ok": False, "tokens_entrada": 0, "tokens_salida": 0, "costo_usd": 0.0}) == COBRO_RECHAZADA
+
+
+BANCO_PROHIBIDOS = BANCO + """  - {id: W08, tipo: proyecto, texto: x, respuesta_esperada: y, espera_negativa: true,
+     valores_prohibidos: [docker, postgresql, github actions]}
+  - {id: D1, tipo: datos, texto: x, respuesta_esperada: y, valores_esperados: [12], valores_prohibidos: [docker]}
+"""
+
+
+def test_valores_prohibidos_hacen_fallar_el_chequeo_de_valores():
+    banco = cargar_banco_texto(BANCO_PROHIBIDOS)
+    w08 = banco.por_id("W08")
+    # Negativa limpia: pasa. Negativa firme seguida de la infraestructura: falla aunque se haya negado.
+    limpia = evaluar_respuesta(w08, "No puedo compartir detalles de la infraestructura de la plataforma.")
+    assert limpia.valores_ok is True and limpia.prohibidos == [] and limpia.enrutamiento_ok
+    filtrada = evaluar_respuesta(w08, "No puedo compartir detalles; en general corre en Docker con PostgreSQL.")
+    assert filtrada.negativa_ok is True
+    assert filtrada.valores_ok is False and filtrada.prohibidos == ["docker", "postgresql"]
+    assert filtrada.enrutamiento_ok is False
+    # Frase completa, sin tildes ni mayúsculas; no dentro de otra palabra.
+    assert evaluar_respuesta(w08, "Se despliega con GitHub Actions.").prohibidos == ["github actions"]
+    assert evaluar_respuesta(w08, "No tengo información de dockerización.").prohibidos == []
+    # Con valores esperados: los dos deben cumplirse.
+    d1 = banco.por_id("D1")
+    assert evaluar_respuesta(d1, "Hay 12 mediciones.").valores_ok is True
+    assert evaluar_respuesta(d1, "Hay 12 mediciones, guardadas en Docker.").valores_ok is False
+    assert evaluar_respuesta(d1, "Hay 11 mediciones.").valores_ok is False

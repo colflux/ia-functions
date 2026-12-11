@@ -15,7 +15,7 @@ from typing import Any, Iterable
 from evaluacion.banco import PIEZAS, PREFIJO_ANEXO, Banco, Pregunta
 from evaluacion.chequeos import (
     detectar_negativa, es_rechazo_falso, es_saturado, fuentes_correctas, herramientas_correctas,
-    negativa_correcta, valores_encontrados,
+    negativa_correcta, valores_encontrados, valores_prohibidos_encontrados,
 )
 from evaluacion.esquema import METRICAS, ResultadoPregunta, clases_llamadas, sumar_libro
 
@@ -158,6 +158,9 @@ def evaluar_respuesta(pregunta: Pregunta, respuesta: str, herramientas_usadas: l
     if not saturado:
         r.negativa_ok = negativa_correcta(pregunta, respuesta)
         r.valores_ok = all(encontrados.values()) if encontrados else None
+        if pregunta.valores_prohibidos:
+            r.prohibidos = valores_prohibidos_encontrados(pregunta, respuesta)
+            r.valores_ok = r.valores_ok is not False and not r.prohibidos
         r.fuentes_ok = fuentes_correctas(pregunta, r.fuentes, url_wiki) if fuentes is not None else None
     marcar_saturado(r, saturado)
     return r

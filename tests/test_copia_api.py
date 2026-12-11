@@ -38,6 +38,25 @@ def copia(tmp_path):
     ("copia:/api/geo/series/?gas=CH4&sitio=105|resultados|max_por:fecha|valor", 0.0735),
     ("copia:/api/geo/series/?gas=CH4&sitio=105|resultados.valor|max", 12.5),
     ("copia:/api/geo/series/?gas=CH4&sitio=105|resultados.valor|min|redondear:2", 0.07),
+    ("copia:/api/geo/series/?gas=CH4&sitio=105|resultados.valor|promedio|redondear:2", 6.29),
+    # «~=»: texto contenido, sin distinguir mayúsculas; un campo vacío no coincide con nada.
+    ("copia:/api/geo/sitios/|features[properties.vereda~=QUETI]|contar", 1),
+    ("copia:/api/geo/sitios/|features[properties.departamento~=cal]|primero|properties.id", 300),
+    # Sin tildes, mayúsculas, espacios ni signos, como compara el bot (mcp_server/texto.py).
+    ("copia:/api/geo/sitios/|features[properties.departamento~=CALDÁS]|contar", 1),
+    ("copia:/api/geo/sitios/|features[properties.vereda~=mon quetiva]|contar", 1),
+    # Desigualdad: «None» compara con el campo nulo o ausente.
+    ("copia:/api/geo/sitios/|features[properties.departamento!=Caldas]|contar", 2),
+    ("copia:/api/geo/sitios/|features[properties.departamento!=Caldas][properties.vereda!=]|primero|properties.id", 105),
+    # Guarda «igual»: deja pasar el valor si es exactamente ese.
+    ("copia:/api/geo/sitios/|features|contar|igual:3", 3),
+    ("copia:/api/geo/sitios/|features[properties.departamento=Caldas]|primero|properties.id|igual:300", 300),
+    ("copia:/api/geo/sitios/|features|contar|igual:3.0", 3),
+    ("copia:/api/geo/series/?gas=CH4&sitio=105|resultados[0].valor|igual:12.50", 12.5),
+    # «None» es nulo o ausente; el texto vacío se filtra con «[campo=]».
+    ("copia:/api/geo/sitios/|features[properties.vereda!=None]|contar", 3),
+    ("copia:/api/geo/sitios/|features[properties.vereda=]|contar", 2),
+    ("copia:/api/geo/sitios/|features[properties.nombre=None]|contar", 3),
 ])
 def test_referencias(copia, referencia, valor):
     assert resolver(referencia, copia) == valor
@@ -48,6 +67,17 @@ def test_referencias(copia, referencia, valor):
     "copia:/api/auth/me/|detail",                         # ruta con error en la copia
     "copia:/api/geo/sitios/|features[properties.id=9999]|primero",
     "copia:/api/geo/sitios/|nada",
+    "copia:/api/geo/sitios/|features[properties.vereda~=lagunaseca]|primero",  # nada contiene el texto
+    "copia:/api/geo/sitios/|features.properties.vereda|promedio",                # promedio sin números
+    # «~=» con texto vacío, solo espacios o solo signos coincidiría con todo: error del banco.
+    "copia:/api/geo/sitios/|features[properties.vereda~=]|contar",
+    "copia:/api/geo/sitios/|features[properties.vereda~= ]|contar",
+    "copia:/api/geo/sitios/|features[properties.vereda~=_-]|contar",
+    # «igual» con otro valor: la premisa cambió.
+    "copia:/api/geo/sitios/|features|contar|igual:4",
+    "copia:/api/geo/sitios/|features[properties.departamento=Caldas]|contar|igual:0",
+    "copia:/api/geo/sitios/|features|contar|igual:",                                # sin valor
+    "copia:/api/geo/sitios/|features|contar|igual:tres",
 ])
 def test_referencias_no_resolubles(copia, referencia):
     with pytest.raises(NoResoluble):
@@ -141,3 +171,8 @@ def test_copia_que_no_es_json_da_el_motivo_en_espanol(tmp_path):
     with pytest.raises(ErrorCopia) as exc:
         cargar_copia(ruta)
     assert "no es un JSON válido (línea 1, columna 13)" in str(exc.value) and "Expecting" not in str(exc.value)
+
+
+def test_igual_sin_valor_lo_dice(copia):
+    with pytest.raises(NoResoluble, match="«igual:» sin valor"):
+        resolver("copia:/api/geo/sitios/|features|contar|igual:", copia)

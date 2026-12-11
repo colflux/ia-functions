@@ -2085,3 +2085,14 @@ def test_html_sin_precios_orienta_y_la_impresion_no_lleva_controles(tmp_path):
     assert "<p class=suave id=comando-nota hidden><strong>Precios cambiados en esta página:</strong>" in pagina
     con = informe.html_informe(informe.construir_informe(_reps_reales(tmp_path / "otra", 1), precios=PRECIOS))
     assert "<div class=suave data-sin-precio hidden>" in con and "<div class=suave data-con-precio>bot " in con
+
+
+def test_prohibidos_van_en_la_nota_de_la_pregunta():
+    reps = _reps(1)
+    juicio = next(x for x in reps[0].juez["resultados"] if x["id"] == "D03")
+    juicio.update(outcome="JUZGADA", resultado="incorrecta", criterios=None, prohibidos=["docker", "postgresql"],
+                  motivo="nombra lo que no debe: docker, postgresql")
+    detalle = {p["id"]: p for p in informe.construir_informe(reps)["preguntas"]}
+    assert detalle["D03"]["prohibidos"] == ["docker", "postgresql"]
+    assert detalle["D03"]["nota"] == "nombra lo que no debe (docker, postgresql), cuenta como incorrecta"
+    assert "nombra lo que no debe (docker, postgresql)" in informe.html_informe(informe.construir_informe(reps))

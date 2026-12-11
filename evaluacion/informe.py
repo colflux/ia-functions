@@ -1370,6 +1370,12 @@ def detalle_preguntas(reps: list[Repeticion], clases: list[dict[str, Any]]) -> l
                 nota = "respuesta fallida del bot, cuenta como incorrecta"
                 if len(reps) > 1:
                     nota += f" ({_reps_texto([k + 1 for k, _ in con_fallo], len(reps))})"
+        prohibidos = sorted({t for j in juicios for t in ((j or {}).get("prohibidos") or [])})
+        if not nota and prohibidos:
+            nota = f"nombra lo que no debe ({', '.join(prohibidos)}), cuenta como incorrecta"
+            con = [k + 1 for k, j in enumerate(juicios) if (j or {}).get("prohibidos")]
+            if len(reps) > 1:
+                nota += f" ({_reps_texto(con, len(reps))})"
         if not nota:
             nota = next((_nota_juez(j) for j in juicios if j and j.get("outcome") not in (JUZGADA, None)), "")
         if not nota:
@@ -1380,7 +1386,7 @@ def detalle_preguntas(reps: list[Repeticion], clases: list[dict[str, Any]]) -> l
             "id": i, "tipo": _tipo(i, reps), "provisional": bool(base.get("provisional")),
             "resultados": estados, "criterios_que_fallan": {n: fallan[n] for n in CRITERIOS if n in fallan},
             "dudosa": any((j or {}).get("dudosa") for j in juicios),
-            "inestable": len(calificadas) > 1, "nota": _corto(nota),
+            "inestable": len(calificadas) > 1, "nota": _corto(nota), "prohibidos": prohibidos,
         })
     return filas
 
