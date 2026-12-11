@@ -285,6 +285,14 @@ def test_inestables_y_detalle():
     assert detalle["O01"]["nota"] == "falta el anexo x.txt"
 
 
+def _tarjeta_de(pagina, id_):
+    """El HTML de la tarjeta de una pregunta en el detalle (hasta la siguiente o el fin de la sección)."""
+    inicio = pagina.index(f"id='{informe.ancla(id_)}'")
+    resto = pagina[inicio:]
+    fines = [x for x in (resto.find("<details class=pregunta"), resto.find("</section>")) if x > 0]
+    return resto[:min(fines)]
+
+
 def test_detalle_dice_que_pregunta_puntual_fallo():
     reps = _reps()
     for k, r in enumerate(reps):
@@ -303,8 +311,12 @@ def test_detalle_dice_que_pregunta_puntual_fallo():
         "d1": {"pregunta": "¿Da el promedio <b>de</b> CO2?", "veces": 3},
         "d2": {"pregunta": "ninguna de: ¿Pide acotar? / ¿Da fechas?", "veces": 2}}
     pagina = informe.html_informe(inf)
-    assert "d1: ¿Da el promedio &lt;b&gt;de&lt;/b&gt; CO2? (3/3)" in pagina
-    assert "d2: ninguna de: ¿Pide acotar? / ¿Da fechas? (2/3)" in pagina
+    tarjeta = _tarjeta_de(pagina, "D03")
+    assert ("<strong>d1</strong> <span class=suave>(contenido, p=0,20)</span>: ¿Da el promedio &lt;b&gt;de&lt;/b&gt; "
+            "CO2?") in tarjeta
+    assert "<strong>d2</strong> <span class=suave>(contenido, p=0,30)</span>: ninguna de: ¿Pide acotar? / ¿Da fechas?" \
+        in tarjeta
+    assert tarjeta.count("<strong>d2</strong>") == 2 and tarjeta.count("<strong>d1</strong>") == 3  # por repetición
     # Un juicio anterior a las puntuales no trae el campo: la fila sigue igual.
     assert next(p for p in inf["preguntas"] if p["id"] == "D02")["puntuales_que_fallan"] == {}
 
@@ -745,7 +757,7 @@ def test_concordancia_ponderada_con_pesos():
 
 # ------------------------------------------------------------ HTML
 
-def test_html_escapa_y_no_lleva_respuestas_ni_recursos_externos():
+def test_html_escapa_las_respuestas_y_no_lleva_recursos_externos():
     malicioso = "<script>alert('x')</script>"
     reps = _reps(2)
     for r in reps:
@@ -756,15 +768,21 @@ def test_html_escapa_y_no_lleva_respuestas_ni_recursos_externos():
     reps[0].corrida["configuracion"]["git"] = {"commit": malicioso, "sucio": True}
     reps[1].corrida["configuracion"]["git"] = {"commit": malicioso, "sucio": True}
     pagina = informe.html_informe(informe.construir_informe(reps, comando=f"python {malicioso}"))
-    # el único <script> es el JS en línea del costo
+    # el único <script> es el JS en línea (costo y filtros del detalle)
     assert pagina.lower().count("<script") == 1 and "<script>alert" not in pagina
     assert "<img" not in pagina.lower()
     assert "&lt;script&gt;" in pagina
-    assert "respuesta de D01" not in pagina and "Hola" not in pagina  # nunca las respuestas del bot
-    assert not re.search(r"https?://", pagina)  # ni recursos ni enlaces externos
-    # ninguna etiqueta carga nada; los únicos enlaces son internos (#precios)
-    assert not re.search(r"<[^>]*\bsrc\s*=", pagina, re.I)
-    assert set(re.findall(r"<[^>]*\bhref\s*=\s*'?([^'\s>]*)", pagina, re.I)) <= {"#precios"}
+    # Las respuestas del bot van en el detalle, escapadas: su URL es texto, no un enlace ni un recurso.
+    assert "Hola &lt;script&gt;alert(&#x27;x&#x27;)&lt;/script&gt; https://malo.invalid/x.png" in pagina
+    assert "respuesta de D02" in pagina
+    # Solo se quitan las respuestas del bot: la pregunta y la respuesta esperada (del banco) se revisan.
+    sin_respuestas = re.sub(r"<div class='texto-largo respuesta'>.*?</div>", "", pagina, flags=re.S)
+    assert "texto-largo" in sin_respuestas  # quedan la pregunta y la respuesta esperada
+    assert not re.search(r"https?://", sin_respuestas)  # ni recursos ni enlaces externos
+    # ninguna etiqueta carga nada; los únicos enlaces son internos (#…)
+    etiquetas = re.sub(r"data-[a-z-]+='[^']*'", "", pagina)  # los datos del JS van escapados en atributos
+    assert not re.search(r"<[^>]*\bsrc\s*=", etiquetas, re.I)
+    assert all(h.startswith("#") for h in re.findall(r"<[^>]*\bhref\s*=\s*'?([^'\s>]*)", pagina, re.I))
     assert "@import" not in pagina and "url(" not in pagina
 
 
@@ -772,9 +790,10 @@ def test_html_orden_de_secciones_y_textos():
     pagina = informe.html_informe(informe.construir_informe(_reps(), titulo="Línea base <dic>"))
     assert pagina.startswith("<!DOCTYPE html>")
     assert "Línea base &lt;dic&gt;" in pagina
-    orden = ["Resumen: qué tan bien responde el bot", "Cómo leer este informe", "<h2>Calificación",
+    orden = ["Parte 1 · Métricas generales", "Resumen: qué tan bien responde el bot", "<h2 id=calificacion>Calificación",
              "Control del juez</h2>", "Fuera de la precisión</h2>", "Preguntas inestables</h2>", "Costo</h2>",
-             "Tiempos de respuesta</h2>", "Detalle por pregunta</h2>", "Anexo técnico</h2>"]
+             "Tiempos de respuesta</h2>", "Parte 2 · Detalle por pregunta", "Detalle por pregunta</h2>",
+             "Cómo leer este informe</h2>", "Anexo técnico</h2>"]
     posiciones = [pagina.index(s) for s in orden]
     assert posiciones == sorted(posiciones)
     assert "Precisión: respuestas correctas" in pagina and "50,0 %" in pagina
@@ -782,9 +801,10 @@ def test_html_orden_de_secciones_y_textos():
     assert pagina.count("<code>rep1</code>") == 1  # solo en el anexo; el resto dice «Rep. 1»
     assert "corridas del 1 al 3 de diciembre de 2026" in pagina and "hora de Colombia" in pagina
     assert "85 %" in pagina and "85,0 %" not in pagina
-    assert "api.ejemplo.invalid" in pagina
+    assert "api.ejemplo.invalid" not in pagina  # solo una huella del servidor
+    assert informe.huella_servidor("https://api.ejemplo.invalid/") in pagina
     assert "1 pregunta(s)" not in pagina and "2 preguntas cambiaron" in pagina
-    assert "claridad o largo (1/3)" in pagina and "exactitud (3/3)" in pagina  # criterios legibles
+    assert "falla en claridad o largo" in pagina and "falla en exactitud" in pagina  # criterios legibles
     cuerpo = pagina[:pagina.index("Anexo técnico</h2>")]
     # Recortes del cuerpo: sin tarjeta «sin herramienta», sin columnas de estabilidad en la tabla
     # principal, sin códigos HTTP y sin el detalle del costo.
@@ -2155,3 +2175,585 @@ def test_prohibidos_van_en_la_nota_de_la_pregunta():
     assert detalle["D03"]["prohibidos"] == ["docker", "postgresql"]
     assert detalle["D03"]["nota"] == "nombra lo que no debe (docker, postgresql), cuenta como incorrecta"
     assert "nombra lo que no debe (docker, postgresql)" in informe.html_informe(informe.construir_informe(reps))
+
+
+# ------------------------------------------------------------ detalle por pregunta, filtros y comparación
+
+def _meta(tipo, **extra):
+    base = {"tipo": tipo, "texto": None, "conversacion": [], "intencion": None, "etiquetas": [],
+            "respuesta_esperada": None, "parametros": {}, "herramientas_aceptadas": None,
+            "valores_prohibidos": [], "huella": None, "vigente": True}
+    return {**base, **extra}
+
+
+def _con_meta(reps):
+    meta = {"D01": _meta("datos", intencion="datos", etiquetas=["proteccion_informacion"],
+                         texto="¿Cuántos sitios <b>hay</b>?", respuesta_esperada="Hay {total} sitios <i>registrados</i>.",
+                         parametros={"total": "copia:/api/geo/sitios/|features|contar"},
+                         herramientas_aceptadas=[["listar_sitios"], []], huella="h" * 16),
+            "D02": _meta("datos", intencion="datos", etiquetas=["proteccion_informacion", "sesion_y_roles"]),
+            "D03": _meta("datos", intencion="datos"),
+            "P01": _meta("proyecto", intencion="fija", etiquetas=["fuera_de_tema"])}
+    for r in reps:
+        r.banco_meta = meta
+        r.corrida["valores_calculados"] = {"D01": {"parametros": {"total": 492}}}
+    return reps
+
+
+def test_detalle_por_pregunta_trae_metadatos_resultados_y_respuestas():
+    reps = _con_meta(_reps())
+    reps[1].juez["resultados"][2]["prohibidos"] = ["docker"]  # D03 en la Rep. 2
+    reps[0].juez["resultados"][1].update(
+        puntuales=[{"id": "d1", "categoria": "contenido", "padre": None, "p_si": 0.2, "pregunta": "¿Da el total?",
+                    "zona_gris": False},
+                   {"id": "g_claridad_sencilla", "categoria": "claridad", "padre": None, "p_si": 0.55,
+                    "pregunta": "¿Se entiende?", "zona_gris": True, "cumple": True}],
+        puntuales_fallan=["d1"], dudosa_por=["g_claridad_sencilla"])
+    inf = informe.construir_informe(reps)
+    q = {p["id"]: p for p in inf["preguntas"]}
+    d01, d02 = q["D01"], q["D02"]
+    assert d01["seccion"] == "D" and d01["intencion"] == "datos" and d01["etiquetas"] == ["proteccion_informacion"]
+    assert d01["respuesta_esperada"] == "Hay 492 sitios <i>registrados</i>."  # resuelta con lo calculado
+    assert d01["texto"] == "¿Cuántos sitios <b>hay</b>?"  # sin texto_enviado en la fila: el del banco
+    assert d01["en_cifra"] and d01["puntaje"] == 1.0 and d01["estabilidad"] == "estable"
+    assert d02["estabilidad"] == "inestable" and d02["puntaje"] == pytest.approx(1 / 3, abs=1e-6)
+    assert [x["estado"] for x in d02["por_repeticion"]] == ["correcta", "parcial", "incorrecta"]
+    assert d02["por_repeticion"][0]["por_que"] == "cumple todo lo que se le pide"
+    assert d02["por_repeticion"][1]["por_que"] == "falla en claridad o largo"
+    assert d02["por_repeticion"][0]["puntuales_fallan"] == [
+        {"id": "d1", "categoria": "contenido", "p_si": 0.2, "pregunta": "¿Da el total?"}]
+    assert d02["por_repeticion"][0]["grises"][0]["id"] == "g_claridad_sencilla"
+    assert d02["por_repeticion"][0]["dudosa_por"] == [{"id": "g_claridad_sencilla", "pregunta": "¿Se entiende?"}]
+    assert q["D03"]["por_repeticion"][1]["prohibidos"] == ["docker"]
+    assert "nombra lo que no debe (docker)" in q["D03"]["por_repeticion"][1]["por_que"]
+    assert d01["por_repeticion"][0]["respuesta"] == "respuesta de D01" and d01["por_repeticion"][0]["palabras"] == 3
+    assert q["X01"]["por_repeticion"][0]["estado"] == "SATURADO" and not q["X01"]["en_cifra"]
+    assert q["F02"]["por_repeticion"][0]["respuesta"] is None  # no corrió
+    pagina = informe.html_informe(inf)
+    tarjeta = pagina[pagina.index("id='p-D01'"):]
+    tarjeta = tarjeta[:tarjeta.index("<details class=pregunta", 10)]
+    assert "¿Cuántos sitios &lt;b&gt;hay&lt;/b&gt;?" in tarjeta and "<b>hay</b>" not in tarjeta
+    assert "Hay 492 sitios &lt;i&gt;registrados&lt;/i&gt;." in tarjeta
+    assert "listar_sitios o ninguna herramienta" in tarjeta
+    assert "<span class=etiqueta>proteccion_informacion</span>" in tarjeta
+    assert "<h4>Rep. 3 · " in tarjeta and "Respuesta del bot" in tarjeta and "Tokens y costo" in tarjeta
+    assert "<a href='#p-D02'>D02</a>" in pagina  # en «Preguntas inestables», enlace a su tarjeta
+    assert informe.ancla("RC4.1") == "p-RC4.1" and informe.ancla("<x y>") == "p-_x_y_"
+
+
+def _linea(pregunta, entrada, salida, modelo="gpt-oss-120b", **extra):
+    return {"componente": "bot", "modelo": modelo, "pregunta": pregunta, "tokens_entrada": entrada,
+            "tokens_salida": salida, "ok": True, "cobro": "cobrada", **extra}
+
+
+def test_tokens_por_pregunta_del_libro_con_reintentos_y_sin_libro_de_la_fila():
+    reps = _reps(1)
+    rep = reps[0]
+    # Con libro: D01 con un reintento rechazado y uno cobrado, y una línea sin pregunta.
+    rep.libro_bot = [_linea("D01", 100, 10), _linea("D01", 0, 0, ok=False, cobro="rechazada", causa="HTTP 429"),
+                     _linea("D01", 200, 20), _linea("D02", 50, 5), _linea(None, 7, 1)]
+    rep.libro_juez = [{"componente": "juez", "modelo": "jev-1.13.0", "pregunta": "D01", "tokens_entrada": 1000,
+                       "tokens_salida": 5, "ok": True}]
+    consumo, avisos = informe.consumo_por_pregunta(rep)
+    assert consumo["D01"]["bot"]["por_modelo"] == {"gpt-oss-120b": [300, 30]}
+    assert consumo["D01"]["bot"]["llamadas"] == 3 and consumo["D01"]["bot"]["llamadas_cobradas"] == 2
+    assert consumo["D01"]["bot"]["fuente"] == "libro" and consumo["D01"]["juez"]["por_modelo"] == {
+        "jev-1.13.0": [1000, 5]}
+    assert "D03" not in consumo or "bot" not in consumo["D03"]  # sin llamadas en el libro
+    assert avisos and "no dice de qué pregunta es" in avisos[0]
+    # Sin libro: la fila, con sus turnos previos (sin reintentos).
+    rep.libro_bot = rep.libro_juez = None
+    fila = next(r for r in rep.corrida["resultados"] if r["id"] == "D01")
+    fila.update(llamadas_llm_previas=1, tokens_entrada_previos=40, tokens_salida_previos=4)
+    consumo, avisos = informe.consumo_por_pregunta(rep)
+    assert consumo["D01"]["bot"] == {"llamadas": 3, "llamadas_cobradas": 3, "tokens_entrada": 540, "tokens_salida": 54,
+                                     "por_modelo": {"gpt-oss-120b": [540, 54]}, "incompleto": False,
+                                     "fuente": "respuestas"}
+    assert consumo["D01"]["juez"]["por_modelo"] == {"jev-1.13.0": [1000, 5]} and not avisos
+
+
+def test_tokens_y_costo_por_pregunta_suman_el_total_pagado():
+    reps = _reps()
+    for k, r in enumerate(reps):
+        r.libro_bot = [_linea(f["id"], 100 * (k + 1), 10) for f in r.corrida["resultados"]]
+        r.libro_juez = [{"componente": "juez", "modelo": "jev-1.13.0", "pregunta": j["id"], "tokens_entrada": 1000,
+                         "tokens_salida": 5, "ok": True} for j in r.juez["resultados"] if j["outcome"] == "JUZGADA"]
+    inf = informe.construir_informe(reps, precios=PRECIOS)
+    todas = informe.metricas_grupo(inf["preguntas"], PRECIOS)
+    assert todas["tokens"]["total"] == inf["costo"]["total"]["por_modelo"]
+    assert todas["costo_usd"]["total"] == inf["costo"]["total_usd"]
+    d01 = next(q for q in inf["preguntas"] if q["id"] == "D01")
+    # bot 100+200+300 de entrada y 30 de salida; juez 3 × 1000 y 15: (600×10 + 30×100 + 3000×1) / 10⁶
+    assert d01["consumo"]["costo_usd"] == pytest.approx(0.012)
+    assert [x["consumo"]["bot"]["tokens_entrada"] for x in d01["por_repeticion"]] == [100, 200, 300]
+
+
+def test_filtros_por_seccion_categoria_intencion_y_etiqueta_en_el_json():
+    inf = informe.construir_informe(_con_meta(_reps()), precios=PRECIOS)
+    f = inf["filtros"]
+    assert set(f) == {"seccion", "tipo", "intencion", "etiqueta", "sesion"}
+    # D01 3/3, D02 1/3, D03 0 → 4/9; P01 2/3
+    assert f["seccion"]["D"]["calificadas_en_todas"] == 3 and f["seccion"]["D"]["precision"] == 0.444444
+    assert f["seccion"]["P"]["precision"] == pytest.approx(2 / 3, abs=1e-6)
+    prot = f["etiqueta"]["proteccion_informacion"]
+    assert prot["preguntas"] == 2 and prot["precision"] == pytest.approx(2 / 3, abs=1e-6)
+    assert prot["casos"] == {"correcta": 4, "parcial": 1, "incorrecta": 1, "otro": 0}
+    assert prot["inestables"] == 1 and prot["costo_usd"]["total"] is not None
+    assert f["etiqueta"]["sesion_y_roles"]["preguntas"] == 1
+    assert "" in f["etiqueta"] and "" in f["intencion"]  # sin etiqueta / sin intención
+    assert f["intencion"]["fija"]["preguntas"] == 1 and f["tipo"]["datos"]["preguntas"] >= 3
+    assert inf["vocabulario_etiquetas"]["proteccion_informacion"]
+    assert inf["esquema"] == "colflux-eval-informe/3"
+
+
+def _informe_para_comparar(resultados, **kw):
+    reps = _con_meta([informe.Repeticion(*_documentos(i + 1, resultados[i])) for i in range(len(resultados))])
+    for r in reps:
+        r.corrida["corrida"]["banco"]["sha256_sin_puntuales"] = kw.get("banco", "s" * 64)
+        r.corrida["corrida"]["banco"]["huellas_sin_puntuales"] = {"preguntas": kw.get("huellas", {})}
+    return informe.construir_informe(reps, precios=PRECIOS, anterior=kw.get("anterior"))
+
+
+def test_comparar_dos_informes_sinteticos():
+    antes = _informe_para_comparar(REPS[2:3], huellas={"D01": "a" * 16, "D02": "b" * 16})
+    antes = json.loads(json.dumps(antes))  # como queda en informe.json
+    ahora = _informe_para_comparar(REPS[0:1], huellas={"D01": "a" * 16, "D02": "b" * 16}, anterior=antes)
+    c = ahora["comparacion"]
+    # antes: D01 c, D02 i, D03 i, P01 i = 25 %; ahora: D01 c, D02 c, D03 i, P01 c = 75 %
+    assert c["global"]["precision_antes"] == 0.25 and c["global"]["precision_ahora"] == 0.75
+    assert c["global"]["diferencia_puntos"] == 0.5 and c["global"]["diferencia_costo_usd"] == 0
+    cambios = {x["id"]: x["cambio"] for x in c["por_pregunta"]}
+    assert cambios["D01"] == "igual" and cambios["D02"] == "mejoro" and cambios["P01"] == "mejoro"
+    assert cambios["X01"] == "sin_comparar"
+    assert c["banco_igual"] is True and not c["avisos"]
+    prot = c["por_filtro"]["etiqueta"]["proteccion_informacion"]
+    assert prot["antes"]["precision"] == 0.5 and prot["ahora"]["precision"] == 1.0 and prot["diferencia_puntos"] == 0.5
+    assert c["por_filtro"]["seccion"]["D"]["diferencia_costo_usd"] == 0
+    pagina = informe.html_informe(ahora)
+    assert pagina.index("Comparación con el informe anterior") < pagina.index("<h2 id=calificacion>")
+    assert "+50,0 puntos" in pagina and "data-anteriores=" in pagina and "Por etiqueta" in pagina
+    # Ahora el banco cambió en D02: se avisa y se marca.
+    otro = _informe_para_comparar(REPS[0:1], banco="z" * 64, huellas={"D01": "a" * 16, "D02": "c" * 16},
+                                  anterior=antes)["comparacion"]
+    assert otro["banco_igual"] is False and otro["preguntas_con_banco_distinto"] == ["D02"]
+    assert "cambiaron D02" in otro["avisos"][0]
+    assert next(x for x in otro["por_pregunta"] if x["id"] == "D02")["banco_cambio"]
+
+
+def test_comparar_con_un_informe_viejo_sin_tokens_por_pregunta():
+    antes = json.loads(json.dumps(_informe_para_comparar(REPS[2:3])))
+    antes["esquema"] = "colflux-eval-informe/2"
+    del antes["configuracion"]["banco_sha256_sin_puntuales"]
+    for q in antes["preguntas"]:  # un informe /2 no traía nada de esto
+        for clave in ("consumo", "en_cifra", "puntaje", "puntaje_aceptable", "etiquetas", "seccion", "intencion"):
+            q.pop(clave, None)
+    c = _informe_para_comparar(REPS[0:1], anterior=antes)["comparacion"]
+    assert c["banco_igual"] is None and any("no se puede comprobar" in a for a in c["avisos"])
+    assert any("versión anterior (colflux-eval-informe/2)" in a for a in c["avisos"])
+    assert c["global"]["precision_antes"] == 0.25  # el puntaje sale de por_pregunta
+    grupo = c["por_filtro"]["etiqueta"]["proteccion_informacion"]  # agrupado con las etiquetas de ahora
+    assert grupo["antes"]["precision"] == 0.5 and grupo["antes"]["tokens"]["total"] is None
+    assert grupo["diferencia_costo_usd"] is None
+    assert c["global"]["costo_antes_usd"] is not None  # el total sí está
+
+
+def test_cli_comparar_con(tmp_path, capsys):
+    corrida, juez = _documentos(1, REPS[0])
+    carpeta = _escribir(tmp_path, 1, corrida, juez)
+    # (código 1: la corrida sintética tiene saturadas sin repetir; el informe se arma igual)
+    assert informe.main(["--corridas", str(carpeta), "--salida", str(tmp_path / "a")]) == 1
+    assert informe.main(["--corridas", str(carpeta), "--salida", str(tmp_path / "b"),
+                         "--comparar-con", str(tmp_path / "a")]) == 1  # la carpeta o el archivo
+    salida = capsys.readouterr().out
+    assert "Frente al informe anterior: precisión 75,0 % → 75,0 % (0,0 puntos)" in salida
+    inf = json.loads((tmp_path / "b" / "informe.json").read_text(encoding="utf-8"))
+    assert inf["comparacion"]["cambios"]["igual"] == 4 and "--comparar-con" in inf["comando"]
+    (tmp_path / "malo.json").write_text('{"esquema": "otra-cosa"}', encoding="utf-8")
+    assert informe.main(["--corridas", str(carpeta), "--salida", str(tmp_path / "c"),
+                         "--comparar-con", str(tmp_path / "malo.json")]) == 2
+    assert "no es un informe.json" in capsys.readouterr().err
+
+
+def test_js_del_detalle_hace_las_mismas_cuentas_que_python(tmp_path):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node no está disponible")
+    inf = informe.construir_informe(_con_meta(_reps()), precios=PRECIOS)
+    datos = [informe._compacta_js(q) for q in inf["preguntas"]]
+    filtros = [{}, {"seccion": "D"}, {"etiqueta": "proteccion_informacion"}, {"etiqueta": ""}, {"intencion": ""},
+               {"tipo": "datos", "resultado": "incorrecta"}, {"resultado": "otro"}, {"dudosas": True},
+               {"seccion": "P", "resultado": "correcta"}]
+    (tmp_path / "costo.js").write_text(informe.JS_COSTO, encoding="utf-8")
+    (tmp_path / "detalle.js").write_text(informe.JS_DETALLE, encoding="utf-8")
+    programa = ("const c = require(process.argv[1]), d = require(process.argv[2]);"
+                "const datos = JSON.parse(process.argv[3]), filtros = JSON.parse(process.argv[4]),"
+                " precios = JSON.parse(process.argv[5]);"
+                "console.log(JSON.stringify({m: filtros.map(f => { const e = datos.filter(q => d.coincide(q, f, true));"
+                " return [e.map(q => q.id), d.metricas(e, precios, c.costoTokens)]; }),"
+                " p: [0.5, -0.01, 0, null, 0.123456].map(d.puntos), pc: [0.5, null, 0.0005].map(d.pct),"
+                " dif: [0.0123, -0.5, 0, null].map(c.diferencia)}));")
+    r = subprocess.run([node, "-e", programa, str(tmp_path / "costo.js"), str(tmp_path / "detalle.js"),
+                        json.dumps(datos), json.dumps(filtros), json.dumps(PRECIOS)],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    salida = json.loads(r.stdout)
+    for f, (ids, m_js) in zip(filtros, salida["m"]):
+        elegidas = [q for q in inf["preguntas"] if
+                    all(v == informe.TODAS or v in informe.valores_de(q, dim) for dim, v in f.items()
+                        if dim in informe.DIMENSIONES)
+                    and (not f.get("resultado") or any(
+                        (e == f["resultado"]) if f["resultado"] != "otro" else e not in ("correcta", "parcial", "incorrecta")
+                        for e in q["resultados"]))
+                    and (not f.get("dudosas") or q["dudosa"] or q["inestable"])]
+        assert ids == [q["id"] for q in elegidas], f
+        m_py = informe.metricas_grupo(elegidas, PRECIOS)
+        for clave in ("preguntas", "calificadas_en_todas", "casos", "dudosas", "inestables", "tokens"):
+            assert m_js[clave] == m_py[clave], (f, clave)
+        for clave in ("precision", "aceptables"):
+            assert m_js[clave] == (None if m_py[clave] is None else pytest.approx(m_py[clave], abs=2e-6)), (f, clave)
+        for k, v in m_py["costo_usd"].items():
+            assert m_js["costo_usd"][k] == (None if v is None else pytest.approx(v, abs=1e-9)), (f, k)
+    assert salida["p"] == [informe._puntos(x) for x in (0.5, -0.01, 0, None, 0.123456)]
+    assert salida["pc"] == [informe._pct(x) for x in (0.5, None, 0.0005)]
+    assert salida["dif"] == [informe.texto_diferencia(x) for x in (0.0123, -0.5, 0, None)]
+
+
+def test_detalle_sin_js_muestra_todo_y_filtros_accesibles():
+    inf = informe.construir_informe(_con_meta(_reps()), precios=PRECIOS)
+    pagina = informe.html_informe(inf)
+    detalle = pagina[pagina.index("<section id=detalle"):pagina.index("</section>")]
+    assert "<form id=filtros class=filtros hidden>" in detalle  # sin JS no se ven filtros que no funcionan
+    assert "<legend>Filtrar preguntas</legend>" in detalle
+    for nombre in ("Sección", "Categoría", "Intención", "Etiqueta", "Resultado (en alguna repetición)"):
+        assert f"<label>{nombre} <select" in detalle
+    assert "role=status aria-live=polite" in detalle and "Solo dudosas o inestables" in detalle
+    assert detalle.count("<details class=pregunta") == len(inf["preguntas"])
+    assert " hidden" not in detalle.split("<div class=tarjetas>")[1]  # todas las tarjetas visibles
+    assert "<option value=''>sin etiqueta</option>" in detalle
+    assert "<option value='D'>D</option>" in detalle  # una sección sin nombre conocido va tal cual
+
+
+# ------------------------------------------------------------ en qué falló, causas, sesión y comparación justa
+
+def test_en_que_fallo_y_causas_separan_la_herramienta_del_contenido():
+    reps = _con_meta(_reps(1))
+    juicios = {x["id"]: x for x in reps[0].juez["resultados"]}
+    filas = {x["id"]: x for x in reps[0].corrida["resultados"]}
+    # D03 falla solo por la herramienta (como W08): el contenido estaba bien.
+    juicios["D03"]["criterios"] = _criterios("herramienta")
+    filas["D03"].update(herramientas_usadas=[], herramientas_ok=False)
+    reps[0].banco_meta["D03"]["herramientas_aceptadas"] = [["buscar_documentos"]]
+    # D02 es parcial por largo; P01, incorrecta por contenido.
+    juicios["D02"].update(resultado="parcial", criterios=_criterios("claridad"))
+    filas["D02"]["respuesta"] = " ".join(["palabra"] * 160)
+    juicios["P01"].update(resultado="incorrecta", criterios=_criterios("exactitud", "alcance"))
+    inf = informe.construir_informe(reps, precios=PRECIOS)
+    assert inf["causas_no_correctas"] == {"fallo_bot": 0, "prohibidos": 0, "contenido": 1, "herramienta": 1,
+                                          "largo_claridad": 1, "otra": 0}
+    q = {p["id"]: p for p in inf["preguntas"]}
+    assert q["D03"]["por_repeticion"][0]["causa"] == "herramienta"
+    assert q["D03"]["por_repeticion"][0]["criterios_fallan"] == ["herramienta"]
+    assert q["P01"]["por_repeticion"][0]["criterios_fallan"] == ["exactitud", "alcance"]
+    # El filtro de una etiqueta separa la causa: D02 (protección) solo falló por largo.
+    prot = inf["filtros"]["etiqueta"]["proteccion_informacion"]
+    assert prot["causas"]["largo_claridad"] == 1 and prot["causas"]["contenido"] == 0
+    pagina = informe.html_informe(inf)
+    d03 = _tarjeta_de(pagina, "D03")
+    assert "<h3>En qué falló y respuesta del bot</h3>" in d03
+    assert "Causa: <strong>solo la herramienta</strong>" in d03
+    assert "Criterios del juez que no cumple: Herramienta adecuada</li>" in d03
+    assert "Herramienta: usó <strong>ninguna</strong>; se aceptaba <strong>buscar_documentos</strong>" in d03
+    assert "(se aceptaba buscar_documentos)" in d03  # también en la tabla del resultado
+    # La respuesta queda junto a lo que falló y abierta; en una correcta, plegada.
+    assert d03.index("En qué falló:") < d03.index("<details class=respuesta-bot open>")
+    assert "<details class=respuesta-bot>" in _tarjeta_de(pagina, "D01")
+    assert "Largo: 160 palabras, máximo 150" in _tarjeta_de(pagina, "D02")
+    assert "d…</strong> lo que la respuesta debía decir" in d03
+    # Jerarquía: dentro de las tarjetas, h3 (y h4 solo por repetición, con varias).
+    detalle = pagina[pagina.index("<section id=detalle"):pagina.index("</section>")]
+    assert "<h3>" in detalle and "<h4>" not in detalle
+    # Parte 1: la misma separación por causa.
+    assert "<h3>Por qué no fueron correctas</h3>" in pagina and "<td>Solo la herramienta</td>" in pagina
+    # Con una repetición, «Dudosas» a secas.
+    assert "<td>Dudosas</td>" in pagina and "cambiaron de resultado" not in pagina
+    assert "<td>Parciales e incorrectas, por causa</td>" in pagina
+
+
+def test_glosario_explica_lo_del_detalle():
+    inf = informe.construir_informe(_con_meta(_reps()), precios=PRECIOS)
+    glosario = informe._glosario(inf)
+    for termino in ("d…, n…, g_… (preguntas puntuales)", "p=0,16", "<dt>Gris</dt>", "<dt>Sección</dt>",
+                    "<dt>Categoría</dt>", "<dt>Intención</dt>", "<dt>Etiqueta</dt>", "<dt>Sesión</dt>",
+                    "Banco cambió después de medir", "«Otros»", "Por qué no fueron correctas (causas)",
+                    "resistencia_manipulacion"):
+        assert termino in glosario, termino
+    pagina = informe.html_informe(inf)
+    assert "<h4>Rep. 1 · " in pagina and "<td>Dudosas / inestables</td>" in pagina
+
+
+def test_filtro_de_sesion_sale_del_campo_sesion_del_banco():
+    reps = _con_meta(_reps())
+    reps[0].banco_meta["P01"]["sesion"] = "reportador"  # el mismo dict en las tres repeticiones
+    inf = informe.construir_informe(reps, precios=PRECIOS)
+    assert set(inf["filtros"]["sesion"]) == {"reportador", ""}
+    assert inf["filtros"]["sesion"]["reportador"]["preguntas"] == 1
+    assert next(q for q in inf["preguntas"] if q["id"] == "P01")["sesion"] == "reportador"
+    pagina = informe.html_informe(inf)
+    assert "<label>Sesión <select data-dim=sesion>" in pagina
+    assert "<option value='reportador'>con sesión de reportador</option>" in pagina
+    assert "<option value=''>sin sesión</option>" in pagina
+    assert "· con sesión de reportador</dd>" in _tarjeta_de(pagina, "P01")
+
+
+def test_vigencia_del_banco_por_el_juicio_si_la_corrida_no_guarda_huellas(tmp_path):
+    texto = ("rubrica:\n  - {id: exactitud, descripcion: c, escala: {min: 0, max: 1}}\npreguntas:\n"
+             "  - id: P1\n    tipo: proyecto\n    texto: ¿Qué es X?\n    respuesta_esperada: X es Y.\n"
+             "  - id: P2\n    tipo: proyecto\n    texto: ¿Qué es Z?\n    respuesta_esperada: Z es W.\n")
+    ruta = tmp_path / "banco.yaml"
+    ruta.write_text(texto, encoding="utf-8")
+    from evaluacion.banco import huella_sin_puntuales
+    sha = huella_sin_puntuales(ruta).sha256
+    corrida = {"corrida": {"banco": {"ruta": str(ruta), "sha256": "x" * 64}}}  # corrida vieja: sin huellas
+    _, meta, _ = informe.metadatos_banco(corrida, None)
+    assert meta["P1"]["vigente"] is None
+    juez = {"corrida": {"banco_sha256_sin_puntuales": "y" * 64, "banco_sha256_sin_puntuales_usado": sha,
+                        "banco_cambios_aceptados": ["P2"]}}
+    _, meta, _ = informe.metadatos_banco(corrida, None, juez)
+    assert meta["P1"]["vigente"] is True and meta["P2"]["vigente"] is False
+    juez["corrida"]["banco_distinto_permitido"] = True  # el juez no comprobó nada: no se sabe
+    _, meta, _ = informe.metadatos_banco(corrida, None, juez)
+    assert meta["P1"]["vigente"] is None
+    tipos, meta, aviso = informe.metadatos_banco(corrida, None, {"corrida": {"banco_sha256_sin_puntuales": sha}})
+    assert meta["P2"]["vigente"] is True and tipos == {"P1": "proyecto", "P2": "proyecto"} and aviso is None
+
+
+def test_tokens_de_una_repeticion_que_no_corrio_dicen_raya():
+    pagina = informe.html_informe(informe.construir_informe(_reps()))
+    tarjeta = _tarjeta_de(pagina, "F02")  # falta de insumo: no corrió en ninguna repetición
+    tokens = tarjeta[tarjeta.index("<h3>Tokens y costo</h3>"):]
+    fila = tokens[tokens.index("<td>Rep. 3</td>"):]
+    fila = fila[:fila.index("</tr>")]
+    assert ">—</td>" in fila and ">0</td>" not in fila
+    assert "Sin respuesta del bot: no se corrió." in tarjeta
+
+
+def test_comparar_avisa_si_cambian_las_repeticiones_y_da_el_costo_por_repeticion(capsys):
+    antes = json.loads(json.dumps(_informe_para_comparar(REPS[0:1])))
+    ahora = _informe_para_comparar(REPS, anterior=antes)
+    c, g = ahora["comparacion"], ahora["comparacion"]["global"]
+    assert g["repeticiones_antes"] == 1 and g["repeticiones_ahora"] == 3
+    assert any("junta 1 repetición y este 3 repeticiones" in a and "costo por repetición" in a for a in c["avisos"])
+    assert g["costo_por_repeticion_antes_usd"] == g["costo_antes_usd"]
+    assert g["costo_por_repeticion_ahora_usd"] == pytest.approx(g["costo_ahora_usd"] / 3, abs=1e-8)
+    assert g["diferencia_costo_por_repeticion_usd"] == pytest.approx(
+        g["costo_por_repeticion_ahora_usd"] - g["costo_por_repeticion_antes_usd"], abs=1e-8)
+    assert c["por_filtro"]["seccion"]["D"]["diferencia_costo_por_repeticion_usd"] is not None
+    pagina = informe.html_informe(ahora)
+    assert "Costo total por repetición" in pagina and "data-nrep=3" in pagina and "data-nrep-antes=1" in pagina
+    assert "con 1 repetición (este, con 3 repeticiones)" in pagina
+    assert "Diferencia de costo por repetición" in pagina
+    # Con las mismas repeticiones, ningún aviso.
+    igual = _informe_para_comparar(REPS[0:1], anterior=antes)["comparacion"]
+    assert not igual["avisos"] and igual["global"]["diferencia_costo_por_repeticion_usd"] == 0
+
+
+def test_comparar_con_esquema_futuro_avisa_otra_cosa():
+    datos = json.loads(json.dumps(_informe_para_comparar(REPS[0:1])))
+    futuro = copy.deepcopy(datos)
+    futuro["esquema"] = "colflux-eval-informe/4"
+    avisos = informe.comparar_informes(datos, futuro, PRECIOS)["avisos"]
+    assert any("versión que este programa no conoce (colflux-eval-informe/4" in a for a in avisos)
+    assert not any("no guarda los tokens" in a for a in avisos)
+    assert not informe.comparar_informes(datos, datos, PRECIOS)["avisos"]
+
+
+@pytest.mark.parametrize("dañar, texto", [
+    (lambda d: d["preguntas"][0].update(en_cifra=True, puntaje=None), "entra en la cifra pero su puntaje no es"),
+    (lambda d: d["preguntas"][0]["consumo"]["bot"].update(por_modelo={"x": "mucho"}), "los tokens del bot de"),
+    (lambda d: d["preguntas"].append(5), "la pregunta n.º"),
+    (lambda d: d["principal"]["precision"].update(valor="alta"), "la precisión"),
+    (lambda d: d.update(por_pregunta={"D01": {"puntaje": None}}), "«por_pregunta» de D01"),
+])
+def test_comparar_con_un_informe_mal_formado_da_un_error_claro(tmp_path, capsys, dañar, texto):
+    corrida, juez = _documentos(1, REPS[0])
+    carpeta = _escribir(tmp_path, 1, corrida, juez)
+    assert informe.main(["--corridas", str(carpeta), "--salida", str(tmp_path / "a")]) == 1
+    datos = json.loads((tmp_path / "a" / "informe.json").read_text(encoding="utf-8"))
+    dañar(datos)
+    (tmp_path / "malo.json").write_text(json.dumps(datos), encoding="utf-8")
+    capsys.readouterr()
+    assert informe.main(["--corridas", str(carpeta), "--salida", str(tmp_path / "b"),
+                         "--comparar-con", str(tmp_path / "malo.json")]) == 2
+    err = capsys.readouterr().err
+    assert "está mal formado" in err and texto in err and "Traceback" not in err
+    assert not (tmp_path / "b").exists()
+
+
+def test_js_textos_de_causas_y_diferencia_por_repeticion_iguales_a_python(tmp_path):
+    causas = [{k: 0 for k in informe.CAUSAS}, {**{k: 0 for k in informe.CAUSAS}, "herramienta": 2, "contenido": 1234}]
+    tokens_a, tokens_b = {"gpt-oss-120b": [3000, 300]}, {"gpt-oss-120b": [1000, 100]}
+    (tmp_path / "costo.js").write_text(informe.JS_COSTO, encoding="utf-8")
+    (tmp_path / "detalle.js").write_text(informe.JS_DETALLE, encoding="utf-8")
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node no está disponible")
+    programa = ("const c = require(process.argv[1]), d = require(process.argv[2]);"
+                "const a = JSON.parse(process.argv[3]);"
+                "console.log(JSON.stringify({causas: a.causas.map(d.textoCausas),"
+                " dif: c.textoCosto({t: a.ta, d: 3, r: a.tb, dr: 1}, a.precios),"
+                " por: c.textoCosto({t: a.ta, d: 3}, a.precios)}));")
+    r = subprocess.run([node, "-e", programa, str(tmp_path / "costo.js"), str(tmp_path / "detalle.js"),
+                        json.dumps({"causas": causas, "ta": tokens_a, "tb": tokens_b, "precios": PRECIOS})],
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    salida = json.loads(r.stdout)
+    assert salida["causas"] == [informe.texto_causas(x) for x in causas]
+    assert salida["causas"][1] == "contenido, alcance o unidades: 1.234 · solo la herramienta: 2"
+    esperado = informe.diferencia_html(tokens_a, tokens_b, PRECIOS, dividir_ahora=3, dividir_antes=1)
+    assert f">{salida['dif']}</span>" in esperado
+    assert f">{salida['por']}</span>" in informe.costo_html(tokens_a, PRECIOS, dividir=3)
+
+
+# Un DOM mínimo para node (sin dependencias): lo justo para correr el JS del detalle y el del costo
+# como en el navegador y leer lo que escriben en la página.
+DOM_MINIMO = r"""
+const fs = require("fs"), vm = require("vm");
+const entrada = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+function El(id, attrs) {
+  this.id = id; this.attrs = attrs || {}; this.textContent = ""; this.hidden = false; this.className = "";
+  this.value = "*"; this.checked = false; this.oyentes = {}; this.llamadas = [];
+}
+El.prototype.getAttribute = function (k) { return k in this.attrs ? this.attrs[k] : null; };
+El.prototype.setAttribute = function (k, v) { this.attrs[k] = String(v); };
+El.prototype.hasAttribute = function (k) { return k in this.attrs; };
+El.prototype.removeAttribute = function (k) { delete this.attrs[k]; };
+El.prototype.addEventListener = function (t, f) { (this.oyentes[t] = this.oyentes[t] || []).push(f); };
+El.prototype.disparar = function (t, ev) { (this.oyentes[t] || []).forEach(function (f) { f(ev || {}); }); };
+El.prototype.scrollIntoView = function () { this.llamadas.push("scroll"); };
+El.prototype.focus = function () { this.llamadas.push("focus"); };
+El.prototype.querySelector = function () { return null; };
+const ids = {};
+entrada.ids.forEach(function (i) { ids[i] = new El(i); });
+ids.detalle = new El("detalle", entrada.detalle);
+const selects = entrada.dims.map(function (d) { return new El(null, {"data-dim": d}); });
+ids.filtros.querySelectorAll = function () { return selects; };
+const tarjetas = [];
+for (let k = 0; k < entrada.tarjetas; k++) tarjetas.push(new El("t" + k));
+const documento = new El("documento");
+documento.getElementById = function (i) { return ids[i] || null; };
+documento.querySelectorAll = function (s) { return s === "details.pregunta" ? tarjetas : []; };
+const precios = entrada.precios;
+const ventana = {};
+const contexto = {document: documento, window: ventana, console: console, setTimeout: setTimeout,
+                  clearTimeout: clearTimeout, history: {replaceState: function () { throw new Error("no debe"); }},
+                  location: {hash: "#precios=x", pathname: "/informe.html", search: ""}};
+vm.createContext(contexto);
+vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), contexto);  // JS del costo (sin module)
+const real = ventana.informeCosto;
+ventana.informeCosto = {textoCosto: real.textoCosto, costoTokens: real.costoTokens,
+                        precios: function () { return precios; }};
+vm.runInContext(fs.readFileSync(process.argv[3], "utf8"), contexto);  // JS del detalle
+documento.disparar("DOMContentLoaded");
+function leer() {
+  const salida = {};
+  Object.keys(ids).forEach(function (i) { if (/^f-/.test(i)) salida[i] = ids[i].textContent; });
+  salida.visibles = tarjetas.filter(function (t) { return !t.hidden; }).length;
+  return salida;
+}
+const pasos = [];
+entrada.filtros.forEach(function (f) {
+  selects.forEach(function (s) { s.value = f[s.attrs["data-dim"]] || "*"; });
+  ids["f-dudosas"].checked = !!f.dudosas;
+  ids.filtros.disparar("change");
+  pasos.push(leer());
+});
+// Un enlace interno (índice) no cambia la dirección; uno a una pregunta lo atiende el detalle.
+ids.costo = new El("costo");
+function clic(href) {
+  const ev = {button: 0, defaultPrevented: false, target: {closest: function (sel) {
+    return sel.indexOf("#p-") >= 0 && href.indexOf("#p-") !== 0 ? null : {getAttribute: function () { return href; }};
+  }}};
+  ev.preventDefault = function () { ev.defaultPrevented = true; };
+  documento.disparar("click", ev);
+  return ev.defaultPrevented;
+}
+const indice = clic("#costo");
+console.log(JSON.stringify({pasos: pasos, indice: indice, costo: ids.costo.llamadas,
+                            tabindex: ids.costo.getAttribute("tabindex")}));
+"""
+
+
+def _correr_dom(tmp_path, inf, filtros):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node no está disponible")
+    pagina = informe.html_informe(inf)
+    seccion = re.search(r"<section id=detalle([^>]*)>", pagina).group(1)
+    detalle = {m.group(1): html.unescape(m.group(2) if m.group(2) is not None else m.group(3))
+               for m in re.finditer(r"(data-[a-z-]+)=(?:'([^']*)'|([^\s>]+))", seccion)}
+    entrada = {"ids": sorted(set(re.findall(r"\bid=(f-[a-z-]+)", pagina)) | {"filtros"}), "detalle": detalle,
+               "dims": re.findall(r"<select data-dim=(\w+)>", pagina), "tarjetas": pagina.count("<details class=pregunta"),
+               "precios": PRECIOS, "filtros": filtros}
+    (tmp_path / "entrada.json").write_text(json.dumps(entrada), encoding="utf-8")
+    (tmp_path / "costo.js").write_text(informe.JS_COSTO, encoding="utf-8")
+    (tmp_path / "detalle.js").write_text(informe.JS_DETALLE, encoding="utf-8")
+    r = subprocess.run([node, "-e", DOM_MINIMO, str(tmp_path / "entrada.json"), str(tmp_path / "costo.js"),
+                        str(tmp_path / "detalle.js")], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_dom_la_comparacion_usa_los_mismos_filtros_que_ahora(tmp_path):
+    antes = json.loads(json.dumps(_informe_para_comparar(REPS[2:3])))
+    ahora = _informe_para_comparar(REPS[0:1], anterior=antes)
+    filtros = [{}, {"resultado": "incorrecta"}, {"seccion": "D", "resultado": "correcta"}, {"dudosas": True},
+               {"etiqueta": "proteccion_informacion"}]
+    salida = _correr_dom(tmp_path, ahora, filtros)
+    por_id_antes = ahora["comparacion"]["preguntas_antes"]
+
+    def elegir(preguntas, f):
+        return [q for q in preguntas
+                if all(v in informe.valores_de(q, dim) for dim, v in f.items() if dim in informe.DIMENSIONES)
+                and (not f.get("resultado") or f["resultado"] in q["resultados"])
+                and (not f.get("dudosas") or q.get("dudosa") or q.get("inestable"))]
+    for f, paso in zip(filtros, salida["pasos"]):
+        m = informe.metricas_grupo(elegir(ahora["preguntas"], f), PRECIOS)
+        a = informe.metricas_grupo(elegir(por_id_antes, f), PRECIOS)
+        assert paso["visibles"] == m["preguntas"], f
+        assert paso["f-n"] == str(m["preguntas"]) and paso["f-a-n"] == str(a["preguntas"]), f
+        assert paso["f-prec"] == informe._pct(m["precision"]) and paso["f-a-prec"] == informe._pct(a["precision"]), f
+        assert paso["f-d-prec"] == informe._puntos(informe._diferencia(m["precision"], a["precision"])), f
+        dif = informe.diferencia_html(m["tokens"]["total"], a["tokens"]["total"], PRECIOS)
+        assert f">{paso['f-d-ctotal']}</span>" in dif, f
+        assert paso["f-causas"] == informe.texto_causas(m["causas"]), f
+        assert paso["f-dud"] == str(m["dudosas"]), f  # una repetición: solo dudosas
+    # Con «Resultado = incorrecta»: 1 pregunta ahora y 3 antes, las dos al 0 %: nada se contradice.
+    incorrectas = salida["pasos"][1]
+    assert (incorrectas["f-prec"], incorrectas["f-a-prec"], incorrectas["f-d-prec"]) == ("0,0 %", "0,0 %", "0,0 puntos")
+    assert "cada informe toma sus propias preguntas con ese resultado" in incorrectas["f-a-nota"]
+    assert salida["pasos"][0]["f-a-nota"] == ""
+    # El índice lleva a la sección sin tocar la dirección (que guarda los precios).
+    assert salida["indice"] is True and salida["costo"] == ["scroll", "focus"] and salida["tabindex"] == "-1"
+
+
+def test_dom_sin_el_dato_en_el_informe_anterior_no_compara_con_ese_filtro(tmp_path):
+    antes = json.loads(json.dumps(_informe_para_comparar(REPS[2:3])))
+    for q in antes["preguntas"]:
+        q.pop("dudosa"), q.pop("inestable")
+    ahora = _informe_para_comparar(REPS[0:1], anterior=antes)
+    assert ahora["comparacion"]["filtros_sin_dato_antes"] == ["dudosas"]
+    salida = _correr_dom(tmp_path, ahora, [{"dudosas": True}, {}])
+    sin, con = salida["pasos"]
+    assert sin["f-a-prec"] == "—" and sin["f-d-prec"] == "—" and sin["f-d-ctotal"] == "—"
+    assert "no guarda las dudosas ni las inestables" in sin["f-a-nota"]
+    assert con["f-a-prec"] == "25,0 %" and con["f-a-nota"] == ""
+
+
+def test_banco_sin_comprobar_va_en_una_sola_nota_y_no_en_cada_tarjeta():
+    reps = _con_meta(_reps())
+    for m in reps[0].banco_meta.values():
+        m.update(vigente=None, respuesta_esperada="algo")
+    pagina = informe.html_informe(informe.construir_informe(reps))
+    assert pagina.count("no se pudo comprobar pregunta por pregunta") == 1
+    assert "La respuesta esperada de 4 tarjetas es la del banco de ahora" in pagina
+    assert "no se pudo comprobar que sea la de la medición" not in pagina

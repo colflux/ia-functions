@@ -354,10 +354,23 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
     corrige el nombre con la lista de modelos que da y vuelve a armar el informe. La precisión no
     depende de los precios.
     --salida tiene que quedar dentro de evaluacion/resultados/ (git la ignora) o fuera del
-    repositorio. Ahí quedan informe.html (ábrelo en el navegador; no lleva las respuestas del
-    bot) e informe.json con los mismos números. Al informe mensual se pega lo que está ANTES de
-    «Cómo leer este informe»; los comandos, las causas técnicas y las cifras exactas del costo
-    quedan en el anexo técnico, para quien repita la medición.
+    repositorio. Ahí quedan informe.html (ábrelo en el navegador, sin red) e informe.json con
+    los mismos números. El HTML tiene dos partes: la Parte 1 (métricas generales: precisión,
+    control del juez, lo que queda fuera, costo y tiempos) es lo que se pega en el informe
+    mensual; la Parte 2 es el detalle por pregunta, una tarjeta por pregunta con filtros por
+    sección, categoría, intención, etiqueta (p. ej. proteccion_informacion), sesión, resultado y
+    «solo dudosas o inestables», que recalculan las cifras, los tokens y el costo de lo filtrado
+    (y separan las incorrectas por causa: contenido, solo herramienta, lo prohibido, largo o
+    claridad). Cada tarjeta que no fue correcta dice en qué falló, con la respuesta del bot al
+    lado. El HTML y el JSON traen las respuestas del bot: no compartas ninguno de los dos fuera
+    del equipo si alguna respuesta reveló algo que no debía. Los comandos, las causas técnicas
+    y las cifras exactas del costo quedan en el anexo técnico, para quien repita la medición.
+    Para ver cómo avanza frente a una línea base anterior, agrega
+      --comparar-con evaluacion/resultados/informe-A0-<AAAA-MM anterior>/informe.json
+    (arriba y por filtro: diferencia de precisión en puntos y de costo, total y por repetición,
+    con los precios de este informe, y qué preguntas mejoraron o empeoraron; avisa si los bancos
+    difieren en lo que se mide, si cambió el juez o si no juntan las mismas repeticiones: en
+    ese caso compara el costo por repetición, no el total).
     Código 0: listo. Puede decir «cifras provisionales» por algo que todavía falta hacer, y dice
       qué: la segunda opinión (no está o no terminó) o una verificación de la copia hecha
       después de la última repetición. Complétalo y vuelve a armar el informe. Si el motivo es

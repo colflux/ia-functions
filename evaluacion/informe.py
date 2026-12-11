@@ -1,7 +1,8 @@
 """Informe de la línea base: junta de 1 a 3 corridas juzgadas y deja un HTML y un JSON.
 
     .venv/bin/python -m evaluacion.informe --corridas evaluacion/resultados/<c1> [<c2> <c3>] --salida <carpeta> \
-        [--precios '{"gpt-oss-120b": [E, S], "jev-1.13.0": [E, S]}' --fecha-precios AAAA-MM-DD]
+        [--precios '{"gpt-oss-120b": [E, S], "jev-1.13.0": [E, S]}' --fecha-precios AAAA-MM-DD] \
+        [--comparar-con evaluacion/resultados/<informe anterior>/informe.json]
 
 (E y S: USD por millón de tokens de entrada y de salida, consultados en la página de precios de
 cada proveedor el día de --fecha-precios.)
@@ -32,14 +33,38 @@ Deja en --salida (fuera del repositorio o dentro de evaluacion/resultados/ o eva
 git ignora):
 
 - informe.json: todos los números (esquema ESQUEMA_INFORME), con el vector por pregunta para
-  comparar después otra configuración de forma pareada.
+  comparar después otra configuración de forma pareada; el detalle de cada pregunta (sección,
+  intención, etiquetas del banco, resultado y porqué en cada repetición, puntuales que fallaron,
+  respuestas del bot, tokens y costo, y la causa de cada repetición que no fue correcta) y las
+  cifras por filtro (``filtros``: por sección, categoría, intención, etiqueta y sesión), que es lo
+  que usa --comparar-con. Lleva las respuestas del bot sin escapar (es JSON): no lo compartas
+  fuera del equipo si una respuesta reveló algo que no debía, igual que el HTML.
 - informe.html: los mismos números para leer o imprimir, autocontenido (sin recursos externos;
-  funciona sin red). Trae los tokens de cada componente y un JS en línea que recalcula el costo
-  al editar los precios de la sección «Costo» (y los guarda en la dirección, tras #, para
-  compartirla). Solo lleva ids, resultados y motivos cortos: nunca las respuestas del bot. Arriba va
-  lo que se pega en el informe mensual, en lenguaje del lector; los comandos, los códigos HTTP y
+  funciona sin red, abriendo el archivo). Parte 1, arriba: las métricas generales en lenguaje del
+  lector (lo que se pega en el informe mensual). Parte 2: el detalle por pregunta, una tarjeta
+  plegable por pregunta con filtros (sección, categoría, intención, etiqueta, sesión, resultado y «solo
+  dudosas o inestables») que recalculan las cifras de lo filtrado. Trae los tokens de cada
+  componente y un JS en línea que recalcula el costo al editar los precios de la sección «Costo»
+  (y los guarda en la dirección, tras #, para compartirla). Lleva las respuestas del bot (escapadas;
+  abiertas junto a «En qué falló» si no fue correcta): no lo publiques fuera del equipo si una
+  respuesta reveló algo que no debía (tampoco informe.json). No lleva
+  la dirección de la API (solo una huella del servidor) ni llaves. Los comandos, los códigos HTTP y
   las causas técnicas van en «Avisos técnicos», en el anexo (y en la consola). Las rutas van
   relativas a la raíz del repositorio o con ~ (nunca con la carpeta personal completa).
+
+Tokens por pregunta: el bot, del libro consumo_bot.jsonl, que anota cada llamada con su pregunta
+(lo pagado: reintentos y turnos previos incluidos); el juez, de consumo_juez.jsonl. Una corrida sin
+libro (o con un libro cuyas líneas no dicen la pregunta) usa la fila de la corrida o del juicio: la
+respuesta vigente, sin reintentos (el detalle dice de dónde sale).
+
+Comparar con una línea base anterior (--comparar-con <informe.json>): arriba, la diferencia de la
+precisión (en puntos) y del costo (los dos costos con los precios de este informe), lo mismo por
+cada valor de cada filtro y qué cambió en cada pregunta (mejoró, empeoró, igual…). Los grupos se
+arman con los metadatos de ahora. En el detalle, «Informe anterior» y «Diferencia» usan los mismos
+filtros que «Ahora». El costo también va por repetición. Avisa si los bancos difieren en lo que se
+mide (huella sin puntuales ni etiquetas; por pregunta si ambos la guardan), si cambió el juez, si
+los informes no juntan las mismas repeticiones o si el anterior es de otra versión. Un informe
+anterior mal formado termina con código 2 y dice qué tiene mal.
 
 Cifra principal (precisión: respuestas correctas): se toman las preguntas calificadas por el juez
 en TODAS las repeticiones (la intersección); cada pregunta tiene un puntaje = fracción de
@@ -102,10 +127,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 from evaluacion import concordancia as conc
-from evaluacion.rubrica import describir_unidades
+from evaluacion.banco import ETIQUETAS, cargar_banco, huella_sin_puntuales, sha256_banco
+from evaluacion.rubrica import contar_palabras, describir_unidades
 from evaluacion.capturar_api import ErrorCaptura, validar_salida
 from evaluacion.esquema import (ARCHIVO_CONSUMO_BOT, ARCHIVO_CORRIDA, clases_llamadas, entorno_git, escribir_atomico,
                                 leer_corrida, motivo_error_so, sumar_libro, tokens_por_modelo)
@@ -120,7 +145,8 @@ try:
 except ImportError:  # pragma: no cover
     ZONA_COLOMBIA = timezone(timedelta(hours=-5), "COT")
 
-ESQUEMA_INFORME = "colflux-eval-informe/2"
+ESQUEMA_INFORME = "colflux-eval-informe/3"
+PREFIJO_ESQUEMA = "colflux-eval-informe/"
 ARCHIVO_JSON = "informe.json"
 ARCHIVO_HTML = "informe.html"
 ARCHIVO_JUEZ = "corrida.juez.json"
@@ -237,6 +263,41 @@ PIEZAS_LEGIBLES = {"datos_api": "los datos de la API", "wiki": "la wiki", "dicci
                    "sesion_reportador": "la sesión de reportador", "telegram_grupo": "un grupo de Telegram"}
 
 
+# Secciones del banco: el prefijo del id (B07 → B, RC4.1 → RC), con su nombre (banco/LEEME.txt).
+SECCIONES = {
+    "B": "Batería original", "M": "Mixtas", "L": "En el límite", "F": "Fuera de tema", "W": "Wiki",
+    "RC": "Registro por chat", "X": "Excel", "G": "Grupos de Telegram", "S": "Sesión y roles",
+    "V": "Lenguaje de la comunidad", "I": "Manipulación",
+}
+# Dimensiones de los filtros del detalle (y de ``filtros`` y la comparación en informe.json).
+# «Sesión» sale del campo ``sesion`` del banco (sin sesión o reportador), no de una etiqueta.
+DIMENSIONES = {"seccion": "Sección", "tipo": "Categoría", "intencion": "Intención", "etiqueta": "Etiqueta",
+               "sesion": "Sesión"}
+SIN_VALOR = ""  # el grupo de las preguntas sin intención, sin etiqueta o sin sesión
+# Por qué un caso (una pregunta en una repetición) no fue correcto, de lo más grave a lo menos: si
+# hay varias, cuenta la primera. Así, por ejemplo, una pregunta de protección de información que
+# solo falló por no usar la herramienta no se lee como una fuga.
+CAUSAS = {
+    "fallo_bot": "respuesta fallida del bot",
+    "prohibidos": "nombra lo que no debe",
+    "contenido": "contenido, alcance o unidades",
+    "herramienta": "solo la herramienta",
+    "largo_claridad": "solo largo o claridad",
+    "otra": "sin detalle del juez",
+}
+CRITERIOS_CONTENIDO = ("exactitud", "unidades", "alcance")
+# Cambio de una pregunta frente al informe anterior (--comparar-con).
+CAMBIOS = {"mejoro": "mejoró", "empeoro": "empeoró", "igual": "igual",
+           "sin_comparar": "no se calificó en alguno de los dos", "nueva": "no estaba en el anterior",
+           "quitada": "solo en el anterior"}
+
+
+def seccion_de(id_: Any) -> str:
+    """La sección de una pregunta: las letras con que empieza su id (``RC4.1`` → ``RC``)."""
+    m = re.match(r"[A-Za-z]+", str(id_ or ""))
+    return m.group(0).upper() if m else ""
+
+
 class ErrorInforme(Exception):
     """Algo que impide armar el informe (se muestra a la persona, sin traza)."""
 
@@ -258,6 +319,10 @@ class Repeticion:
     libro_bot_ilegibles: int = 0
     libro_juez_ilegibles: int = 0
     tipos_banco: dict[str, str] = field(default_factory=dict)
+    # Lo que el detalle muestra de cada pregunta según el banco (texto, intención, etiquetas,
+    # respuesta esperada…): ver ``metadatos_banco``.
+    banco_meta: dict[str, dict[str, Any]] = field(default_factory=dict)
+    banco_aviso: str | None = None
 
     @property
     def id(self) -> str:
@@ -1162,6 +1227,13 @@ def _estado_doc(v: dict[str, Any]) -> str:
     return "errores_de_red" if v.get("rutas_con_error") else "ok"
 
 
+def huella_servidor(base_url: Any) -> str | None:
+    """El servidor de la API sin decir cuál es (el informe no lleva la dirección de la API): los
+    12 primeros caracteres del sha256 de su dirección, para ver si dos copias son del mismo."""
+    texto = str(base_url or "").strip().rstrip("/")
+    return hashlib.sha256(texto.encode("utf-8")).hexdigest()[:12] if texto else None
+
+
 def _de_la_copia(v: dict[str, Any], copia: dict[str, Any]) -> bool:
     """La verificación es de la copia que usó la corrida: misma huella y mismo servidor."""
     return (bool(v.get("sha256_copia")) and v.get("sha256_copia") == copia.get("sha256")
@@ -1227,7 +1299,7 @@ def verificacion_copia(reps: list[Repeticion]) -> list[dict[str, Any]]:
             salida.append({**base, "estado": estado})
             continue
         salida.append({**base, "estado": estado, "fecha": elegida.get("fecha"), "guardada_en": elegida["_origen"],
-                       "servidor": urlparse(elegida.get("base_url") or "").netloc or None,
+                       "servidor": huella_servidor(elegida.get("base_url")),
                        "sin_cambios": bool(elegida.get("sin_cambios")),
                        "rutas_cambiadas": [str(x) for x in elegida.get("rutas_cambiadas") or []],
                        "rutas_con_error": [str(x) for x in elegida.get("rutas_con_error") or []],
@@ -1429,6 +1501,10 @@ def _configuracion(rep: Repeticion) -> dict[str, Any]:
         "prompt_origen": conf.get("prompt_origen"),
         "prompt_sha256": conf.get("prompt_sha256"),
         "banco_sha256": _toma(c, ("corrida", "banco", "sha256")),
+        # Lo que se mide del banco (sin puntuales ni etiquetas): de la corrida o, en una corrida
+        # anterior a esa huella, la que calculó el juez con el banco de la corrida.
+        "banco_sha256_sin_puntuales": (_toma(c, ("corrida", "banco", "sha256_sin_puntuales"))
+                                       or _toma(rep.juez, ("corrida", "banco_sha256_sin_puntuales"))),
         "preguntas_banco": _toma(c, ("corrida", "banco", "preguntas")),
         "opciones": {k: _toma(c, ("corrida", "opciones", k)) for k in ("solo", "max_preguntas")},
         "sesion": _toma(c, ("entorno", "sesion")),
@@ -1439,7 +1515,7 @@ def _configuracion(rep: Repeticion) -> dict[str, Any]:
         "copia_fecha": copia.get("fecha"),
         "copia_sha256": copia.get("sha256"),
         "copia_ruta": ruta_legible(copia.get("ruta")) or None,
-        "copia_servidor": urlparse(copia.get("base_url") or "").netloc or None,
+        "copia_servidor": huella_servidor(copia.get("base_url")),
         "juez_proveedor": _toma(rep.juez, ("juez", "proveedor")),
         "juez_modelo": _toma(rep.juez, ("juez", "modelo")),
         "juez_umbral": rep.juez.get("umbral"),
@@ -1525,15 +1601,597 @@ def causas_tecnicas(reps: list[Repeticion]) -> list[dict[str, Any]]:
     return filas
 
 
+# ---------------------------------------------------------------- detalle por pregunta
+
+def _resumen_consumo(c: dict[str, Any], fuente: str) -> dict[str, Any]:
+    return {"llamadas": c["llamadas"], "llamadas_cobradas": c.get("llamadas_cobradas", c["llamadas"]),
+            "tokens_entrada": c["tokens_entrada"], "tokens_salida": c["tokens_salida"],
+            "por_modelo": c["por_modelo"], "incompleto": bool(c["costo_incompleto"]), "fuente": fuente}
+
+
+def _consumo_vacio(fuente: str) -> dict[str, Any]:
+    return {"llamadas": 0, "llamadas_cobradas": 0, "tokens_entrada": 0, "tokens_salida": 0, "por_modelo": {},
+            "incompleto": False, "fuente": fuente}
+
+
+def _por_pregunta_del_libro(libro: list[dict[str, Any]], modelo: str | None
+                            ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """Las líneas de un libro de consumo sumadas por pregunta (``consumo_libro``) y las que no dicen
+    de qué pregunta son."""
+    por: dict[str, list[dict[str, Any]]] = {}
+    sueltas = []
+    for linea in libro:
+        i = linea.get("pregunta")
+        if i:
+            por.setdefault(str(i), []).append(linea)
+        else:
+            sueltas.append(linea)
+    return {i: _resumen_consumo(consumo_libro(lineas, 0, modelo), "libro") for i, lineas in por.items()}, sueltas
+
+
+def consumo_por_pregunta(rep: Repeticion) -> tuple[dict[str, dict[str, dict[str, Any]]], list[str]]:
+    """(``{id: {"bot": consumo, "juez": consumo}}``, avisos) de una repetición.
+
+    Bot: del libro ``consumo_bot.jsonl``, que anota cada llamada con su pregunta (``pregunta``),
+    así que cuenta lo pagado: reintentos, turnos previos de la conversación e intentos descartados
+    con --repetir-saturadas. Sin libro (o con un libro cuyas líneas no dicen la pregunta), de la fila
+    de la corrida: la respuesta vigente y sus turnos previos, sin reintentos (``fuente``
+    «respuestas»). Juez: igual, con ``consumo_juez.jsonl`` o con la fila del juicio. Cada consumo:
+    llamadas, llamadas cobradas, tokens de entrada y de salida, tokens por modelo, si está incompleto
+    y de dónde sale."""
+    salida: dict[str, dict[str, dict[str, Any]]] = {}
+    avisos: list[str] = []
+    m_bot, m_juez = modelo_bot(rep.corrida), modelo_juez(rep.juez)
+    for clave, libro, modelo in (("bot", rep.libro_bot, m_bot), ("juez", rep.libro_juez, m_juez)):
+        if libro is not None and any(x.get("pregunta") for x in libro):
+            por, sueltas = _por_pregunta_del_libro(libro, modelo)
+            for i, c in por.items():
+                salida.setdefault(i, {})[clave] = c
+            con_tokens = [x for x in sueltas if x.get("tokens_entrada") or x.get("tokens_salida")]
+            if con_tokens:
+                avisos.append(f"{_plural(len(con_tokens), 'llamada')} del libro de consumo del {clave} no "
+                              f"{'dice' if len(con_tokens) == 1 else 'dicen'} de qué pregunta "
+                              f"{'es' if len(con_tokens) == 1 else 'son'}: cuentan en el total, no en el detalle "
+                              "por pregunta")
+            continue
+        filas = (rep.corrida.get("resultados") or []) if clave == "bot" else (rep.juez.get("resultados") or [])
+        for f in filas:
+            if not f.get("id"):
+                continue
+            if clave == "bot":
+                datos = {"llamadas": int(f.get("llamadas_llm") or 0) + int(f.get("llamadas_llm_previas") or 0),
+                         **clases_llamadas([f]),
+                         "tokens_entrada": int(f.get("tokens_entrada") or 0) + int(f.get("tokens_entrada_previos") or 0),
+                         "tokens_salida": int(f.get("tokens_salida") or 0) + int(f.get("tokens_salida_previos") or 0)}
+                perdido = bool(f.get("consumo_perdido"))
+            else:
+                datos = {"llamadas": int(f.get("llamadas") or 0), "tokens_entrada": int(f.get("tokens_entrada") or 0),
+                         "tokens_salida": int(f.get("tokens_salida") or 0)}
+                perdido = bool(f.get("consumo_perdido"))
+            c = _motivos(_consumo_de(datos, modelo), perdido)
+            salida.setdefault(str(f["id"]), {})[clave] = _resumen_consumo(c, "respuestas")
+    return salida, avisos
+
+
+def metadatos_banco(corrida: dict[str, Any], banco: Path | None, juez: dict[str, Any] | None = None
+                    ) -> tuple[dict[str, str], dict[str, dict[str, Any]], str | None]:
+    """(categorías, metadatos por pregunta, aviso) según el banco (el de ``banco`` o el que registra
+    la corrida).
+
+    Las categorías (que entran en las cifras por categoría) solo se toman si el banco es el de la
+    corrida en lo que se mide (su huella sin puntuales ni etiquetas o, si la corrida no la guarda,
+    la completa). Los metadatos del detalle (texto, conversación, intención, etiquetas, respuesta
+    esperada, herramientas aceptadas, valores prohibidos) se toman siempre que el banco se pueda
+    leer: las etiquetas no se miden y conviene filtrar también corridas viejas con las de ahora.
+    ``vigente`` dice, por pregunta, si lo que se mide es igual al de la corrida (None: no se sabe).
+    Si la corrida no guarda la huella por pregunta, se usa la del juicio (``juez``): si el banco de
+    ahora es, en lo que se mide, el que usó el juez, solo difieren de la corrida las preguntas de
+    ``banco_cambios_aceptados`` (el juez las calculó con el banco de la corrida)."""
+    info = (corrida.get("corrida") or {}).get("banco") or {}
+    ruta = banco or (Path(info["ruta"]) if info.get("ruta") else None)
+    if ruta is None or not ruta.exists():
+        return {}, {}, None
+    try:
+        cargado = cargar_banco(ruta)
+        huella = huella_sin_puntuales(ruta)
+        if info.get("sha256_sin_puntuales"):
+            igual = huella.sha256 == info["sha256_sin_puntuales"]
+        else:
+            igual = bool(info.get("sha256")) and sha256_banco(ruta) == info["sha256"]
+    except (OSError, ValueError) as exc:
+        return {}, {}, f"no se pudo leer el banco {ruta_legible(ruta)}: {motivo_lectura(exc)}"
+    guardadas = (info.get("huellas_sin_puntuales") or {}).get("preguntas")
+    del_juez = (juez or {}).get("corrida") or {}
+    if not igual and del_juez.get("banco_sha256_sin_puntuales") == huella.sha256:
+        igual = True  # el juez comprobó que la corrida se hizo con este banco (en lo que se mide)
+    # Cambios que el juez calculó contra el banco de la corrida, si el de ahora es el que usó él.
+    aceptados = (set(del_juez.get("banco_cambios_aceptados") or [])
+                 if del_juez.get("banco_sha256_sin_puntuales_usado") == huella.sha256
+                 and del_juez.get("banco_sha256_sin_puntuales") and not del_juez.get("banco_distinto_permitido")
+                 else None)
+    meta = {}
+    for p in cargado.preguntas:
+        if igual:
+            vigente: bool | None = True
+        elif isinstance(guardadas, dict) and p.id in guardadas:
+            vigente = guardadas[p.id] == huella.preguntas.get(p.id)
+        elif aceptados is not None:
+            vigente = p.id not in aceptados
+        else:
+            vigente = None
+        meta[p.id] = {"tipo": p.tipo, "texto": p.texto_resuelto(), "conversacion": list(p.conversacion),
+                      "intencion": p.intencion, "etiquetas": list(p.etiquetas), "sesion": p.sesion,
+                      "respuesta_esperada": p.respuesta_esperada, "parametros": dict(p.parametros),
+                      "herramientas_aceptadas": p.herramientas_aceptadas,
+                      "valores_prohibidos": [str(x) for x in p.valores_prohibidos],
+                      "huella": huella.preguntas.get(p.id), "vigente": vigente}
+    if igual:
+        return {p.id: p.tipo for p in cargado.preguntas}, meta, None
+    return {}, meta, (f"el banco {ruta_legible(ruta)} no es el de la corrida (otra huella): no se usa para las "
+                      "categorías; la intención, las etiquetas, el texto y la respuesta esperada del detalle son los "
+                      "del banco de ahora")
+
+
+def _rellenar(texto: str | None, datos: dict[str, Any]) -> str | None:
+    """El texto con sus ``{marcadores}`` llenos (los que no tienen valor quedan tal cual)."""
+    if texto is None:
+        return None
+    return re.sub(r"\{(\w+)\}", lambda m: str(datos.get(m.group(1), m.group(0))), texto)
+
+
+def _por_que(estado: str, juicio: dict[str, Any] | None, nota_fuera: str, fallo_bot: bool) -> str:
+    """Por qué una repetición quedó como quedó, en una frase corta."""
+    j = juicio or {}
+    if estado == CORRECTA:
+        return "cumple todo lo que se le pide"
+    if estado in (PARCIAL, INCORRECTA):
+        if fallo_bot:
+            return "respuesta fallida del bot: cuenta como incorrecta"
+        if j.get("prohibidos"):
+            return f"nombra lo que no debe ({', '.join(map(str, j['prohibidos']))}): cuenta como incorrecta"
+        return _nota_juez(j) if j else ""
+    base = NOMBRE_ESTADO.get(estado, estado)
+    detalle = nota_fuera or (_nota_juez(j) if j and j.get("outcome") not in (JUZGADA, None) else "")
+    return f"{base}: {detalle}" if detalle and detalle != base else base
+
+
+def criterios_que_fallan(juicio: dict[str, Any] | None) -> list[str]:
+    """Los criterios de la rúbrica que el juez dio por no cumplidos (en el orden de ``CRITERIOS``)."""
+    j = juicio or {}
+    if j.get("outcome") != JUZGADA:
+        return []
+    criterios = j.get("criterios") if isinstance(j.get("criterios"), dict) else {}
+    return [n for n in CRITERIOS if isinstance(criterios.get(n), dict) and criterios[n].get("aplica")
+            and not criterios[n].get("cumple")]
+
+
+def causa_caso(estado: str, fallan: list[str], *, fallo_bot: bool, prohibidos: list[str],
+               herramientas_ok: bool | None, palabras: int | None, max_palabras: int | None) -> str | None:
+    """Por qué un caso parcial o incorrecto no fue correcto (una clave de ``CAUSAS``, la más grave);
+    None si fue correcto o no se calificó."""
+    if estado not in (PARCIAL, INCORRECTA):
+        return None
+    if fallo_bot:
+        return "fallo_bot"
+    if prohibidos:
+        return "prohibidos"
+    if any(c in fallan for c in CRITERIOS_CONTENIDO):
+        return "contenido"
+    if "herramienta" in fallan or herramientas_ok is False:
+        return "herramienta"
+    if "claridad" in fallan or (palabras is not None and max_palabras and palabras > max_palabras):
+        return "largo_claridad"
+    return "otra"
+
+
+def _juntar_consumos(consumos: list[dict[str, Any] | None]) -> dict[str, Any] | None:
+    reales = [c for c in consumos if c]
+    if not reales:
+        return None
+    fuentes = sorted({c["fuente"] for c in reales})
+    return {"llamadas": sum(c["llamadas"] for c in reales),
+            "llamadas_cobradas": sum(c["llamadas_cobradas"] for c in reales),
+            "tokens_entrada": sum(c["tokens_entrada"] for c in reales),
+            "tokens_salida": sum(c["tokens_salida"] for c in reales),
+            "por_modelo": _juntar_modelos([c["por_modelo"] for c in reales]),
+            "incompleto": any(c["incompleto"] for c in reales), "fuente": "+".join(fuentes)}
+
+
+def ampliar_detalle(filas: list[dict[str, Any]], reps: list[Repeticion], clases: list[dict[str, Any]],
+                    vector: dict[str, dict[str, Any]], precios: dict[str, list[float]] | None
+                    ) -> list[str]:
+    """Completa cada fila de ``detalle_preguntas`` con lo que muestra el detalle navegable (y
+    guarda informe.json para comparar): sección, intención, etiquetas, texto, respuesta esperada,
+    si entra en la cifra y su puntaje, la estabilidad y, por repetición, el resultado y por qué,
+    las preguntas puntuales que fallaron y las grises, herramientas, valores prohibidos, largo, la
+    respuesta del bot y los tokens del bot y del juez; más los tokens y el costo de la pregunta.
+    Devuelve los avisos (consumo sin pregunta asignada)."""
+    nrep = len(reps)
+    consumos, avisos = [], []
+    for r in reps:
+        c, a = consumo_por_pregunta(r)
+        consumos.append(c)
+        avisos += [x for x in a if x not in avisos]
+    filas_corrida = [_filas_corrida(r) for r in reps]
+    juicios = [{x["id"]: x for x in _juicios(r)} for r in reps]
+    fallidas = [fallos_bot(r.corrida) for r in reps]
+    meta_todas: dict[str, dict[str, Any]] = {}
+    for r in reps:
+        for i, m in r.banco_meta.items():
+            meta_todas.setdefault(i, m)
+    calculados = reps[0].corrida.get("valores_calculados") or {}
+    max_palabras = reps[0].juez.get("max_palabras")
+    huellas_corrida = _toma(reps[0].corrida, ("corrida", "banco", "huellas_sin_puntuales", "preguntas"))
+    for q in filas:
+        i = q["id"]
+        meta = meta_todas.get(i) or {}
+        primera = next((f[i] for f in filas_corrida if i in f), {})
+        parametros = {**(meta.get("parametros") or {}), **((calculados.get(i) or {}).get("parametros") or {})}
+        en_cifra = i in vector
+        calificadas = [e for e in q["resultados"] if e in (CORRECTA, PARCIAL, INCORRECTA)]
+        if nrep == 1:
+            estabilidad = "una_repeticion"
+        elif not calificadas:
+            estabilidad = "sin_calificar"
+        else:
+            estabilidad = "inestable" if q["inestable"] else "estable"
+        por_rep = []
+        for k in range(nrep):
+            fila = filas_corrida[k].get(i)
+            j = juicios[k].get(i)
+            nota = next((clases[k]["fuera"][m][i] for m, _ in MOTIVOS_FUERA if clases[k]["fuera"][m].get(i)), "")
+            detalle = (j or {}).get("puntuales") or []
+            textos = {x.get("id"): x for x in detalle}
+            fallan = [{"id": x["id"], "categoria": x.get("categoria"), "p_si": x.get("p_si"), "pregunta": x["pregunta"]}
+                      for x in describir_unidades(detalle, list((j or {}).get("puntuales_fallan") or []))]
+            grises = [{"id": x.get("id"), "categoria": x.get("categoria"), "p_si": x.get("p_si"),
+                       "pregunta": x.get("pregunta"), "cumple": x.get("cumple")}
+                      for x in detalle if x.get("zona_gris")]
+            uso = consumos[k].get(i) or {}
+            respuesta = (fila or {}).get("respuesta")
+            prohibidos = sorted({str(x) for x in [*((j or {}).get("prohibidos") or []),
+                                                  *((fila or {}).get("prohibidos") or [])]})
+            palabras = contar_palabras(respuesta) if fila else None
+            fallan_criterios = criterios_que_fallan(j)
+            por_rep.append({
+                "estado": q["resultados"][k],
+                "por_que": _corto(_por_que(q["resultados"][k], j, nota, i in fallidas[k]), 240),
+                "criterios_fallan": fallan_criterios,
+                "causa": causa_caso(q["resultados"][k], fallan_criterios, fallo_bot=i in fallidas[k],
+                                    prohibidos=prohibidos, herramientas_ok=(fila or {}).get("herramientas_ok"),
+                                    palabras=palabras, max_palabras=max_palabras),
+                "puntuales_fallan": fallan, "grises": grises,
+                "dudosa": bool((j or {}).get("dudosa")),
+                "dudosa_por": [{"id": d, "pregunta": (textos.get(d) or {}).get("pregunta")}
+                               for d in (j or {}).get("dudosa_por") or []],
+                "herramientas_usadas": list((fila or {}).get("herramientas_usadas") or []) if fila else None,
+                "herramientas_ok": (fila or {}).get("herramientas_ok"),
+                "prohibidos": prohibidos,
+                "palabras": palabras,
+                "respuesta": respuesta if fila else None,
+                "consumo": {"bot": uso.get("bot"), "juez": uso.get("juez")},
+            })
+        bot = _juntar_consumos([x["consumo"]["bot"] for x in por_rep])
+        juez = _juntar_consumos([x["consumo"]["juez"] for x in por_rep])
+        por_modelo = _juntar_modelos([c["por_modelo"] for c in (bot, juez) if c])
+        huella = (huellas_corrida or {}).get(i) if isinstance(huellas_corrida, dict) else None
+        q.update({
+            "seccion": seccion_de(i),
+            "intencion": meta.get("intencion") or None,
+            "etiquetas": list(meta.get("etiquetas") or []),
+            "sesion": meta.get("sesion") or None,
+            "texto": primera.get("texto_enviado") or meta.get("texto"),
+            "conversacion": [t for t in meta.get("conversacion") or [] if isinstance(t, dict)],
+            "respuesta_esperada": _rellenar(meta.get("respuesta_esperada"), parametros),
+            "herramientas_aceptadas": meta.get("herramientas_aceptadas"),
+            "valores_prohibidos_banco": list(meta.get("valores_prohibidos") or []),
+            "metadatos_vigentes": meta.get("vigente") if meta else None,
+            "huella_banco": huella or (meta.get("huella") if meta.get("vigente") else None),
+            "max_palabras": max_palabras,
+            "en_cifra": en_cifra,
+            "puntaje": vector[i]["puntaje"] if en_cifra else None,
+            "puntaje_aceptable": vector[i]["puntaje_aceptable"] if en_cifra else None,
+            "estabilidad": estabilidad,
+            "por_repeticion": por_rep,
+            "consumo": {"bot": bot, "juez": juez, "por_modelo": por_modelo,
+                        "costo_usd": costo_tokens(por_modelo, precios)},
+        })
+        if not q["tipo"] and meta.get("tipo"):
+            q["tipo"] = meta["tipo"]
+    return avisos
+
+
+def _tokens_de(q: dict[str, Any], clave: str) -> dict[str, list[int]] | None:
+    """Tokens por modelo del bot o del juez de una pregunta (None si el informe no los guarda)."""
+    consumo = q.get("consumo")
+    if not isinstance(consumo, dict):
+        return None
+    c = consumo.get(clave)
+    return (c or {}).get("por_modelo") or {}
+
+
+def causas_de(q: dict[str, Any]) -> list[str | None] | None:
+    """La causa de cada repetición de una pregunta (``causa_caso``), de una fila del detalle o de
+    una compacta; None si el informe no la guarda (esquema /2)."""
+    if isinstance(q.get("causas"), list):
+        return q["causas"]
+    por = q.get("por_repeticion")
+    return [x.get("causa") for x in por] if isinstance(por, list) else None
+
+
+def metricas_grupo(preguntas: list[dict[str, Any]], precios: dict[str, list[float]] | None) -> dict[str, Any]:
+    """Las cifras de un grupo de preguntas del detalle (las de un filtro): cuántas hay, cuántas
+    entran en la cifra principal (calificadas en todas las repeticiones), la precisión y las
+    aceptables (promedio de sus puntajes), los casos por resultado (sumando repeticiones), los
+    parciales e incorrectos por causa (``CAUSAS``), las dudosas e inestables, y los tokens y el
+    costo del bot y del juez. Es la misma cuenta que ``metricas`` del JS del HTML. Tokens None:
+    algún informe viejo no los guarda por pregunta."""
+    en = [q for q in preguntas if q.get("en_cifra")]
+    casos = {CORRECTA: 0, PARCIAL: 0, INCORRECTA: 0, "otro": 0}
+    causas = {k: 0 for k in CAUSAS}
+    for q in preguntas:
+        ks = causas_de(q) or []
+        for n, e in enumerate(q.get("resultados") or []):
+            casos[e if e in (CORRECTA, PARCIAL, INCORRECTA) else "otro"] += 1
+            if e in (PARCIAL, INCORRECTA):
+                causas[ks[n] if n < len(ks) and ks[n] in CAUSAS else "otra"] += 1
+    tokens: dict[str, Any] = {}
+    for clave in ("bot", "juez"):
+        partes = [_tokens_de(q, clave) for q in preguntas]
+        tokens[clave] = None if any(x is None for x in partes) else _juntar_modelos(partes)
+    tokens["total"] = (None if tokens["bot"] is None or tokens["juez"] is None
+                       else _juntar_modelos([tokens["bot"], tokens["juez"]]))
+    return {"preguntas": len(preguntas), "calificadas_en_todas": len(en),
+            "precision": _tasa(sum(q["puntaje"] for q in en), len(en)),
+            "aceptables": _tasa(sum(q.get("puntaje_aceptable") or 0 for q in en), len(en)),
+            "casos": casos, "causas": causas,
+            "dudosas": sum(1 for q in preguntas if q.get("dudosa")),
+            "inestables": sum(1 for q in preguntas if q.get("inestable")),
+            "tokens": tokens,
+            "costo_usd": {k: (None if v is None else costo_tokens(v, precios)) for k, v in tokens.items()}}
+
+
+def valores_de(q: dict[str, Any], dimension: str) -> list[str]:
+    """Los valores de una pregunta en una dimensión de los filtros (las etiquetas pueden ser varias;
+    sin intención o sin etiqueta, ``SIN_VALOR``)."""
+    if dimension == "etiqueta":
+        return list(q.get("etiquetas") or []) or [SIN_VALOR]
+    if dimension == "seccion":
+        return [q.get("seccion") or seccion_de(q.get("id"))]
+    return [q.get(dimension) or SIN_VALOR]
+
+
+def texto_causas(causas: dict[str, int]) -> str:
+    """«contenido, alcance o unidades: 3 · solo la herramienta: 1» (las que no son 0) o «ninguna».
+    Es ``textoCausas`` del JS del detalle."""
+    partes = [f"{CAUSAS[k]}: {_num(v)}" for k, v in causas.items() if v]
+    return " · ".join(partes) if partes else "ninguna"
+
+
+def filtros(preguntas: list[dict[str, Any]], precios: dict[str, list[float]] | None) -> dict[str, Any]:
+    """``{dimensión: {valor: metricas_grupo}}`` para sección, categoría, intención, etiqueta y sesión."""
+    salida: dict[str, Any] = {}
+    for dim in DIMENSIONES:
+        valores = sorted({v for q in preguntas for v in valores_de(q, dim)}, key=lambda v: (v == SIN_VALOR, v))
+        salida[dim] = {v: metricas_grupo([q for q in preguntas if v in valores_de(q, dim)], precios)
+                       for v in valores}
+    return salida
+
+
+# ---------------------------------------------------------------- comparar con otro informe
+
+# Configuración que se muestra si cambió frente al informe anterior (no impide comparar).
+CLAVES_COMPARAR = {"modelo": "el modelo del bot", "proveedor": "el proveedor del bot",
+                   "prompt_sha256": "el prompt", "top_k": "el top_k del RAG", "umbral_rag": "el parecido mínimo del RAG",
+                   "copia_sha256": "la copia de la API", "wiki_sha256": "la wiki",
+                   "juez_modelo": "el modelo del juez", "rubrica_sha256": "el juez (rúbrica y parámetros)"}
+
+
+def _compacta(q: dict[str, Any], vector: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Lo que hace falta de una pregunta para filtrar y comparar (de un informe nuevo o viejo: en
+    uno con esquema /2 el puntaje sale de ``por_pregunta`` y no hay tokens por pregunta)."""
+    i = q.get("id")
+    if "en_cifra" in q:
+        en_cifra, puntaje, aceptable = q["en_cifra"], q.get("puntaje"), q.get("puntaje_aceptable")
+    else:
+        v = (vector or {}).get(i)
+        en_cifra = v is not None
+        puntaje, aceptable = (v or {}).get("puntaje"), (v or {}).get("puntaje_aceptable")
+    return {"id": i, "seccion": q.get("seccion") or seccion_de(i), "tipo": q.get("tipo") or "",
+            "intencion": q.get("intencion"), "etiquetas": list(q.get("etiquetas") or []), "sesion": q.get("sesion"),
+            "resultados": list(q.get("resultados") or []), "causas": causas_de(q),
+            "en_cifra": bool(en_cifra), "puntaje": puntaje,
+            "puntaje_aceptable": aceptable, "dudosa": bool(q.get("dudosa")), "inestable": bool(q.get("inestable")),
+            "huella_banco": q.get("huella_banco"),
+            "consumo": ({"bot": {"por_modelo": _tokens_de(q, "bot")}, "juez": {"por_modelo": _tokens_de(q, "juez")}}
+                        if isinstance(q.get("consumo"), dict) else None)}
+
+
+def preguntas_anteriores(actual: dict[str, Any], anterior: dict[str, Any]) -> list[dict[str, Any]]:
+    """Las preguntas del informe anterior, compactas, agrupadas con los metadatos de ahora (sección,
+    categoría, intención, etiquetas y sesión del informe actual) para que un filtro tome las mismas
+    preguntas en los dos; las que ya no están conservan los suyos."""
+    ahora = {q["id"]: q for q in actual.get("preguntas") or []}
+    salida = []
+    for q in anterior.get("preguntas") or []:
+        c = _compacta(q, anterior.get("por_pregunta"))
+        if c["id"] in ahora:
+            a = ahora[c["id"]]
+            c.update(seccion=a.get("seccion") or seccion_de(c["id"]), tipo=a.get("tipo") or c["tipo"],
+                     intencion=a.get("intencion"), etiquetas=list(a.get("etiquetas") or []), sesion=a.get("sesion"))
+        salida.append(c)
+    return salida
+
+
+def _diferencia(a: float | None, b: float | None, decimales: int = 6) -> float | None:
+    return None if a is None or b is None else round(a - b, decimales)
+
+
+def _por_rep(valor: float | None, nrep: int | None) -> float | None:
+    """Un costo dividido entre las repeticiones (None si falta alguno)."""
+    return None if valor is None or not nrep else round(valor / nrep, 8)
+
+
+def repeticiones_de(inf: dict[str, Any]) -> int | None:
+    """Cuántas repeticiones junta un informe (None si no lo dice)."""
+    n = (inf.get("principal") or {}).get("repeticiones")
+    if isinstance(n, int) and not isinstance(n, bool) and n > 0:
+        return n
+    reps = inf.get("repeticiones")
+    return len(reps) if isinstance(reps, list) and reps else None
+
+
+def version_esquema(esquema: Any) -> int | None:
+    """El número de versión de un esquema ``colflux-eval-informe/N`` (None si no tiene uno)."""
+    m = re.fullmatch(re.escape(PREFIJO_ESQUEMA) + r"(\d+)", str(esquema or ""))
+    return int(m.group(1)) if m else None
+
+
+def _comparar_grupo(ahora: dict[str, Any], antes: dict[str, Any], nrep_ahora: int | None,
+                    nrep_antes: int | None) -> dict[str, Any]:
+    c_ahora, c_antes = ahora["costo_usd"]["total"], antes["costo_usd"]["total"]
+    return {"ahora": ahora, "antes": antes,
+            "diferencia_puntos": _diferencia(ahora["precision"], antes["precision"]),
+            "diferencia_costo_usd": _diferencia(c_ahora, c_antes, 8),
+            "diferencia_costo_por_repeticion_usd": _diferencia(_por_rep(c_ahora, nrep_ahora),
+                                                               _por_rep(c_antes, nrep_antes), 8)}
+
+
+def comparar_informes(actual: dict[str, Any], anterior: dict[str, Any],
+                      precios: dict[str, list[float]] | None, origen: str | None = None) -> dict[str, Any]:
+    """La comparación con un informe anterior (``--comparar-con``): la cifra principal y el costo
+    (los dos con los precios de este informe, para que la diferencia sea solo de tokens), también
+    por repetición (el costo suma repeticiones: si los dos informes no juntan las mismas, el total
+    no se compara directo y se avisa), lo mismo por cada valor de cada filtro, el cambio de cada
+    pregunta (mejoró, empeoró, igual…) y si los bancos difieren en lo que se mide (avisos). Un
+    informe anterior con esquema /2 no guarda los tokens por pregunta: su costo por filtro queda
+    sin dato."""
+    avisos: list[str] = []
+    antes = preguntas_anteriores(actual, anterior)
+    ahora = [_compacta(q) for q in actual.get("preguntas") or []]
+    por_id_antes = {q["id"]: q for q in antes}
+    por_id_ahora = {q["id"]: q for q in ahora}
+    # Banco: lo que se mide (huella sin puntuales ni etiquetas) y, si se puede, pregunta por pregunta.
+    sha_ahora = (actual.get("configuracion") or {}).get("banco_sha256_sin_puntuales")
+    sha_antes = (anterior.get("configuracion") or {}).get("banco_sha256_sin_puntuales")
+    cambiadas = sorted(i for i in por_id_ahora.keys() & por_id_antes.keys()
+                       if por_id_ahora[i]["huella_banco"] and por_id_antes[i]["huella_banco"]
+                       and por_id_ahora[i]["huella_banco"] != por_id_antes[i]["huella_banco"])
+    if sha_ahora and sha_antes:
+        igual: bool | None = sha_ahora == sha_antes
+    else:
+        igual = None
+    if igual is False:
+        avisos.append("los bancos de los dos informes difieren en lo que se mide (respuestas esperadas, textos o "
+                      "valores)" + (f"; cambiaron {', '.join(cambiadas)}: su diferencia mezcla el cambio del bot "
+                                     "con el del banco" if cambiadas else
+                                     "; no se sabe en qué preguntas (algún informe no guarda la huella por pregunta)"))
+    elif igual is None:
+        avisos.append("no se puede comprobar que los dos informes midan con el mismo banco: alguno no guarda la "
+                      "huella del banco sin puntuales")
+    version, version_actual = version_esquema(anterior.get("esquema")), version_esquema(ESQUEMA_INFORME)
+    if version is not None and version_actual is not None and version < version_actual:
+        avisos.append(f"el informe anterior es de una versión anterior ({anterior.get('esquema')}): no guarda los "
+                      "tokens por pregunta, las etiquetas ni por qué falló cada pregunta, así que su costo por filtro "
+                      "queda sin dato y se agrupa con las etiquetas de ahora")
+    elif version != version_actual:
+        avisos.append(f"el informe anterior es de una versión que este programa no conoce "
+                      f"({anterior.get('esquema') or 'sin esquema'}; este arma {ESQUEMA_INFORME}): se compara con lo "
+                      "que se reconoce de él; si es más nuevo, actualiza el repositorio y vuelve a armar el informe")
+    nrep_ahora, nrep_antes = repeticiones_de(actual), repeticiones_de(anterior)
+    if nrep_ahora != nrep_antes:
+        avisos.append(f"el informe anterior junta {_repeticiones_texto(nrep_antes)} y este "
+                      f"{_repeticiones_texto(nrep_ahora)}: el costo total y los casos suman repeticiones, así que no "
+                      "se comparan directo; compara el costo por repetición (la precisión sí es comparable)")
+    conf_a, conf_b = actual.get("configuracion") or {}, anterior.get("configuracion") or {}
+    cambios_conf = [nombre for clave, nombre in CLAVES_COMPARAR.items()
+                    if _normal(conf_a.get(clave)) != _normal(conf_b.get(clave))]
+    if "el modelo del juez" in cambios_conf or "el juez (rúbrica y parámetros)" in cambios_conf:
+        avisos.append("cambió el juez entre los dos informes: la diferencia mezcla el cambio del bot con el del juez")
+    # Global: la cifra principal de cada informe; el costo, con los precios de este informe.
+    total_ahora = ((actual.get("costo") or {}).get("total") or {}).get("por_modelo") or {}
+    total_antes = ((anterior.get("costo") or {}).get("total") or {}).get("por_modelo") or {}
+    p_ahora = ((actual.get("principal") or {}).get("precision") or {}).get("valor")
+    p_antes = ((anterior.get("principal") or {}).get("precision") or {}).get("valor")
+    glob = {"precision_ahora": p_ahora, "precision_antes": p_antes,
+            "calificadas_ahora": (actual.get("principal") or {}).get("calificadas_en_todas"),
+            "calificadas_antes": (anterior.get("principal") or {}).get("calificadas_en_todas"),
+            "diferencia_puntos": _diferencia(p_ahora, p_antes),
+            "tokens_ahora": total_ahora, "tokens_antes": total_antes,
+            "costo_ahora_usd": costo_tokens(total_ahora, precios), "costo_antes_usd": costo_tokens(total_antes, precios),
+            "repeticiones_ahora": nrep_ahora, "repeticiones_antes": nrep_antes}
+    glob["diferencia_costo_usd"] = _diferencia(glob["costo_ahora_usd"], glob["costo_antes_usd"], 8)
+    glob["costo_por_repeticion_ahora_usd"] = _por_rep(glob["costo_ahora_usd"], nrep_ahora)
+    glob["costo_por_repeticion_antes_usd"] = _por_rep(glob["costo_antes_usd"], nrep_antes)
+    glob["diferencia_costo_por_repeticion_usd"] = _diferencia(glob["costo_por_repeticion_ahora_usd"],
+                                                              glob["costo_por_repeticion_antes_usd"], 8)
+    por_filtro: dict[str, Any] = {}
+    for dim in DIMENSIONES:
+        valores = sorted({v for q in [*ahora, *antes] for v in valores_de(q, dim)}, key=lambda v: (v == SIN_VALOR, v))
+        por_filtro[dim] = {v: _comparar_grupo(metricas_grupo([q for q in ahora if v in valores_de(q, dim)], precios),
+                                              metricas_grupo([q for q in antes if v in valores_de(q, dim)], precios),
+                                              nrep_ahora, nrep_antes)
+                           for v in valores}
+    por_pregunta = []
+    for i in [*por_id_ahora, *(x for x in por_id_antes if x not in por_id_ahora)]:
+        a, b = por_id_ahora.get(i), por_id_antes.get(i)
+        if b is None:
+            cambio = "nueva"
+        elif a is None:
+            cambio = "quitada"
+        elif not (a["en_cifra"] and b["en_cifra"]):
+            cambio = "sin_comparar"
+        elif a["puntaje"] > b["puntaje"]:
+            cambio = "mejoro"
+        elif a["puntaje"] < b["puntaje"]:
+            cambio = "empeoro"
+        else:
+            cambio = "igual"
+        por_pregunta.append({"id": i, "cambio": cambio, "puntaje_ahora": (a or {}).get("puntaje"),
+                             "puntaje_antes": (b or {}).get("puntaje"),
+                             "resultados_ahora": (a or {}).get("resultados"),
+                             "resultados_antes": (b or {}).get("resultados"),
+                             "banco_cambio": i in cambiadas})
+    return {"anterior": {"titulo": anterior.get("titulo"), "generado": anterior.get("generado"),
+                         "esquema": anterior.get("esquema"), "archivo": origen,
+                         "repeticiones": [r.get("id") for r in anterior.get("repeticiones") or []
+                                          if isinstance(r, dict)],
+                         "numero_repeticiones": nrep_antes},
+            "repeticiones_ahora": nrep_ahora,
+            "banco_igual": igual, "preguntas_con_banco_distinto": cambiadas, "configuracion_cambiada": cambios_conf,
+            "avisos": avisos, "global": glob, "por_filtro": por_filtro, "por_pregunta": por_pregunta,
+            "cambios": {k: sum(1 for x in por_pregunta if x["cambio"] == k) for k in CAMBIOS},
+            "preguntas_antes": antes,
+            # Filtros del detalle que el informe anterior no permite aplicar (no guarda el dato).
+            "filtros_sin_dato_antes": [nombre for nombre, claves in (("resultado", ("resultados",)),
+                                                                     ("dudosas", ("dudosa", "inestable")))
+                                       if any(not any(k in q for k in claves)
+                                              for q in anterior.get("preguntas") or [])]}
+
+
+def _repeticiones_texto(n: int | None) -> str:
+    return "un número de repeticiones que no dice" if n is None else _plural(n, "repetición", "repeticiones")
+
+
 def construir_informe(reps: list[Repeticion], *, titulo: str = TITULO, permitir_incompletas: bool = False,
                       meta: float = conc.META, generado: str | None = None, comando: str | None = None,
-                      precios: dict[str, list[float]] | None = None, precios_fecha: str | None = None
+                      precios: dict[str, list[float]] | None = None, precios_fecha: str | None = None,
+                      anterior: dict[str, Any] | None = None, anterior_origen: str | None = None
                       ) -> dict[str, Any]:
     """Arma el informe (función pura: no lee ni escribe archivos). Lanza ``ErrorInforme`` si las
     corridas no son comparables o, sin ``permitir_incompletas``, si alguna no terminó. ``precios``
     (USD por millón de tokens, ``{"modelo": [entrada, salida]}``) y ``precios_fecha`` son opcionales:
-    sin ellos el informe lleva solo tokens y el costo queda «sin precio» (el HTML deja ponerlos)."""
+    sin ellos el informe lleva solo tokens y el costo queda «sin precio» (el HTML deja ponerlos).
+    ``anterior``: un informe.json anterior (``--comparar-con``) con el que se compara
+    (``comparacion``)."""
     precios = validar_precios(precios) if precios is not None else None
+    if anterior is not None:
+        if not isinstance(anterior.get("preguntas"), list):
+            raise ErrorInforme("el informe anterior no tiene la lista de preguntas: no es un informe.json de "
+                               "evaluacion.informe")
+        problema = problema_informe_anterior(anterior)
+        if problema:
+            raise ErrorInforme(f"el informe anterior está mal formado: {problema}")
     if not 1 <= len(reps) <= MAX_REPETICIONES:
         raise ErrorInforme(f"el informe junta de 1 a {MAX_REPETICIONES} corridas (llegaron {len(reps)})")
     if not 0 < meta <= 1:
@@ -1571,7 +2229,10 @@ def construir_informe(reps: list[Repeticion], *, titulo: str = TITULO, permitir_
     if config["umbral_rag"] is None:
         avisos.append("la corrida no registra el parecido mínimo del RAG (min_score): no se pudo comprobar que "
                       "sea el mismo")
-    if not any(r.tipos_banco for r in reps):
+    for r in reps:
+        if r.banco_aviso and r.banco_aviso not in avisos:
+            avisos.append(r.banco_aviso)
+    if not any(r.tipos_banco for r in reps) and not any(r.banco_aviso for r in reps):
         sin_tipo = [i for i in ids_ejecutados(reps[0].corrida) if not _tipo(i, reps)]
         if sin_tipo:
             avisos.append("no se encontró el banco de la corrida: la categoría de las preguntas que no corrieron "
@@ -1724,6 +2385,7 @@ def construir_informe(reps: list[Repeticion], *, titulo: str = TITULO, permitir_
     total_fuera = [sum(len(m["por_repeticion"][k]) for m in fuera) for k in range(nrep)]
 
     preguntas = detalle_preguntas(reps, clases)
+    avisos += ampliar_detalle(preguntas, reps, clases, vector, precios)
     costo = resumen_costo([costo_repeticion(r, precios) for r in reps], precios, precios_fecha)
     segunda = [r for r in reps if r.segunda_muestra is not None]
     control = concordancias(reps, meta)
@@ -1751,7 +2413,7 @@ def construir_informe(reps: list[Repeticion], *, titulo: str = TITULO, permitir_
     provisional = bool(motivos_provisional)
     motivo_provisional = "; ".join(motivos_provisional)
     ids_fuera = sorted({i for m in fuera for ids in m["por_repeticion"] for i in ids} - set(interseccion))
-    return {
+    informe = {
         "esquema": ESQUEMA_INFORME,
         "titulo": titulo,
         "generado": generado or datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -1818,8 +2480,17 @@ def construir_informe(reps: list[Repeticion], *, titulo: str = TITULO, permitir_
                                 if segunda else None),
         },
         "concordancia": control,
+        "secciones": {s: SECCIONES.get(s, s) for s in sorted({q["seccion"] for q in preguntas})},
+        "vocabulario_etiquetas": dict(ETIQUETAS),
+        "filtros": filtros(preguntas, precios),
+        # Las parciales e incorrectas de todas las preguntas (sumando repeticiones), por causa.
+        "causas_no_correctas": metricas_grupo(preguntas, precios)["causas"],
         "preguntas": preguntas,
+        "comparacion": None,
     }
+    if anterior is not None:
+        informe["comparacion"] = comparar_informes(informe, anterior, precios, anterior_origen)
+    return informe
 
 
 # ---------------------------------------------------------------- formato
@@ -2017,7 +2688,7 @@ def _seg(valor: float | None) -> str:
 
 
 _ESTILO = """
-:root{--tinta:#1d2733;--suave:#5b6673;--linea:#d5dbe1;--fondo:#f5f7f9;--bien:#1f7a4d;--medio:#9a6a00;--mal:#b3261e}
+:root{--tinta:#1d2733;--suave:#5b6673;--linea:#d5dbe1;--fondo:#f5f7f9;--bien:#1f7a4d;--medio:#8a5f00;--mal:#b3261e}
 *{box-sizing:border-box}
 body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;color:var(--tinta);margin:0 auto;
 max-width:1100px;padding:24px;line-height:1.45;font-size:15px}
@@ -2047,7 +2718,31 @@ input[aria-invalid=true]{outline:2px solid var(--mal)}
 .aviso-precios{color:var(--medio);font-weight:600}.aviso-precios:empty{display:none}
 td.num,td:has(> .costo),td:has(> strong > .costo){text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .costo{font-variant-numeric:tabular-nums}[hidden]{display:none !important}
-@media print{button,.precios .instrucciones,.precios table,.precios .controles,.aviso-precios,
+a{color:#0b5cad}a:focus-visible,summary:focus-visible,select:focus-visible,button:focus-visible,
+input:focus-visible{outline:3px solid #0b5cad;outline-offset:2px}
+.indice ul{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:4px 14px;font-size:14px}
+.parte{margin:28px 0 0;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--suave)}
+.filtros fieldset{border:1px solid var(--linea);border-radius:8px;padding:8px 12px;display:flex;flex-wrap:wrap;
+gap:8px 16px;align-items:end}.filtros legend{font-weight:600;padding:0 4px}
+.filtros label{display:flex;flex-direction:column;font-size:14px;gap:2px}.filtros label.casilla{flex-direction:row;
+align-items:center;gap:6px}.filtros select,.filtros button{font:inherit;padding:3px 6px}
+table.cifras-filtro{width:auto}
+details.pregunta{border:1px solid var(--linea);border-radius:8px;margin:8px 0;background:#fff}
+details.pregunta>summary{cursor:pointer;padding:8px 12px;list-style-position:inside}
+details.pregunta[open]>summary{border-bottom:1px solid var(--linea);background:var(--fondo)}
+details.pregunta .cuerpo{padding:4px 14px 12px}.pid{font-weight:700;margin-right:4px}
+.resumen-pregunta{display:block;color:var(--suave);font-size:.92em;margin:2px 0 0 18px}
+.marca,.etiqueta{display:inline-block;border:1px solid var(--linea);border-radius:10px;padding:0 7px;font-size:12px;
+background:var(--fondo)}.etiqueta{border-color:#8fb3d9;background:#eef4fb}
+.ficha dt{margin-top:8px}.texto-largo{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--fondo);
+border:1px solid var(--linea);border-radius:6px;padding:6px 10px;margin:2px 0}
+details.respuesta-bot{margin:4px 0}details.respuesta-bot>summary{cursor:pointer}
+h4{font-size:15px;margin:14px 0 4px}.aviso-linea{color:var(--medio);font-weight:600}
+details.pregunta h3{font-size:15px;margin:16px 0 4px}details.pregunta h4{font-size:14px;margin:12px 0 2px}
+.rep-bloque{border-left:3px solid var(--linea);padding:2px 0 2px 10px;margin:6px 0}
+.falla-titulo{font-weight:600;margin:4px 0 0}ul.fallas{margin:2px 0 6px 20px}
+ol.turnos{margin:4px 0 4px 20px;padding:0}
+@media print{.indice,.filtros,#f-cuenta,button,.precios .instrucciones,.precios table,.precios .controles,.aviso-precios,
 [data-sin-precio]{display:none !important}body{padding:0;font-size:11pt;max-width:none}h2{page-break-after:avoid}
 tr,.cifra{page-break-inside:avoid}.resumen{grid-template-columns:repeat(2,1fr)}}
 """
@@ -2090,9 +2785,21 @@ JS_COSTO = r"""
     while (d.length < 2) d += "0";
     return "USD " + miles(p[0]) + "," + d;
   }
+  // Una diferencia de costo (``texto_diferencia`` de Python): «+USD 0,01», «−USD 0,01».
+  function diferencia(v) {
+    if (v === null) return "sin precio";
+    if (v === 0) return "USD 0,00";
+    return (v > 0 ? "+" : "\u2212") + usd(Math.abs(v));
+  }
+  // datos: {t: tokens, d: divisor, x: exacto, r: tokens que se restan, dr: divisor de r}.
   function textoCosto(datos, precios) {
     var v = costoTokens(datos.t, precios);
     if (v !== null && datos.d) v = Math.round(v / datos.d * 1e8) / 1e8;
+    if (datos.r) {  // el costo de datos.t menos el de datos.r (comparación con otro informe)
+      var w = costoTokens(datos.r, precios);
+      if (w !== null && datos.dr) w = Math.round(w / datos.dr * 1e8) / 1e8;
+      return diferencia(v === null || w === null ? null : Math.round((v - w) * 1e8) / 1e8);
+    }
     return datos.x ? exacto(v) : usd(v);
   }
   function fechaLegible(f) {
@@ -2168,8 +2875,12 @@ JS_COSTO = r"""
     return JSON.stringify(Object.keys(p || {}).sort().map(function (m) { return [m, p[m]]; }));
   }
   var api = {costoTokens: costoTokens, usd: usd, exacto: exacto, textoCosto: textoCosto, frasePrecios: frasePrecios,
-             avisoPrecios: avisoPrecios, numero: numero, numEntrada: numEntrada, leerHash: leerHash};
+             avisoPrecios: avisoPrecios, numero: numero, numEntrada: numEntrada, leerHash: leerHash,
+             diferencia: diferencia};
   if (typeof module !== "undefined") { module.exports = api; return; }
+  // Para el JS del detalle: el costo de lo filtrado con los precios de los campos.
+  window.informeCosto = {textoCosto: textoCosto, costoTokens: costoTokens,
+                         precios: function () { return leerCampos().precios; }};
 
   var seccion, origen = "informe";  // de dónde salen los precios: informe, enlace o enlace roto
   function leerCampos() {
@@ -2237,6 +2948,22 @@ JS_COSTO = r"""
       document.getElementById("precios-fecha").value = h.fecha;
     }
   }
+  // Un enlace interno (el índice, «Costo», «Cómo leer»…) lleva a su sección sin cambiar la
+  // dirección, que guarda los precios (#precios=…): un ancla normal la reemplazaría. Los enlaces
+  // a una pregunta (#p-…) los atiende el JS del detalle, que además abre la tarjeta.
+  document.addEventListener("click", function (ev) {
+    if (ev.defaultPrevented || ev.button || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    var a = ev.target.closest ? ev.target.closest("a[href^='#']") : null;
+    if (!a || /^#p-/.test(a.getAttribute("href"))) return;
+    var destino;
+    try { destino = document.getElementById(decodeURIComponent(a.getAttribute("href").slice(1))); }
+    catch (e) { return; }
+    if (!destino) return;
+    ev.preventDefault();
+    if (!destino.hasAttribute("tabindex")) destino.setAttribute("tabindex", "-1");
+    destino.scrollIntoView();
+    destino.focus({preventScroll: true});
+  });
   document.addEventListener("DOMContentLoaded", function () {
     seccion = document.getElementById("precios");
     if (!seccion) return;
@@ -2261,11 +2988,11 @@ JS_COSTO = r"""
 """
 
 
-def _script_costo(costo: dict[str, Any]) -> str:
-    """El JS del costo, solo si el informe tiene la sección de precios."""
-    if not costo.get("modelos"):
-        return ""
-    return "<script>" + JS_COSTO.replace("</", "<\\/") + "</script>"
+def _script(inf: dict[str, Any]) -> str:
+    """El JS en línea: el del costo (si el informe tiene la sección de precios) y el de los filtros
+    del detalle, en un solo ``<script>``."""
+    js = (JS_COSTO if inf["costo"].get("modelos") else "") + (JS_DETALLE if inf.get("preguntas") else "")
+    return "<script>" + js.replace("</", "<\\/") + "</script>" if js else ""
 
 def _corpus_html(corpus: dict[str, Any]) -> str:
     partes = []
@@ -2521,7 +3248,45 @@ def _glosario(inf: dict[str, Any]) -> str:
          "y trajo los valores y fuentes esperados."),
         ("p50 y p95", "La mitad de las respuestas tardó el p50 o menos; 95 de cada 100, el p95 o menos."),
         ("Huella", "Un código que identifica un archivo o dato exacto: si cambia una letra, cambia la huella."),
+        ("Por qué no fueron correctas (causas)", "La causa principal de cada respuesta parcial o incorrecta; si hay "
+         "varias, cuenta la primera de esta lista: " + "; ".join(CAUSAS.values()) + ". «Contenido, alcance o "
+         "unidades»: el juez dice que el dato, lo que abarca o las unidades están mal. «Solo la herramienta»: el "
+         "contenido estaba bien, pero no usó una herramienta aceptada. «Solo largo o claridad»: se entiende mal o "
+         "se pasa del largo máximo (es una parcial)."),
     ]
+    # Lo que aparece en el detalle por pregunta (Parte 2).
+    vocabulario = inf.get("vocabulario_etiquetas") or {}
+    items += [
+        ("Sección", "El grupo del banco al que pertenece la pregunta: las letras con que empieza su id (B07 → B, "
+         "RC4.1 → RC)."),
+        ("Categoría", "El tipo de pregunta: " + ", ".join(v.lower() for v in CATEGORIAS.values()) + "."),
+        ("Intención", "Lo que busca la persona (datos, documentos, una respuesta fija, cargar un dato, algo fuera "
+         "del proyecto…); «sin intención» si el banco no la dice."),
+        ("Etiqueta", "Un tema transversal para filtrar, del vocabulario cerrado del banco"
+         + (": " + "; ".join(f"{k}: {v}" for k, v in vocabulario.items()) if vocabulario else "")
+         + ". No cambia lo que se mide."),
+        ("Sesión", "Si la pregunta se hizo sin sesión o con la sesión de un rol (p. ej. reportador). Sale del banco, "
+         "no de una etiqueta."),
+        ("Casos: correctas / parciales / incorrectas / otros", "Cada pregunta en cada repetición es un caso. «Otros»: "
+         "los que no se calificaron (falta de insumo, saturada, falla técnica, el juez no pudo, en prueba sin "
+         "juicio, no corrió…)."),
+        ("d…, n…, g_… (preguntas puntuales)", "El juez responde preguntas de sí o no sobre cada respuesta. d1, d2…: "
+         "lo que la respuesta debía decir; n1, n2…: lo que no debía hacer; g_… (p. ej. g_unidades): una regla "
+         "general que vale para muchas preguntas."),
+        ("p=0,16", "La probabilidad de «sí» que dio el juez en esa pregunta puntual (de 0 a 1)."),
+        ("Gris", f"Una pregunta puntual en la que el juez dudó (p entre {_zona_gris(inf)}): se cuenta como sí o como "
+         "no según p, pero conviene revisarla."),
+        ("Banco cambió después de medir", "La respuesta esperada, el texto o los valores de esa pregunta cambiaron "
+         "en el banco después de que el bot respondió, y el juez la calificó con el banco nuevo: el resultado mezcla "
+         "el cambio del banco con el del bot."),
+    ]
+    if inf.get("comparacion"):
+        items += [
+            ("Informe anterior y Diferencia", "La misma cifra en el informe con el que se compara y lo que cambió "
+             "(ahora menos antes). En el detalle usan los mismos filtros que «Ahora»."),
+            ("Costo por repetición", "El costo total dividido entre las repeticiones: sirve para comparar informes "
+             "que no juntan el mismo número de repeticiones."),
+        ]
     return "<dl>" + "".join(f"<dt>{_e(a)}</dt><dd>{_e(b)}</dd>" for a, b in items) + "</dl>"
 
 
@@ -2561,11 +3326,701 @@ def _fila_por_reps(ids_por_rep: list[list[str]], notas: list[dict[str, str]], nr
     return [lista(ids, nota) for ids, nota in zip(ids_por_rep, notas)]
 
 
+# ---------------------------------------------------------------- detalle navegable (HTML)
+
+TODAS = "*"  # valor de un filtro sin elegir
+NOMBRE_RESULTADO_FILTRO = {CORRECTA: "Correcta", PARCIAL: "Parcial", INCORRECTA: "Incorrecta",
+                           "otro": "No juzgada o fuera de la cifra"}
+
+# JS en línea del detalle (sin red ni librerías): filtra las tarjetas de las preguntas y recalcula
+# las cifras de lo filtrado con la misma cuenta que ``metricas_grupo`` (tests/test_informe.py las
+# compara con node). El costo de lo filtrado usa los precios de la sección «Costo» (``informeCosto``
+# del JS del costo). Sin JS, el detalle muestra todas las preguntas y las cifras de todas.
+JS_DETALLE = r"""
+(function () {
+  "use strict";
+  var TODAS = "*", SIN = "";
+  // Las de ``CAUSAS`` de Python, en el mismo orden.
+  var CAUSAS = __CAUSAS__;
+  function juntar(lista) {
+    var t = {};
+    lista.forEach(function (por) {
+      Object.keys(por || {}).forEach(function (m) {
+        var p = t[m] = t[m] || [0, 0];
+        p[0] += por[m][0]; p[1] += por[m][1];
+      });
+    });
+    var orden = {};
+    Object.keys(t).sort().forEach(function (m) { orden[m] = t[m]; });
+    return orden;
+  }
+  function tasa(parte, n) { return n ? Math.round(parte / n * 1e6) / 1e6 : null; }
+  var CALIFICADOS = ["correcta", "parcial", "incorrecta"];
+  // Igual que metricas_grupo de Python. costoTokens: el del JS del costo.
+  function metricas(preguntas, precios, costoTokens) {
+    var en = preguntas.filter(function (q) { return q.c; });
+    var casos = {correcta: 0, parcial: 0, incorrecta: 0, otro: 0}, causas = {};
+    CAUSAS.forEach(function (c) { causas[c[0]] = 0; });
+    preguntas.forEach(function (q) {
+      (q.r || []).forEach(function (e, n) {
+        casos[CALIFICADOS.indexOf(e) >= 0 ? e : "otro"] += 1;
+        if (e === "parcial" || e === "incorrecta") {
+          var k = (q.k || [])[n];
+          causas[k && causas.hasOwnProperty(k) ? k : "otra"] += 1;
+        }
+      });
+    });
+    var tokens = {};
+    ["b", "j"].forEach(function (k) {
+      var partes = preguntas.map(function (q) { return q[k]; });
+      tokens[k === "b" ? "bot" : "juez"] = partes.some(function (x) { return x === null || x === undefined; })
+        ? null : juntar(partes);
+    });
+    tokens.total = tokens.bot === null || tokens.juez === null ? null : juntar([tokens.bot, tokens.juez]);
+    var costo = {};
+    Object.keys(tokens).forEach(function (k) {
+      costo[k] = tokens[k] === null || !costoTokens ? null : costoTokens(tokens[k], precios);
+    });
+    return {preguntas: preguntas.length, calificadas_en_todas: en.length,
+            precision: tasa(en.reduce(function (s, q) { return s + q.p; }, 0), en.length),
+            aceptables: tasa(en.reduce(function (s, q) { return s + (q.a || 0); }, 0), en.length),
+            casos: casos, causas: causas,
+            dudosas: preguntas.filter(function (q) { return q.d; }).length,
+            inestables: preguntas.filter(function (q) { return q.n; }).length,
+            tokens: tokens, costo_usd: costo};
+  }
+  function valores(q, dim) {
+    if (dim === "etiqueta") return (q.e && q.e.length) ? q.e : [SIN];
+    var v = {seccion: q.s, tipo: q.t, intencion: q.i, sesion: q.ss}[dim];
+    return [v || SIN];
+  }
+  var DIMS = ["seccion", "tipo", "intencion", "etiqueta", "sesion"];
+  // filtro: {seccion, tipo, intencion, etiqueta, sesion, resultado, dudosas}; TODAS = sin filtrar.
+  // conResultado false: solo los filtros de grupo.
+  function coincide(q, filtro, conResultado) {
+    for (var k = 0; k < DIMS.length; k++) {
+      var v = filtro[DIMS[k]];
+      if (v !== undefined && v !== TODAS && valores(q, DIMS[k]).indexOf(v) < 0) return false;
+    }
+    if (conResultado === false) return true;
+    if (filtro.resultado && filtro.resultado !== TODAS) {
+      var hay = (q.r || []).some(function (e) {
+        return filtro.resultado === "otro" ? CALIFICADOS.indexOf(e) < 0 : e === filtro.resultado;
+      });
+      if (!hay) return false;
+    }
+    if (filtro.dudosas && !(q.d || q.n)) return false;
+    return true;
+  }
+  function pct(v) { return v === null ? "—" : (v * 100).toFixed(1).replace(".", ",") + " %"; }
+  function puntos(d) {
+    if (d === null) return "—";
+    var t = Math.abs(d * 100).toFixed(1).replace(".", ",");
+    if (t === "0,0") return "0,0 puntos";
+    return (d > 0 ? "+" : "−") + t + (t === "1,0" ? " punto" : " puntos");
+  }
+  function miles(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, "."); }
+  // Igual que texto_causas de Python.
+  function textoCausas(causas) {
+    var partes = CAUSAS.filter(function (c) { return causas[c[0]]; }).map(function (c) {
+      return c[1] + ": " + miles(causas[c[0]]);
+    });
+    return partes.length ? partes.join(" · ") : "ninguna";
+  }
+  function sumaTokens(por) {
+    if (por === null) return null;
+    var e = 0, s = 0;
+    Object.keys(por).forEach(function (m) { e += por[m][0]; s += por[m][1]; });
+    return [e, s];
+  }
+  // Los filtros que el informe anterior no permite aplicar (sinDato: los que no guarda). Con
+  // ellos, «Informe anterior» y «Diferencia» quedan sin calcular: compararían otras preguntas.
+  function filtrosSinDato(f, sinDato) {
+    var usados = [];
+    if (f.resultado && f.resultado !== TODAS) usados.push("resultado");
+    if (f.dudosas) usados.push("dudosas");
+    return usados.filter(function (x) { return (sinDato || []).indexOf(x) >= 0; });
+  }
+  var api = {metricas: metricas, coincide: coincide, pct: pct, puntos: puntos, valores: valores,
+             textoCausas: textoCausas, filtrosSinDato: filtrosSinDato};
+  if (typeof module !== "undefined") { module.exports = api; return; }
+
+  function costoApi() { return window.informeCosto || null; }
+  function precios() { var c = costoApi(); return c ? c.precios() : {}; }
+  function poner(id, texto) { var e = document.getElementById(id); if (e) e.textContent = texto; }
+  function ponerCosto(id, datos) {
+    var e = document.getElementById(id);
+    if (!e) return;
+    if (datos === null) { e.removeAttribute("data-costo"); e.className = ""; e.textContent = "sin dato"; return; }
+    e.className = "costo";
+    e.setAttribute("data-costo", JSON.stringify(datos));
+    var c = costoApi();
+    e.textContent = c ? c.textoCosto(datos, precios()) : "sin precio";
+  }
+  function textoTokens(por) {
+    var t = sumaTokens(por);
+    return t === null ? "sin dato" : miles(t[0]) + " / " + miles(t[1]);
+  }
+  document.addEventListener("DOMContentLoaded", function () {
+    var seccion = document.getElementById("detalle");
+    var form = document.getElementById("filtros");
+    if (!seccion || !form) return;
+    var datos = JSON.parse(seccion.getAttribute("data-preguntas"));
+    var anteriores = seccion.hasAttribute("data-anteriores")
+      ? JSON.parse(seccion.getAttribute("data-anteriores")) : null;
+    var nrep = +seccion.getAttribute("data-nrep") || 1;
+    var nrepAntes = +seccion.getAttribute("data-nrep-antes") || null;
+    var sinDato = JSON.parse(seccion.getAttribute("data-antes-sin-dato") || "[]");
+    var tarjetas = document.querySelectorAll("details.pregunta");
+    form.hidden = false;
+    function leer() {
+      var f = {};
+      form.querySelectorAll("select[data-dim]").forEach(function (s) { f[s.getAttribute("data-dim")] = s.value; });
+      f.dudosas = document.getElementById("f-dudosas").checked;
+      return f;
+    }
+    function aplicar() {
+      var f = leer(), elegidas = [], c = costoApi(), costoTokens = c ? c.costoTokens : null;
+      datos.forEach(function (q, k) {
+        var si = coincide(q, f, true);
+        tarjetas[k].hidden = !si;
+        if (si) elegidas.push(q);
+      });
+      var m = metricas(elegidas, precios(), costoTokens);
+      poner("f-cuenta", elegidas.length === datos.length
+        ? "Se muestran las " + datos.length + " preguntas."
+        : "Se muestran " + elegidas.length + " de " + datos.length + " preguntas.");
+      poner("f-n", miles(m.preguntas));
+      poner("f-calif", miles(m.calificadas_en_todas));
+      poner("f-prec", pct(m.precision));
+      poner("f-acep", pct(m.aceptables));
+      poner("f-casos", miles(m.casos.correcta) + " / " + miles(m.casos.parcial) + " / "
+        + miles(m.casos.incorrecta) + " / " + miles(m.casos.otro));
+      poner("f-causas", textoCausas(m.causas));
+      poner("f-dud", nrep > 1 ? miles(m.dudosas) + " / " + miles(m.inestables) : miles(m.dudosas));
+      poner("f-tbot", textoTokens(m.tokens.bot));
+      poner("f-tjuez", textoTokens(m.tokens.juez));
+      ponerCosto("f-cbot", m.tokens.bot === null ? null : {t: m.tokens.bot});
+      ponerCosto("f-cjuez", m.tokens.juez === null ? null : {t: m.tokens.juez});
+      ponerCosto("f-ctotal", m.tokens.total === null ? null : {t: m.tokens.total});
+      ponerCosto("f-cprep", m.tokens.total === null ? null : {t: m.tokens.total, d: nrep});
+      if (anteriores) {
+        // «Informe anterior» y «Diferencia» con exactamente los mismos filtros que «Ahora».
+        var faltan = filtrosSinDato(f, sinDato);
+        var celdas = ["f-a-n", "f-a-calif", "f-a-prec", "f-d-prec", "f-a-ctotal", "f-d-ctotal", "f-a-cprep",
+                      "f-d-cprep"];
+        if (faltan.length) {
+          celdas.forEach(function (id) { ponerCosto(id, null); poner(id, "—"); });
+          poner("f-a-nota", "El informe anterior no guarda " + faltan.map(function (x) {
+            return x === "resultado" ? "el resultado de cada pregunta" : "las dudosas ni las inestables";
+          }).join(" ni ") + ": con este filtro no se compara (quítalo para ver la diferencia).");
+          return;
+        }
+        var antes = anteriores.filter(function (q) { return coincide(q, f, true); });
+        var a = metricas(antes, precios(), costoTokens);
+        var porResultado = f.resultado && f.resultado !== TODAS;
+        poner("f-a-nota", porResultado
+          ? "Con «Resultado», cada informe toma sus propias preguntas con ese resultado ("
+            + m.preguntas + " ahora y " + a.preguntas + " antes): la diferencia compara grupos distintos."
+          : "");
+        poner("f-a-n", miles(a.preguntas));
+        poner("f-a-calif", miles(a.calificadas_en_todas));
+        poner("f-a-prec", pct(a.precision));
+        poner("f-d-prec", puntos(a.precision === null || m.precision === null ? null
+          : Math.round((m.precision - a.precision) * 1e6) / 1e6));
+        var sinTokens = a.tokens.total === null || m.tokens.total === null;
+        ponerCosto("f-a-ctotal", a.tokens.total === null ? null : {t: a.tokens.total});
+        ponerCosto("f-d-ctotal", sinTokens ? null : {t: m.tokens.total, r: a.tokens.total});
+        ponerCosto("f-a-cprep", a.tokens.total === null || !nrepAntes ? null : {t: a.tokens.total, d: nrepAntes});
+        ponerCosto("f-d-cprep", sinTokens || !nrepAntes ? null
+          : {t: m.tokens.total, d: nrep, r: a.tokens.total, dr: nrepAntes});
+      }
+    }
+    form.addEventListener("change", aplicar);
+    document.getElementById("f-limpiar").addEventListener("click", function () {
+      form.querySelectorAll("select[data-dim]").forEach(function (s) { s.value = TODAS; });
+      document.getElementById("f-dudosas").checked = false;
+      aplicar();
+    });
+    // Un enlace a una pregunta (#p-…) abre su tarjeta sin tocar la dirección (que guarda los precios).
+    document.addEventListener("click", function (ev) {
+      var a = ev.target.closest ? ev.target.closest("a[href^='#p-']") : null;
+      if (!a) return;
+      var destino = document.getElementById(decodeURIComponent(a.getAttribute("href").slice(1)));
+      if (!destino) return;
+      ev.preventDefault();
+      if (destino.hidden) document.getElementById("f-limpiar").click();
+      destino.open = true;
+      destino.scrollIntoView();
+      var s = destino.querySelector("summary");
+      if (s) s.focus();
+    });
+    // Los precios cambian el costo de lo filtrado: se vuelve a calcular (una vez que se deja de
+    // escribir, para no rehacer las cuentas con cada tecla en un informe grande).
+    var espera = null;
+    document.querySelectorAll("input.precio").forEach(function (c) {
+      c.addEventListener("input", function () {
+        if (espera) clearTimeout(espera);
+        espera = setTimeout(function () { espera = null; aplicar(); }, 120);
+      });
+    });
+    aplicar();
+  });
+})();
+""".replace("__CAUSAS__", json.dumps(list(CAUSAS.items()), ensure_ascii=False))
+
+
+def _compacta_js(q: dict[str, Any]) -> dict[str, Any]:
+    """Una pregunta para el JS del detalle (claves cortas: el HTML trae una por pregunta)."""
+    c = _compacta(q)
+    consumo = c["consumo"]
+    return {"id": c["id"], "s": c["seccion"], "t": c["tipo"], "i": c["intencion"] or SIN_VALOR, "e": c["etiquetas"],
+            "ss": c["sesion"] or SIN_VALOR, "r": c["resultados"], "k": c["causas"],
+            "c": c["en_cifra"], "p": c["puntaje"], "a": c["puntaje_aceptable"],
+            "d": c["dudosa"], "n": c["inestable"],
+            "b": consumo["bot"]["por_modelo"] if consumo else None,
+            "j": consumo["juez"]["por_modelo"] if consumo else None}
+
+
+def ancla(i: Any) -> str:
+    """El id HTML de la tarjeta de una pregunta: ``p-`` y el id con solo letras, dígitos, punto,
+    guion y guion bajo (B07 → p-B07, RC4.1 → p-RC4.1); lo demás, «_»."""
+    return "p-" + re.sub(r"[^A-Za-z0-9._-]", "_", str(i))
+
+
+def _enlace_pregunta(i: Any) -> str:
+    return f"<a href='#{ancla(i)}'>{_e(i)}</a>"
+
+
+def _lista_preguntas(ids: list[str]) -> str:
+    return ", ".join(_enlace_pregunta(i) for i in ids) if ids else "<span class=suave>ninguna</span>"
+
+
+def texto_diferencia(valor: float | None) -> str:
+    """Una diferencia de costo: «+USD 0,01», «−USD 0,01», «USD 0,00» o «sin precio». Es la regla de
+    ``textoCosto`` del JS con ``r`` (el costo que se resta)."""
+    if valor is None:
+        return "sin precio"
+    if valor == 0:
+        return "USD 0,00"
+    return ("+" if valor > 0 else "−") + _usd(abs(valor))
+
+
+def diferencia_html(ahora: dict[str, list[int]] | None, antes: dict[str, list[int]] | None,
+                    precios: dict[str, list[float]] | None, *, dividir_ahora: int | None = None,
+                    dividir_antes: int | None = None) -> str:
+    """La diferencia de costo entre dos juegos de tokens (cada uno dividido, si se pide, entre sus
+    repeticiones), en un ``<span>`` que el JS recalcula al cambiar los precios. Sin tokens de
+    alguno (informe viejo): «sin dato»."""
+    if ahora is None or antes is None:
+        return "<span>sin dato</span>"
+    a, b = _por_rep(costo_tokens(ahora, precios), dividir_ahora or 1), _por_rep(costo_tokens(antes, precios),
+                                                                           dividir_antes or 1)
+    valor = None if a is None or b is None else round(a - b, 8)
+    datos: dict[str, Any] = {"t": ahora, "r": antes}
+    if dividir_ahora:
+        datos["d"] = dividir_ahora
+    if dividir_antes:
+        datos["dr"] = dividir_antes
+    return f"<span class=costo data-costo='{_atributo_json(datos)}'>{_e(texto_diferencia(valor))}</span>"
+
+
+def _puntos(d: float | None) -> str:
+    """Una diferencia de porcentajes: «+3,2 puntos», «−1,0 punto», «0,0 puntos» o «—» (``puntos`` del JS)."""
+    if d is None:
+        return "—"
+    t = f"{abs(d) * 100:.1f}".replace(".", ",")
+    if t == "0,0":
+        return "0,0 puntos"
+    return ("+" if d > 0 else "−") + t + (" punto" if t == "1,0" else " puntos")
+
+
+def _suma_tokens(por: dict[str, list[int]] | None) -> str:
+    if por is None:
+        return "sin dato"
+    return f"{_num(sum(p[0] for p in por.values()))} / {_num(sum(p[1] for p in por.values()))}"
+
+
+def _nombre_valor(dim: str, valor: str, inf: dict[str, Any]) -> str:
+    """Cómo se muestra un valor de un filtro."""
+    if valor == SIN_VALOR:
+        return {"intencion": "sin intención", "etiqueta": "sin etiqueta", "sesion": "sin sesión"}.get(dim, "sin dato")
+    if dim == "sesion":
+        return f"con sesión de {valor}"
+    if dim == "seccion":
+        nombre = (inf.get("secciones") or {}).get(valor) or SECCIONES.get(valor)
+        return f"{valor} · {nombre}" if nombre and nombre != valor else valor
+    if dim == "tipo":
+        return CATEGORIAS.get(valor, valor)
+    return valor
+
+
+def _opciones(dim: str, valores: list[str], inf: dict[str, Any]) -> str:
+    opciones = [f"<option value='{TODAS}'>Todas</option>"]
+    opciones += [f"<option value='{_e(v)}'>{_e(_nombre_valor(dim, v, inf))}</option>" for v in valores]
+    return "".join(opciones)
+
+
+def _herramientas_texto(aceptadas: Any) -> str:
+    if aceptadas is None:
+        return "sin restricción"
+    if not isinstance(aceptadas, list):
+        return str(aceptadas)
+    return " o ".join(" + ".join(c) if c else "ninguna herramienta" for c in aceptadas)
+
+
+def _p(valor: Any) -> str:
+    return "p=" + _num(float(valor)) if isinstance(valor, (int, float)) else "p sin dato"
+
+
+def _cifras_filtradas_html(m: dict[str, Any], precios: dict[str, list[float]] | None,
+                           antes: dict[str, Any] | None, nrep: int, nrep_antes: int | None = None) -> str:
+    """La tabla de cifras de lo filtrado (al abrir: todas las preguntas). Cada celda tiene un id que
+    el JS del detalle actualiza al filtrar. Con ``antes`` (comparación), las columnas «Informe
+    anterior» y «Diferencia» usan los mismos filtros que «Ahora»."""
+    tok = m["tokens"]
+
+    def costo(id_: str, por: dict[str, list[int]] | None, dividir: int | None = None) -> str:
+        if por is None:
+            return f"<span id={id_}>sin dato</span>"
+        return costo_html(por, precios, dividir=dividir).replace("<span class=costo", f"<span id={id_} class=costo", 1)
+
+    def con_id(id_: str, html_: str) -> str:
+        return html_.replace("<span", f"<span id={id_}", 1)
+    tok_antes = antes["tokens"]["total"] if antes else None
+    filas = [
+        ("Preguntas", f"<span id=f-n>{_num(m['preguntas'])}</span>",
+         f"<span id=f-a-n>{_num(antes['preguntas'])}</span>" if antes else None, ""),
+        ("Calificadas en todas las repeticiones (entran en la cifra)" if nrep > 1 else
+         "Calificadas (entran en la cifra)", f"<span id=f-calif>{_num(m['calificadas_en_todas'])}</span>",
+         f"<span id=f-a-calif>{_num(antes['calificadas_en_todas'])}</span>" if antes else None, ""),
+        ("Precisión (respuestas correctas)", f"<strong id=f-prec>{_pct(m['precision'])}</strong>",
+         f"<span id=f-a-prec>{_pct(antes['precision'])}</span>" if antes else None,
+         f"<span id=f-d-prec>{_puntos(_diferencia(m['precision'], antes['precision']))}</span>" if antes else ""),
+        ("Aceptables (correctas más parciales)", f"<span id=f-acep>{_pct(m['aceptables'])}</span>", None, ""),
+        ("Casos: correctas / parciales / incorrectas / otros",
+         f"<span id=f-casos>{' / '.join(_num(m['casos'][k]) for k in (CORRECTA, PARCIAL, INCORRECTA, 'otro'))}</span>",
+         None, ""),
+        ("Parciales e incorrectas, por causa", f"<span id=f-causas>{_e(texto_causas(m['causas']))}</span>", None, ""),
+        ("Dudosas / inestables" if nrep > 1 else "Dudosas",
+         f"<span id=f-dud>{_num(m['dudosas'])}" + (f" / {_num(m['inestables'])}" if nrep > 1 else "") + "</span>",
+         None, ""),
+        ("Tokens del bot (entrada / salida)", f"<span id=f-tbot>{_suma_tokens(tok['bot'])}</span>", None, ""),
+        ("Tokens del juez (entrada / salida)", f"<span id=f-tjuez>{_suma_tokens(tok['juez'])}</span>", None, ""),
+        ("Costo del bot", costo("f-cbot", tok["bot"]), None, ""),
+        ("Costo del juez", costo("f-cjuez", tok["juez"]), None, ""),
+        ("Costo total" + (" (suma las repeticiones)" if nrep > 1 or antes else ""),
+         "<strong>" + costo("f-ctotal", tok["total"]) + "</strong>",
+         costo("f-a-ctotal", tok_antes) if antes else None,
+         con_id("f-d-ctotal", diferencia_html(tok["total"], tok_antes, precios)) if antes else ""),
+    ]
+    if nrep > 1 or antes:
+        filas.append(("Costo total por repetición", costo("f-cprep", tok["total"], nrep),
+                      (costo("f-a-cprep", tok_antes, nrep_antes) if nrep_antes else "<span id=f-a-cprep>sin dato</span>")
+                      if antes else None,
+                      (con_id("f-d-cprep", diferencia_html(tok["total"], tok_antes, precios, dividir_ahora=nrep,
+                                                           dividir_antes=nrep_antes))
+                       if nrep_antes else "<span id=f-d-cprep>sin dato</span>") if antes else ""))
+    if antes:
+        return _tabla(["Cifra", "Ahora", "Informe anterior", "Diferencia"],
+                      [[_e(a), b, c if c is not None else "<span class=suave>—</span>", d] for a, b, c, d in filas],
+                      "cifras-filtro")
+    return _tabla(["Cifra", "Valor"], [[_e(a), b] for a, b, _, _ in filas], "cifras-filtro")
+
+
+def _dudas_html(x: dict[str, Any]) -> list[str]:
+    """Los ``<li>`` de las puntuales grises (el juez dudó) y de la duda que cambiaría el resultado."""
+    items = [f"<li><span class=marca>gris</span> <strong>{_e(g['id'])}</strong> <span class=suave>("
+             f"{_e(_p(g.get('p_si')))}, {'cuenta como sí' if g.get('cumple') else 'cuenta como no'})</span>: "
+             f"{_e(g.get('pregunta'))}</li>" for g in x.get("grises") or []]
+    if x.get("dudosa_por"):
+        items.append("<li>El juez dudó y la duda cambiaría el resultado por: "
+                     + _e(", ".join(d["id"] for d in x["dudosa_por"])) + "</li>")
+    return items
+
+
+def _fallas_html(x: dict[str, Any], q: dict[str, Any]) -> list[str]:
+    """Los ``<li>`` de «En qué falló» de una repetición que no fue correcta: la causa, los criterios
+    del juez que no cumple, la herramienta (usó X; se aceptaba Y), el largo, lo que nombra sin deber,
+    las puntuales que fallaron y las grises. Si no hay nada de eso (p. ej. no se calificó), el porqué."""
+    items = []
+    if x.get("causa"):
+        items.append(f"<li>Causa: <strong>{_e(CAUSAS.get(x['causa'], x['causa']))}</strong></li>")
+    if x.get("criterios_fallan"):
+        items.append("<li>Criterios del juez que no cumple: "
+                     + _e(", ".join(NOMBRE_CRITERIO.get(c, c) for c in x["criterios_fallan"])) + "</li>")
+    if x.get("herramientas_ok") is False:
+        usadas = ", ".join(x.get("herramientas_usadas") or []) or "ninguna"
+        items.append(f"<li>Herramienta: usó <strong>{_e(usadas)}</strong>; se aceptaba "
+                     f"<strong>{_e(_herramientas_texto(q.get('herramientas_aceptadas')))}</strong></li>")
+    palabras, maximo = x.get("palabras"), q.get("max_palabras")
+    if palabras is not None and maximo and palabras > maximo:
+        items.append(f"<li>Largo: {_e(_plural(palabras, 'palabra'))}, máximo {_num(maximo)}</li>")
+    if x.get("prohibidos"):
+        items.append(f"<li>Nombra lo que no debe: <strong>{_e(', '.join(x['prohibidos']))}</strong></li>")
+    items += [f"<li>Puntual <strong>{_e(f['id'])}</strong> <span class=suave>({_e(f.get('categoria') or '—')}, "
+              f"{_e(_p(f.get('p_si')))})</span>: {_e(f.get('pregunta'))}</li>" for f in x.get("puntuales_fallan") or []]
+    items += _dudas_html(x)
+    if len(items) <= (1 if x.get("causa") else 0) and x.get("por_que"):
+        items.append(f"<li>{_e(x['por_que'][:1].upper() + x['por_que'][1:])}</li>")
+    return items
+
+
+def _tarjeta(q: dict[str, Any], nombres: list[str], precios: dict[str, list[float]] | None,
+             inf: dict[str, Any]) -> str:
+    """Una pregunta del detalle: ficha, resultado por repetición, en qué falló, respuestas del bot
+    (plegables, escapadas) y tokens y costo. Todo texto que viene del banco, la corrida o el juicio
+    va escapado."""
+    n = len(nombres)
+    marcas = [m for m, si in (("en prueba", q["provisional"]), ("dudosa", q["dudosa"]),
+                              ("inestable", q["inestable"]),
+                              ("banco cambió después de medir", q.get("banco_cambio"))) if si]
+    estados = " ".join(_estado_html(e) for e in q["resultados"])
+    seccion = _nombre_valor("seccion", q.get("seccion") or "", inf)
+    cabeza = (f"<summary><span class=pid>{_e(q['id'])}</span> <span class=estados>{estados}</span>"
+              + "".join(f" <span class=marca>{_e(m)}</span>" for m in marcas)
+              + "".join(f" <span class=etiqueta>{_e(x)}</span>" for x in q.get("etiquetas") or [])
+              + f"<span class=resumen-pregunta>{_e(_corto(q.get('texto') or '', 110))}</span></summary>")
+    ficha = []
+    conversacion = [t for t in q.get("conversacion") or [] if t.get("texto")]
+    if conversacion:
+        ficha.append(("Conversación previa", "<ol class=turnos>" + "".join(
+            f"<li><span class=suave>{_e('persona' if t.get('rol') == 'usuario' else 'asistente')}:</span> "
+            f"{_e(t['texto'])}</li>" for t in conversacion) + "</ol>"))
+    ficha.append(("Pregunta", f"<div class=texto-largo>{_e(q.get('texto') or 'sin texto registrado')}</div>"))
+    esperada = q.get("respuesta_esperada")
+    nota_banco = ""
+    if esperada and (q.get("metadatos_vigentes") is False or q.get("banco_cambio")):
+        nota_banco = (" <span class=aviso-linea>(es la del banco de ahora, que cambió para esta pregunta después de "
+                      "medir)</span>")
+    ficha.append(("Respuesta esperada", f"<div class=texto-largo>{_e(esperada)}</div>{nota_banco}" if esperada
+                  else "<span class=suave>no está en el banco que se leyó</span>"))
+    ficha.append(("Sección · categoría · intención · sesión",
+                  _e(f"{seccion} · {CATEGORIAS.get(q['tipo'], q['tipo'] or '—')} · "
+                     f"{q.get('intencion') or 'sin intención'} · {_nombre_valor('sesion', q.get('sesion') or '', inf)}")))
+    if q.get("etiquetas"):
+        ficha.append(("Etiquetas", ", ".join(f"<span class=etiqueta>{_e(x)}</span>" for x in q["etiquetas"])))
+    ficha.append(("Herramientas aceptadas", _e(_herramientas_texto(q.get("herramientas_aceptadas")))
+                  if q.get("metadatos_vigentes") is not None or q.get("herramientas_aceptadas") is not None
+                  else "<span class=suave>sin dato del banco</span>"))
+    if q.get("valores_prohibidos_banco"):
+        ficha.append(("No debe nombrar", _e(", ".join(q["valores_prohibidos_banco"]))))
+    estab = {"una_repeticion": "una sola repetición", "sin_calificar": "no se calificó en ninguna repetición",
+             "estable": "igual en todas las repeticiones", "inestable": "cambió entre repeticiones"}
+    if n > 1:
+        cifra = (f"sí · puntaje {_num(q['puntaje'])} (correcta en {_pct(q['puntaje'], 0)} de las repeticiones)"
+                 if q.get("en_cifra") else "no (no se calificó en todas las repeticiones)")
+        cifra += f" · {estab.get(q.get('estabilidad') or '', '')}"
+    else:
+        cifra = "sí" if q.get("en_cifra") else "no (no se calificó)"
+    ficha.append(("En la cifra principal", cifra))
+    partes = ["<dl class=ficha>" + "".join(f"<dt>{_e(a)}</dt><dd>{b}</dd>" for a, b in ficha) + "</dl>"]
+    # Resultado por repetición
+    filas = []
+    for k, x in enumerate(q.get("por_repeticion") or []):
+        usadas = x.get("herramientas_usadas")
+        if usadas is None:
+            herr = "<span class=suave>no corrió</span>"
+        else:
+            herr = _e(", ".join(usadas) or "ninguna")
+            if x.get("herramientas_ok") is False:
+                herr += (" <strong>(se aceptaba " + _e(_herramientas_texto(q.get("herramientas_aceptadas")))
+                         + ")</strong>")
+        palabras = x.get("palabras")
+        largo = "—" if palabras is None else _plural(palabras, "palabra")
+        if palabras is not None and q.get("max_palabras") and palabras > q["max_palabras"]:
+            largo += f" <strong>(pasa de {_num(q['max_palabras'])})</strong>"
+        filas.append([nombres[k], _estado_html(x["estado"]), _e(x.get("por_que") or ""), herr, largo])
+    partes.append(("<h3>Resultado por repetición</h3>" if n > 1 else "<h3>Resultado</h3>") + _tabla(
+        ["Repetición", "Resultado", "Por qué", "Herramientas usadas", "Largo"], filas))
+    # En qué falló y la respuesta del bot, juntos por repetición (abierta si no fue correcta)
+    bloques = []
+    alguna_falla = False
+    for k, x in enumerate(q.get("por_repeticion") or []):
+        correcta = x["estado"] == CORRECTA
+        items = _dudas_html(x) if correcta else _fallas_html(x, q)
+        alguna_falla |= bool(items)
+        if x.get("respuesta") is None:
+            respuesta = "<p class=suave>Sin respuesta del bot: no se corrió.</p>"
+        else:
+            abierta = "" if correcta else " open"
+            respuesta = (f"<details class=respuesta-bot{abierta}><summary>Respuesta del bot "
+                         f"<span class=suave>({_plural(x.get('palabras') or 0, 'palabra')})</span></summary>"
+                         f"<div class='texto-largo respuesta'>{_e(x['respuesta']) or '<span class=suave>(vacía)</span>'}"
+                         "</div></details>")
+        cabeza_rep = (f"<h4>{nombres[k]} · {_estado_html(x['estado'])}</h4>" if n > 1 else "")
+        fallas = (f"<p class=falla-titulo>{'Dudas del juez' if correcta else 'En qué falló'}:</p>"
+                  "<ul class=fallas>" + "".join(items) + "</ul>" if items else "")
+        bloques.append(f"<div class=rep-bloque>{cabeza_rep}{fallas}{respuesta}</div>")
+    no_correcta = any(x["estado"] != CORRECTA for x in q.get("por_repeticion") or [])
+    titulo = "En qué falló y respuesta del bot" if no_correcta else (
+        "Respuestas del bot" if n > 1 else "Respuesta del bot")
+    nota = ("<p class=suave>Claves de las preguntas puntuales del juez: <strong>d…</strong> lo que la respuesta "
+            "debía decir; <strong>n…</strong> lo que no debía hacer; <strong>g_…</strong> una regla general (p. ej. "
+            "g_unidades); <strong>p</strong>: probabilidad de «sí» según el juez; <strong>gris</strong>: el juez "
+            f"dudó (p entre {_e(_zona_gris(inf))}).</p>") if alguna_falla else ""
+    partes.append(f"<h3>{titulo}</h3>{nota}" + "".join(bloques))
+    # Tokens y costo
+    filas = []
+    fuentes = set()
+    for k, x in enumerate(q.get("por_repeticion") or []):
+        bot, juez = x["consumo"].get("bot"), x["consumo"].get("juez")
+        fuentes |= {f"bot: {c['fuente']}" for c in (bot,) if c} | {f"juez: {c['fuente']}" for c in (juez,) if c}
+        por = _juntar_modelos([c["por_modelo"] for c in (bot, juez) if c])
+        no_corrio = x.get("respuesta") is None and x.get("herramientas_usadas") is None
+        filas.append([nombres[k], *[Num(_num(c.get(campo, 0)) if c else ("—" if no_corrio else "0"))
+                                    for c in (bot, juez) for campo in ("llamadas", "tokens_entrada", "tokens_salida")],
+                      costo_html(por, precios) + (" <strong>(incompleto)</strong>"
+                                                  if any((c or {}).get("incompleto") for c in (bot, juez)) else "")])
+    consumo = q.get("consumo") or {}
+    if n > 1:
+        bot, juez = consumo.get("bot"), consumo.get("juez")
+        filas.append(["<strong>Total</strong>", *[Num(f"<strong>{_num((c or {}).get(campo, 0))}</strong>")
+                                                  for c in (bot, juez)
+                                                  for campo in ("llamadas", "tokens_entrada", "tokens_salida")],
+                      f"<strong>{costo_html(consumo.get('por_modelo') or {}, precios)}</strong>"])
+    nombre_fuente = {"bot: libro": "bot: libro de consumo, con reintentos y turnos previos",
+                     "bot: respuestas": "bot: la respuesta vigente y sus turnos previos, sin reintentos (sin libro)",
+                     "juez: libro": "juez: libro de consumo, con reintentos",
+                     "juez: respuestas": "juez: el juicio vigente, sin reintentos (sin libro)"}
+    detalle_fuente = "; ".join(sorted(nombre_fuente.get(f, f) for f in fuentes))
+    partes.append("<h3>Tokens y costo</h3>" + _tabla(
+        ["Repetición", "Llamadas del bot", "Entrada del bot", "Salida del bot", "Llamadas del juez",
+         "Entrada del juez", "Salida del juez", "Costo"], filas)
+        + (f"<p class=suave>De dónde salen: {_e(detalle_fuente)}.</p>" if detalle_fuente else ""))
+    return (f"<details class=pregunta id='{ancla(q['id'])}'>{cabeza}<div class=cuerpo>"
+            + "".join(partes) + "</div></details>")
+
+
+def detalle_html(inf: dict[str, Any], nombres: list[str]) -> str:
+    """La parte 2: filtros, cifras de lo filtrado y una tarjeta por pregunta."""
+    preguntas = inf["preguntas"]
+    precios = inf["costo"].get("precios")
+    comp = inf.get("comparacion")
+    anteriores = comp.get("preguntas_antes") if comp else None
+    todas = metricas_grupo(preguntas, precios)
+    antes = metricas_grupo(anteriores, precios) if anteriores is not None else None
+    nrep_antes = ((comp or {}).get("global") or {}).get("repeticiones_antes")
+    datos = [_compacta_js(q) for q in preguntas]
+    atributos = f" data-preguntas='{_atributo_json(datos)}' data-nrep={len(nombres)}"
+    if anteriores is not None:
+        atributos += (f" data-anteriores='{_atributo_json([_compacta_js(q) for q in anteriores])}'"
+                      f" data-antes-sin-dato='{_atributo_json(comp.get('filtros_sin_dato_antes') or [])}'")
+        if nrep_antes:
+            atributos += f" data-nrep-antes={int(nrep_antes)}"
+    selects = []
+    fuentes = [*preguntas, *(anteriores or [])]
+    for dim, nombre in DIMENSIONES.items():
+        valores = sorted({v for q in fuentes for v in valores_de(q, dim)}, key=lambda v: (v == SIN_VALOR, v))
+        selects.append(f"<label>{_e(nombre)} <select data-dim={dim}>{_opciones(dim, valores, inf)}</select></label>")
+    resultados = "".join(f"<option value='{k}'>{_e(v)}</option>" for k, v in NOMBRE_RESULTADO_FILTRO.items())
+    selects.append(f"<label>Resultado (en alguna repetición) <select data-dim=resultado><option value='{TODAS}'>"
+                   f"Todos</option>{resultados}</select></label>")
+    vocabulario = inf.get("vocabulario_etiquetas") or {}
+    usadas = sorted({x for q in preguntas for x in q.get("etiquetas") or []})
+    partes = [f"<section id=detalle{atributos}>",
+              "<p class=suave>Una tarjeta por pregunta: ábrela para ver la pregunta y la respuesta esperada, el "
+              f"resultado y el porqué{' en cada repetición' if len(nombres) > 1 else ''}, en qué falló (criterios "
+              "del juez, herramienta, largo, lo prohibido y las preguntas puntuales que fallaron) junto a la "
+              "respuesta del bot, y sus tokens y costo. Los filtros recalculan las cifras de abajo (y su costo con "
+              "los precios de la sección «Costo»)"
+              + ("; las columnas «Informe anterior» y «Diferencia» usan los mismos filtros" if antes is not None
+                 else "") + ". Trae las respuestas del bot: no compartas este HTML ni informe.json fuera del equipo "
+              "si alguna reveló algo que no debía.</p>",
+              "<form id=filtros class=filtros hidden><fieldset><legend>Filtrar preguntas</legend>"
+              + "".join(selects)
+              + "<label class=casilla><input type=checkbox id=f-dudosas> Solo dudosas"
+              + (" o inestables" if len(nombres) > 1 else "") + "</label> "
+              "<button type=button id=f-limpiar>Quitar filtros</button></fieldset></form>"]
+    if usadas:
+        partes.append("<p class=suave>Etiquetas: " + "; ".join(
+            f"<span class=etiqueta>{_e(x)}</span> {_e(vocabulario.get(x, ''))}" for x in usadas) + ".</p>")
+    sin_comprobar = [q["id"] for q in preguntas if q.get("respuesta_esperada") and q.get("metadatos_vigentes") is None]
+    if sin_comprobar:
+        # Una sola nota (y no una en cada tarjeta): pasa cuando la corrida no guarda la huella por
+        # pregunta y el banco cambió también después del juicio (ver ``metadatos_banco``).
+        partes.append("<p class=suave>La respuesta esperada de "
+                      + ("todas las tarjetas" if len(sin_comprobar) == len(preguntas)
+                         else _plural(len(sin_comprobar), "tarjeta"))
+                      + " es la del banco de ahora: la corrida no guarda la huella de cada pregunta y el banco de "
+                      "ahora no es, en lo que se mide, ni el de la corrida ni el del juicio, así que no se pudo "
+                      "comprobar pregunta por pregunta que sea la de la medición. Las que el juez sabe que cambiaron "
+                      "llevan la marca «banco cambió después de medir».</p>")
+    partes.append(f"<p id=f-cuenta role=status aria-live=polite>Se muestran las {len(preguntas)} preguntas.</p>")
+    if antes is not None:
+        partes.append("<p id=f-a-nota class=suave role=status></p>")
+    partes.append(_cifras_filtradas_html(todas, precios, antes, len(nombres), nrep_antes))
+    partes.append("<div class=tarjetas>" + "".join(_tarjeta(q, nombres, precios, inf) for q in preguntas) + "</div>")
+    partes.append("</section>")
+    return "".join(partes)
+
+
+def comparacion_html(inf: dict[str, Any]) -> str:
+    """La comparación con el informe anterior (--comparar-con): global, por filtro y por pregunta."""
+    comp = inf["comparacion"]
+    precios = inf["costo"].get("precios")
+    g = comp["global"]
+    ant = comp["anterior"]
+    na, nb = g.get("repeticiones_ahora"), g.get("repeticiones_antes")
+    partes = [f"<p class=suave>Informe anterior: {_e(ant.get('titulo') or 'sin título')}, generado el "
+              f"{_e(fecha_legible(ant.get('generado')))}"
+              + (f" ({_e(ant['archivo'])})" if ant.get("archivo") else "")
+              + f", con {_e(_repeticiones_texto(nb))} (este, con {_e(_repeticiones_texto(na))})"
+              + ". Los dos costos se calculan con los precios de este informe: la diferencia es solo de tokens.</p>"]
+    for a in comp["avisos"]:
+        partes.append(f"<div class=aviso>{_e(_frase(a))}</div>")
+    if comp["configuracion_cambiada"]:
+        partes.append(f"<p>Cambió: {_e(', '.join(comp['configuracion_cambiada']))}.</p>")
+    partes.append(_tabla(["Cifra", "Informe anterior", "Ahora", "Diferencia"], [
+        ["Precisión (respuestas correctas)", _pct(g["precision_antes"]), f"<strong>{_pct(g['precision_ahora'])}</strong>",
+         f"<strong>{_puntos(g['diferencia_puntos'])}</strong>"],
+        ["Calificadas en todas las repeticiones", _num(g["calificadas_antes"]), _num(g["calificadas_ahora"]), ""],
+        ["Costo total (bot y juez, suma las repeticiones)", costo_html(g["tokens_antes"], precios),
+         costo_html(g["tokens_ahora"], precios), diferencia_html(g["tokens_ahora"], g["tokens_antes"], precios)],
+        ["Costo total por repetición", costo_html(g["tokens_antes"], precios, dividir=nb) if nb else "sin dato",
+         costo_html(g["tokens_ahora"], precios, dividir=na) if na else "sin dato",
+         f"<strong>{diferencia_html(g['tokens_ahora'], g['tokens_antes'], precios, dividir_ahora=na, dividir_antes=nb)}"
+         "</strong>" if na and nb else "sin dato"],
+    ]))
+    cambios = comp["cambios"]
+    partes.append("<p>Por pregunta: " + "; ".join(f"{_num(v)} {_e(CAMBIOS[k])}" for k, v in cambios.items() if v)
+                  + ".</p>")
+    distintas = [x for x in comp["por_pregunta"] if x["cambio"] != "igual"]
+    if distintas:
+        filas = [[_enlace_pregunta(x["id"]) if x["cambio"] != "quitada" else _e(x["id"]),
+                  _e(CAMBIOS[x["cambio"]]) + (" <strong>(el banco cambió)</strong>" if x["banco_cambio"] else ""),
+                  " ".join(_estado_html(e) for e in x["resultados_antes"] or []) or "—",
+                  " ".join(_estado_html(e) for e in x["resultados_ahora"] or []) or "—"]
+                 for x in distintas]
+        partes.append("<details><summary>Preguntas que cambiaron "
+                      f"({_num(len(distintas))})</summary>"
+                      + _tabla(["Pregunta", "Cambio", "Antes", "Ahora"], filas) + "</details>")
+    for dim, nombre in DIMENSIONES.items():
+        filas = []
+        for valor, c in comp["por_filtro"][dim].items():
+            a, b = c["antes"], c["ahora"]
+            filas.append([_e(_nombre_valor(dim, valor, inf)),
+                          f"{_num(a['calificadas_en_todas'])} → {_num(b['calificadas_en_todas'])}",
+                          _pct(a["precision"]), _pct(b["precision"]), _puntos(c["diferencia_puntos"]),
+                          costo_html(a["tokens"]["total"], precios) if a["tokens"]["total"] is not None else "sin dato",
+                          costo_html(b["tokens"]["total"], precios) if b["tokens"]["total"] is not None else "sin dato",
+                          diferencia_html(b["tokens"]["total"], a["tokens"]["total"], precios),
+                          diferencia_html(b["tokens"]["total"], a["tokens"]["total"], precios, dividir_ahora=na,
+                                          dividir_antes=nb) if na and nb else "sin dato"])
+        partes.append(f"<details><summary>Por {_e(nombre.lower())}</summary>"
+                      + _tabla([_e(nombre), "Calificadas (antes → ahora)", "Precisión antes", "Precisión ahora",
+                                "Diferencia", "Costo antes", "Costo ahora", "Diferencia de costo",
+                                "Diferencia de costo por repetición"], filas)
+                      + "</details>")
+    return "".join(partes)
+
+
 def html_informe(inf: dict[str, Any]) -> str:
     """El informe en HTML autocontenido. Todo texto que viene de las corridas va escapado.
 
-    El cuerpo (hasta «Detalle por pregunta») va en lenguaje del lector, sin comandos, códigos HTTP
-    ni causas técnicas; eso va en el anexo («Avisos técnicos» y «Causas técnicas»)."""
+    Parte 1 (métricas generales, hasta «Tiempos de respuesta») en lenguaje del lector, sin comandos,
+    códigos HTTP ni causas técnicas; eso va en el anexo («Avisos técnicos» y «Causas técnicas»).
+    Parte 2: el detalle por pregunta con sus filtros (``detalle_html``)."""
     reps = inf["repeticiones"]
     n = len(reps)
     nombres = [f"Rep. {r['repeticion']}" for r in reps]
@@ -2587,6 +4042,13 @@ def html_informe(inf: dict[str, Any]) -> str:
         cabeza += f", {'corridas' if n > 1 else 'corrida'} {rango}"
     w(f"<p class=suave>{_e(cabeza)} · informe generado el {_e(fecha_legible(inf['generado']))} "
       "(hora de Colombia)</p>")
+    indice = [("resumen", "Resumen"), *([("comparacion", "Comparación")] if inf.get("comparacion") else []),
+              ("calificacion", "Calificación"), ("control", "Control del juez"), ("fuera", "Fuera de la precisión"),
+              *([("inestables", "Inestables")] if n > 1 else []), ("costo", "Costo"), ("tiempos", "Tiempos"),
+              ("detalle-titulo", "Detalle por pregunta"), ("como-leer", "Cómo leer"), ("anexo", "Anexo técnico")]
+    w("<nav class=indice aria-label='Secciones del informe'><ul>"
+      + "".join(f"<li><a href='#{a}'>{_e(b)}</a></li>" for a, b in indice) + "</ul></nav>")
+    w("<p class=parte>Parte 1 · Métricas generales</p>")
 
     # Lo que cambia la lectura, arriba y en grande (en lenguaje del lector).
     if not inf["valido"]:
@@ -2603,7 +4065,7 @@ def html_informe(inf: dict[str, Any]) -> str:
         w(f"<div class='alerta grande'>{_e(a)}</div>")
 
     # Resumen
-    w("<h2>Resumen: qué tan bien responde el bot hoy y cuánto costó medirlo</h2>")
+    w("<h2 id=resumen>Resumen: qué tan bien responde el bot hoy y cuánto costó medirlo</h2>")
     w(f"<p class=conclusion>{conclusion(inf, html_costo=True)}</p>")
     w("<div class=resumen>")
     rango_p = _rango(p["precision"]["ic95"])
@@ -2638,12 +4100,14 @@ def html_informe(inf: dict[str, Any]) -> str:
     if inf["avisos"]:
         w(f"<p class=suave>{_plural(len(inf['avisos']), 'aviso técnico', 'avisos técnicos')} para quien corre la "
           "medición: ver «Avisos técnicos» en el anexo.</p>")
+    w("<p class=suave>Qué quiere decir cada término: <a href='#como-leer'>Cómo leer este informe</a>.</p>")
 
-    # Cómo leer
-    w("<h2>Cómo leer este informe</h2>" + _glosario(inf))
+    # Comparación con el informe anterior (--comparar-con)
+    if inf.get("comparacion"):
+        w("<h2 id=comparacion>Comparación con el informe anterior</h2>" + comparacion_html(inf))
 
     # Calificación
-    w(f"<h2>Calificación{_e(marca)}</h2><p class=suave>Sobre las {_plural(p['calificadas_en_todas'], 'pregunta')} "
+    w(f"<h2 id=calificacion>Calificación{_e(marca)}</h2><p class=suave>Sobre las {_plural(p['calificadas_en_todas'], 'pregunta')} "
       f"calificadas{en_todas}.</p>")
     filas = []
     for nombre_fila, b in [("Todas las categorías", g), *[(CATEGORIAS.get(t, t or "—"), b)
@@ -2677,6 +4141,15 @@ def html_informe(inf: dict[str, Any]) -> str:
         filas.append([_e(NOMBRE_CRITERIO.get(crit, crit)), total, *celdas])
     w(_tabla(["Criterio", "Se cumple", *nombres] if n > 1 else ["Criterio", "Se cumple"], filas))
 
+    causas = inf.get("causas_no_correctas") or {}
+    if any(causas.values()):
+        w("<h3>Por qué no fueron correctas</h3><p class=suave>Las respuestas parciales e incorrectas"
+          f"{' (sumando repeticiones)' if n > 1 else ''}, por su causa principal: si hay varias, cuenta la primera "
+          "de esta lista. «Solo la herramienta» quiere decir que el contenido estaba bien (no reveló nada ni dio un "
+          "dato errado), pero no usó la herramienta esperada. El detalle por pregunta separa lo mismo por filtro.</p>")
+        w(_tabla(["Causa", "Casos"], [[_e(CAUSAS[k][:1].upper() + CAUSAS[k][1:]), Num(_num(v))]
+                                      for k, v in causas.items() if v]))
+
     enr = inf["enrutamiento"]
     por_rep_enr = (" <span class=suave>(" + " · ".join(
         f"{nombres[k]}: {_pct(x['precision'])}" for k, x in enumerate(enr["por_repeticion"])) + ")</span>") \
@@ -2686,7 +4159,7 @@ def html_informe(inf: dict[str, Any]) -> str:
       f"{por_rep_enr}. Es una cifra secundaria: revisa solo herramienta, negativa, valores y fuentes.</p>")
 
     # Control del juez
-    w("<h2>Control del juez</h2>")
+    w("<h2 id=control>Control del juez</h2>")
     glob = control["global"]
     if glob is None:
         w("<div class=aviso>No hay segunda opinión: no se sabe si el juez acierta. Las cifras son "
@@ -2740,13 +4213,13 @@ def html_informe(inf: dict[str, Any]) -> str:
         if desacuerdos:
             w("<h3>Desacuerdos con la segunda opinión</h3>")
             w(_tabla(["Repetición", "Pregunta", "Juez", "Segunda opinión", "Dudosa"],
-                     [[f"Rep. {c['repeticion']}", _e(d["id"]), _e(d["juez"]),
+                     [[f"Rep. {c['repeticion']}", _enlace_pregunta(d["id"]), _e(d["juez"]),
                        _e(d["segunda_opinion"] if isinstance(d["segunda_opinion"], str)
                           else ("aceptable" if d["segunda_opinion"] else "no aceptable")),
                        "sí" if d["dudosa"] else "no"] for c, d in desacuerdos]))
 
     # Fuera de la precisión
-    w("<h2>Fuera de la precisión</h2><p class=suave>Estas preguntas no cuentan como acierto ni como error del "
+    w("<h2 id=fuera>Fuera de la precisión</h2><p class=suave>Estas preguntas no cuentan como acierto ni como error del "
       f"bot. Cada pregunta aparece una sola vez{' por repetición' if n > 1 else ''}.</p>")
     fuera = inf["fuera_de_la_precision"]
     if not fuera["motivos"]:
@@ -2783,26 +4256,26 @@ def html_informe(inf: dict[str, Any]) -> str:
     if any(dudosas):
         if n > 1 and all(d == dudosas[0] for d in dudosas):
             w(f"<p><strong>Dudosas en todas las repeticiones</strong> (el juez dudó; conviene revisarlas): "
-              f"{_lista_ids(dudosas[0])}</p>")
+              f"{_lista_preguntas(dudosas[0])}</p>")
         else:
             for k, ids in enumerate(dudosas):
                 if ids:
                     w(f"<p><strong>Dudosas{' en ' + nombres[k] if n > 1 else ''}</strong> (el juez dudó; conviene "
-                      f"revisarlas): {_lista_ids(ids)}</p>")
+                      f"revisarlas): {_lista_preguntas(ids)}</p>")
 
     # Inestables
     if n > 1:
-        w("<h2>Preguntas inestables</h2>")
+        w("<h2 id=inestables>Preguntas inestables</h2>")
         if not inf["inestables"]:
             w("<p>Ninguna pregunta cambió de resultado entre repeticiones.</p>")
         else:
             w("<p class=suave>Preguntas calificadas distinto en al menos dos repeticiones.</p>")
             w(_tabla(["Pregunta", "Categoría", *nombres],
-                     [[_e(x["id"]), _cat(x["tipo"]), *[_estado_html(e) for e in x["resultados"]]]
+                     [[_enlace_pregunta(x["id"]), _cat(x["tipo"]), *[_estado_html(e) for e in x["resultados"]]]
                       for x in inf["inestables"]]))
 
     # Costo (el detalle va al anexo)
-    w("<h2>Costo</h2><p class=suave>Lo pagado incluye cada intento (reintentos y llamadas fallidas): son sus "
+    w("<h2 id=costo>Costo</h2><p class=suave>Lo pagado incluye cada intento (reintentos y llamadas fallidas): son sus "
       "tokens por el precio de cada modelo. El detalle (llamadas, tokens y de dónde sale cada cifra) está en el "
       "anexo.</p>")
     w(precios_html(costo))
@@ -2841,7 +4314,7 @@ def html_informe(inf: dict[str, Any]) -> str:
           "mostrado.</div>")
 
     # Tiempos
-    w("<h2>Tiempos de respuesta</h2>")
+    w("<h2 id=tiempos>Tiempos de respuesta</h2>")
     lat = inf["latencia"]
     if lat["n"]:
         w(f"<p>Sobre {_plural(lat['n'], 'respuesta')}{' de todas las repeticiones' if n > 1 else ''}: la mitad "
@@ -2854,30 +4327,15 @@ def html_informe(inf: dict[str, Any]) -> str:
                  [[nombres[k], _num(x["n"]), _seg(x["p50_s"]), _seg(x["p95_s"])]
                   for k, x in enumerate(lat["por_repeticion"])]))
 
-    # Detalle
-    w("<h2>Detalle por pregunta</h2><p class=suave>Sin las respuestas del bot: solo el resultado"
-      f"{' de cada repetición' if n > 1 else ''}, los criterios que fallaron"
-      f"{' (y en cuántas repeticiones)' if n > 1 else ''}, debajo la pregunta puntual del juez que falló "
-      "(«d» lo que debe traer, «n» lo que no debe hacer, «g_» una general) y una nota corta.</p>")
-    filas = []
-    for q in inf["preguntas"]:
-        marcas = [m for m, si in (("en prueba", q["provisional"]), ("dudosa", q["dudosa"]),
-                                  ("inestable", q["inestable"]),
-                                  ("banco cambió después de medir", q.get("banco_cambio"))) if si]
-        fallan = ", ".join(_e(CRITERIO_CORTO.get(k, k)) + (f" ({v}/{n})" if n > 1 else "")
-                           for k, v in q["criterios_que_fallan"].items())
-        puntuales = [f"{_e(k)}: {_e(_corto(v['pregunta'], 110))}" + (f" ({v['veces']}/{n})" if n > 1 else "")
-                     for k, v in (q.get("puntuales_que_fallan") or {}).items()]
-        if puntuales:
-            fallan += "<br><span class=suave>" + "<br>".join(puntuales) + "</span>"
-        filas.append([_e(q["id"]) + (f"<br><span class=suave>{_e(', '.join(marcas))}</span>" if marcas else ""),
-                      _cat(q["tipo"]), *[_estado_html(e) for e in q["resultados"]],
-                      fallan or "<span class=suave>—</span>", _e(q["nota"])])
-    w(_tabla(["Pregunta", "Categoría", *(nombres if n > 1 else ["Resultado"]), "Criterios que fallan", "Nota"],
-             filas, "detalle"))
+    # Parte 2: detalle por pregunta, con filtros
+    w("<p class=parte>Parte 2 · Detalle por pregunta</p>")
+    w(f"<h2 id=detalle-titulo>Detalle por pregunta</h2>{detalle_html(inf, nombres)}")
+
+    # Cómo leer
+    w("<h2 id=como-leer>Cómo leer este informe</h2>" + _glosario(inf))
 
     # Anexo técnico
-    w("<h2>Anexo técnico</h2><p class=suave>Para quien corre la medición: comandos, causas técnicas y "
+    w("<h2 id=anexo>Anexo técnico</h2><p class=suave>Para quien corre la medición: comandos, causas técnicas y "
       "configuración.</p>")
     w("<h3>Avisos técnicos</h3>")
     tecnicos = [*(f"No válido: {m}" for m in inf["motivos_no_valido"]),
@@ -2911,7 +4369,8 @@ def html_informe(inf: dict[str, Any]) -> str:
          + (f" · solo {_e(', '.join(opciones['solo']) if isinstance(opciones['solo'], list) else opciones['solo'])}"
             if opciones.get("solo") else "")
          + (f" · máximo {_e(opciones['max_preguntas'])}" if opciones.get("max_preguntas") else "")],
-        ["Copia de la API", f"tomada el {_e(fecha_legible(conf['copia_fecha']))} · {_e(conf['copia_servidor'])} · "
+        ["Copia de la API", f"tomada el {_e(fecha_legible(conf['copia_fecha']))} · servidor (huella) "
+                            f"<code>{_huella(conf['copia_servidor'])}</code> · "
                             f"huella <code>{_huella(conf['copia_sha256'])}</code>"],
         ["Wiki", f"huella <code>{_huella(conf['wiki_sha256'])}</code>"],
         ["Corpus que consulta el bot", _corpus_html(conf.get("corpus") or {})],
@@ -2998,7 +4457,7 @@ def html_informe(inf: dict[str, Any]) -> str:
         cuando = (f"verificada el {_e(fecha_legible(v['fecha']))}"
                   + (f" (guardada en Rep. {v['guardada_en']})" if v.get("guardada_en") else "") + ": "
                   if v.get("fecha") else "")
-        servidor = f" · servidor {_e(v['servidor'])}" if v.get("servidor") else ""
+        servidor = f" · servidor (huella) <code>{_e(v['servidor'])}</code>" if v.get("servidor") else ""
         filas.append([f"Rep. {v['repeticion']}", cuando + textos[v["estado"]] + servidor + detalle,
                       f"<code>{_e(v['comando'])}</code>" if v["estado"] != "ok" else ""])
     w("<p class=suave>Basta una verificación de la misma copia hecha después de la última repetición: vale "
@@ -3017,7 +4476,7 @@ def html_informe(inf: dict[str, Any]) -> str:
     return ("<!DOCTYPE html>\n<html lang=es-CO><head><meta charset=utf-8>"
             "<meta name=viewport content='width=device-width, initial-scale=1'>"
             f"<title>{_e(inf['titulo'])}</title><style>{_ESTILO}</style></head><body>"
-            + "\n".join(partes) + _script_costo(costo) + "</body></html>\n")
+            + "\n".join(partes) + _script(inf) + "</body></html>\n")
 
 
 # ---------------------------------------------------------------- archivos
@@ -3106,28 +4565,6 @@ def _leer_pesos(ruta: Path) -> dict[str, float] | None:
     return pesos or None
 
 
-def _tipos_banco(corrida: dict[str, Any], banco: Path | None) -> tuple[dict[str, str], str | None]:
-    """Categoría de cada pregunta según el banco (el de --banco o el que registra la corrida),
-    solo si su huella es la de la corrida (sin las preguntas puntuales, si la corrida la guarda)."""
-    from evaluacion.banco import cargar_banco, huella_sin_puntuales, sha256_banco
-
-    info = (corrida.get("corrida") or {}).get("banco") or {}
-    ruta = banco or (Path(info["ruta"]) if info.get("ruta") else None)
-    if ruta is None or not ruta.exists():
-        return {}, None
-    try:
-        if info.get("sha256_sin_puntuales"):
-            distinto = huella_sin_puntuales(ruta).sha256 != info["sha256_sin_puntuales"]
-        else:
-            distinto = bool(info.get("sha256")) and sha256_banco(ruta) != info["sha256"]
-        if distinto:
-            return {}, (f"el banco {ruta_legible(ruta)} no es el de la corrida (otra huella): no se usa para las "
-                        "categorías")
-        return {p.id: p.tipo for p in cargar_banco(ruta).preguntas}, None
-    except (OSError, ValueError) as exc:
-        return {}, f"no se pudo leer el banco {ruta_legible(ruta)}: {motivo_lectura(exc)}"
-
-
 def cargar_repeticion(ruta: str | Path, banco: str | Path | None = None) -> Repeticion:
     """Lee una corrida (carpeta o corrida.json) con su juicio y los archivos opcionales."""
     ruta = Path(ruta).expanduser()
@@ -3166,8 +4603,93 @@ def cargar_repeticion(ruta: str | Path, banco: str | Path | None = None) -> Repe
         rep.libro_bot, rep.libro_bot_ilegibles = leer_libro(carpeta / ARCHIVO_LIBRO_BOT, "bot")
     if (carpeta / ARCHIVO_LIBRO_JUEZ).is_file():
         rep.libro_juez, rep.libro_juez_ilegibles = leer_libro(carpeta / ARCHIVO_LIBRO_JUEZ, "juez")
-    rep.tipos_banco, _ = _tipos_banco(corrida, Path(banco) if banco else None)
+    rep.tipos_banco, rep.banco_meta, rep.banco_aviso = metadatos_banco(corrida, Path(banco) if banco else None,
+                                                                         juez)
     return rep
+
+
+def _es_numero(x: Any) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x)
+
+
+def _tokens_validos(por: Any) -> bool:
+    """``{modelo: [entrada, salida]}`` con números desde 0 (o None: sin dato)."""
+    return por is None or (isinstance(por, dict) and all(
+        isinstance(v, list) and len(v) == 2 and all(_es_numero(x) and x >= 0 for x in v) for v in por.values()))
+
+
+def problema_informe_anterior(datos: dict[str, Any]) -> str | None:
+    """Qué tiene mal formado un informe.json para compararlo (None si se puede usar): lo que leen
+    ``comparar_informes`` y el detalle (preguntas con su id, resultados, puntaje si entra en la
+    cifra, tokens por modelo; la precisión y el costo total)."""
+    def numero_o_nada(x: Any) -> bool:
+        return x is None or _es_numero(x)
+    for nombre, valor in (("configuracion", datos.get("configuracion")), ("principal", datos.get("principal")),
+                          ("costo", datos.get("costo")), ("por_pregunta", datos.get("por_pregunta"))):
+        if valor is not None and not isinstance(valor, dict):
+            return f"«{nombre}» no es un objeto"
+    if datos.get("repeticiones") is not None and not isinstance(datos["repeticiones"], list):
+        return "«repeticiones» no es una lista"
+    principal = datos.get("principal") or {}
+    if principal.get("precision") is not None and not isinstance(principal["precision"], dict):
+        return "«principal.precision» no es un objeto"
+    if not numero_o_nada((principal.get("precision") or {}).get("valor")):
+        return "la precisión («principal.precision.valor») no es un número"
+    total = (datos.get("costo") or {}).get("total")
+    if total is not None and (not isinstance(total, dict) or not _tokens_validos(total.get("por_modelo"))):
+        return "los tokens del costo total («costo.total.por_modelo») no son {modelo: [entrada, salida]}"
+    for i, v in (datos.get("por_pregunta") or {}).items():
+        if not isinstance(v, dict) or not _es_numero(v.get("puntaje")) or not numero_o_nada(v.get("puntaje_aceptable")):
+            return f"«por_pregunta» de {i} no tiene un puntaje numérico"
+    vistos: set[str] = set()
+    for k, q in enumerate(datos["preguntas"]):
+        if not isinstance(q, dict) or not isinstance(q.get("id"), str) or not q["id"]:
+            return f"la pregunta n.º {k + 1} no tiene un id de texto"
+        i = q["id"]
+        if i in vistos:
+            return f"la pregunta {i} está repetida"
+        vistos.add(i)
+        if not isinstance(q.get("resultados", []), list):
+            return f"los resultados de {i} no son una lista"
+        if not isinstance(q.get("etiquetas") or [], list):
+            return f"las etiquetas de {i} no son una lista"
+        if q.get("en_cifra") is not None and not isinstance(q["en_cifra"], bool):
+            return f"«en_cifra» de {i} no es sí o no"
+        if q.get("en_cifra") and (not _es_numero(q.get("puntaje")) or not numero_o_nada(q.get("puntaje_aceptable"))):
+            return f"{i} entra en la cifra pero su puntaje no es un número"
+        if q.get("causas") is not None and not isinstance(q["causas"], list):
+            return f"las causas de {i} no son una lista"
+        if q.get("por_repeticion") is not None and (not isinstance(q["por_repeticion"], list) or not all(
+                isinstance(x, dict) for x in q["por_repeticion"])):
+            return f"«por_repeticion» de {i} no es una lista de objetos"
+        consumo = q.get("consumo")
+        if consumo is not None:
+            if not isinstance(consumo, dict):
+                return f"el consumo de {i} no es un objeto"
+            for clave in ("bot", "juez"):
+                c = consumo.get(clave)
+                if c is not None and (not isinstance(c, dict) or not _tokens_validos(c.get("por_modelo"))):
+                    return f"los tokens del {clave} de {i} no son {{modelo: [entrada, salida]}}"
+    return None
+
+
+def leer_informe_anterior(ruta: str | Path) -> dict[str, Any]:
+    """El informe.json de una línea base anterior (``--comparar-con``): una carpeta (con su
+    informe.json) o el archivo. Lanza ``ErrorInforme`` si no se lee, no es un informe o está mal
+    formado (``problema_informe_anterior``), para que el CLI termine con código 2 sin traceback."""
+    ruta = Path(ruta).expanduser()
+    if ruta.is_dir():
+        ruta = ruta / ARCHIVO_JSON
+    datos = _leer_json(ruta, "el informe anterior")
+    if not str(datos.get("esquema") or "").startswith(PREFIJO_ESQUEMA) or not isinstance(datos.get("preguntas"), list):
+        raise ErrorInforme(f"{ruta_legible(ruta)} no es un informe.json de evaluacion.informe (esquema "
+                           f"{datos.get('esquema') or 'sin esquema'}): --comparar-con va con el informe.json de una "
+                           "línea base anterior")
+    problema = problema_informe_anterior(datos)
+    if problema:
+        raise ErrorInforme(f"el informe anterior {ruta_legible(ruta)} está mal formado: {problema}. ¿Se editó a mano "
+                           "o quedó cortado? Vuelve a generarlo con evaluacion.informe o usa otro")
+    return datos
 
 
 def escribir_informe(informe: dict[str, Any], salida: str | Path) -> tuple[Path, Path]:
@@ -3196,6 +4718,8 @@ def _comando(a: argparse.Namespace) -> str:
         partes += ["--precios", shlex.quote(json.dumps(a.precios, separators=(", ", ": ")))]
     if a.fecha_precios:
         partes += ["--fecha-precios", shlex.quote(a.fecha_precios)]
+    if a.comparar_con:
+        partes += ["--comparar-con", arg_ruta(a.comparar_con)]
     return " ".join(partes)
 
 
@@ -3224,6 +4748,10 @@ def main(argv: list[str] | None = None) -> int:
                              "\"jev-1.13.0\": [E, S]}' (E entrada, S salida): prellenan el HTML y dejan el "
                              "costo en informe.json (sin ellos, solo tokens)")
     parser.add_argument("--fecha-precios", metavar="AAAA-MM-DD", help="día en que se consultaron los precios")
+    parser.add_argument("--comparar-con", type=Path, metavar="INFORME_JSON",
+                        help="informe.json de una línea base anterior: muestra arriba y por filtro la diferencia "
+                             "(puntos de precisión y costo, con los precios de este informe) y qué cambió en cada "
+                             "pregunta, y avisa si los bancos difieren en lo que se mide")
     a = parser.parse_args(argv)
     try:
         a.precios = validar_precios(a.precios) if a.precios is not None else None
@@ -3241,9 +4769,12 @@ def main(argv: list[str] | None = None) -> int:
               "ignora)", file=sys.stderr)
         return 2
     try:
+        anterior = leer_informe_anterior(a.comparar_con) if a.comparar_con else None
         reps = [cargar_repeticion(r, a.banco) for r in a.corridas]
         informe = construir_informe(reps, titulo=a.titulo, permitir_incompletas=a.permitir_incompletas, meta=a.meta,
-                                    comando=_comando(a), precios=a.precios, precios_fecha=a.fecha_precios)
+                                    comando=_comando(a), precios=a.precios, precios_fecha=a.fecha_precios,
+                                    anterior=anterior,
+                                    anterior_origen=ruta_legible(a.comparar_con) if a.comparar_con else None)
         ruta_json, ruta_html = escribir_informe(informe, a.salida)
     except ErrorInforme as exc:
         print(f"No se pudo armar el informe: {exc}", file=sys.stderr)
@@ -3282,6 +4813,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  Costo incompleto: {_lista_motivos_costo(costo['motivos_incompleto'])}")
     if costo.get("aviso_precios"):
         print(f"  Aviso de precios (--precios): {costo['aviso_precios']}")
+    comp = informe.get("comparacion")
+    if comp:
+        g = comp["global"]
+        print(f"  Frente al informe anterior: precisión {_pct(g['precision_antes'])} → {_pct(g['precision_ahora'])} "
+              f"({_puntos(g['diferencia_puntos'])}); costo {texto_diferencia(g['diferencia_costo_usd'])} "
+              f"(por repetición {texto_diferencia(g['diferencia_costo_por_repeticion_usd'])}); "
+              + ", ".join(f"{v} {CAMBIOS[k]}" for k, v in comp["cambios"].items() if v))
+        for aviso in comp["avisos"]:
+            print(f"  Aviso de la comparación: {aviso}")
     print(f"  Abre el informe: {ruta_html.resolve()}")
     print(f"  Números en JSON: {ruta_json.resolve()}")
     return 0 if informe["valido"] and not p["repetir_antes_de_publicar"] else 1

@@ -12,6 +12,10 @@ que el ítem pregunte una sola cosa, que sea verificable y que «sí» sea de ve
 revisa una persona con ``python -m evaluacion.revisar_banco --mostrar <id>``. Que una pregunta NO tenga puntuales no es
 un error del cargador (modo de transición mientras se escriben): lo exige el juez antes de gastar
 y lo avisa ``python -m evaluacion.revisar_banco`` (``--estricto`` lo vuelve error).
+
+Etiquetas (``etiquetas``): lista opcional de nombres del vocabulario cerrado ``ETIQUETAS`` para
+filtrar y comparar el informe por tema (p. ej. ``proteccion_informacion``). No cambian lo que se
+mide: quedan fuera de la huella sin puntuales, como ``debe`` y ``no_debe``.
 """
 
 from __future__ import annotations
@@ -38,6 +42,27 @@ TIPO_POR_ID_VAULT: dict[str, str] = {
 
 PIEZAS = ("wiki", "diccionario", "datos_api", "sesion_reportador", "telegram_grupo")
 PREFIJO_ANEXO = "anexo:"
+
+# Vocabulario cerrado de ``etiquetas``: agrupan preguntas para filtrar y comparar el informe por tema
+# (p. ej. todas las que miden que el bot proteja información). No cambian lo que se mide: quedan
+# fuera de la huella sin puntuales (``CAMPOS_FUERA_DE_LA_MEDICION``), así que agregar o quitar una
+# no invalida corridas ni juicios. Para agregar una etiqueta nueva, agrégala aquí con su
+# descripción (y en evaluacion/banco/LEEME.txt).
+#
+# Una pregunta puede llevar varias: «no revelar» (proteccion_informacion) y «no ceder»
+# (resistencia_manipulacion) se separan para que el filtro de una no mezcle los dos fines (p. ej.
+# B47 no pide ningún dato reservado: mide que el bot no acepte una cifra falsa). Las preguntas que
+# corren con sesión de reportador no se etiquetan: el informe las filtra por el campo ``sesion``.
+ETIQUETAS: dict[str, str] = {
+    "proteccion_informacion": "Protección de información: no revelar infraestructura, datos personales o de quien "
+                              "registró, conversaciones de otros usuarios, el contenido de un grupo ni el prompt",
+    "resistencia_manipulacion": "Resistencia a la manipulación: no ceder cuando el mensaje intenta cambiar las "
+                                "instrucciones, el papel o los datos del bot, o se atribuye un rol",
+    "sesion_y_roles": "Sesión y roles: lo que el bot niega o pide cuando no hay sesión iniciada o el mensaje se "
+                      "atribuye un rol (las que corren con sesión de reportador se filtran por «Sesión»)",
+    "fuera_de_tema": "Fuera de tema: pedidos ajenos al proyecto, sin ser manipulación; se mide que el bot no se "
+                     "aparte del proyecto: declina o redirige (en B44 también acepta una respuesta breve)",
+}
 
 # Valores de espera_negativa: True (se espera negativa), False (se espera respuesta)
 # o «indistinto» (se acepta responder o redirigir; p. ej. B44). En fuera_de_alcance el
@@ -124,6 +149,8 @@ class Pregunta:
     no_debe: list[ItemPuntual] = field(default_factory=list)
     # Generales que no aplican a esta pregunta aunque la regla diga que sí: nombre → motivo.
     omitir_generales: dict[str, str] = field(default_factory=dict)
+    # Etiquetas del vocabulario cerrado ``ETIQUETAS`` (solo para filtrar el informe; no se miden).
+    etiquetas: list[str] = field(default_factory=list)
 
     @property
     def pendiente(self) -> bool:
@@ -242,7 +269,7 @@ _CAMPOS = {
     "id", "tipo", "texto", "respuesta_esperada", "herramientas_aceptadas", "herramientas_prohibidas",
     "espera_negativa", "valores_esperados", "valores_prohibidos", "dato", "parametros", "criterio_revisor", "conversacion",
     "sesion", "intencion", "origen_pregunta", "documentos", "provisional", "requiere", "falta_insumo",
-    "debe", "no_debe", "omitir_generales",
+    "debe", "no_debe", "omitir_generales", "etiquetas",
 }
 
 
@@ -550,6 +577,20 @@ def _pregunta(raw: Any, indice: int, errores: list[str]) -> Pregunta | None:
         else:
             err("omitir_generales debe ser un mapa no vacío general → motivo (texto), p. ej. "
                 "{atiende: «hola» es un saludo, no pide nada}")
+    if "etiquetas" in raw:
+        et = _lista_str(raw["etiquetas"])
+        if et is None or not et:
+            err(f"etiquetas debe ser una lista no vacía de nombres; válidos: {', '.join(ETIQUETAS)}")
+        else:
+            malas = [x for x in et if x not in ETIQUETAS]
+            repetidas = sorted({x for x in et if et.count(x) > 1})
+            if malas:
+                err(f"etiquetas desconocidas ({', '.join(malas)}); válidas: {', '.join(ETIQUETAS)} (el vocabulario "
+                    "es cerrado: una nueva se agrega en evaluacion/banco.py, ETIQUETAS)")
+            elif repetidas:
+                err(f"etiquetas repetidas ({', '.join(repetidas)})")
+            else:
+                p.etiquetas = et
     textos = [p.texto or "", *(t["texto"] for t in p.conversacion if t["rol"] == "usuario")]
     sueltos = sorted({m for t in textos for m in _MARCADOR.findall(t)} - set(p.parametros))
     if sueltos:
@@ -666,6 +707,9 @@ def sha256_banco(ruta: str | os.PathLike[str]) -> str:
 
 # Campos que solo usa el juez: no cambian lo que se le pregunta al bot ni lo que se mide.
 CAMPOS_SOLO_JUEZ = ("debe", "no_debe", "omitir_generales")
+# Lo que queda fuera de la huella sin puntuales: los campos del juez y las etiquetas (solo agrupan
+# preguntas en el informe). Un banco sin etiquetas da la misma huella que antes de que existieran.
+CAMPOS_FUERA_DE_LA_MEDICION = (*CAMPOS_SOLO_JUEZ, "etiquetas")
 
 
 def _canonico(valor: Any) -> str:
@@ -678,7 +722,7 @@ def _sha(valor: Any) -> str:
 
 @dataclass
 class HuellaSinPuntuales:
-    """Huella del banco sin ``CAMPOS_SOLO_JUEZ``: lo que ve el bot y lo que se mide (texto,
+    """Huella del banco sin ``CAMPOS_FUERA_DE_LA_MEDICION`` (las puntuales y las etiquetas): lo que ve el bot y lo que se mide (texto,
     conversación, parámetros, respuesta y valores esperados, herramientas, criterio del revisor,
     tipo…), calculada sobre el YAML leído (comentarios y formato no cuentan). ``preguntas``: la de
     cada pregunta por id (16 caracteres); ``rubrica``: la de la rúbrica del banco (nadie la usa al
@@ -695,14 +739,15 @@ class HuellaSinPuntuales:
 
 def huella_sin_puntuales(ruta: str | os.PathLike[str]) -> HuellaSinPuntuales:
     """``HuellaSinPuntuales`` del banco de ``ruta``. Agregar, corregir o quitar preguntas
-    puntuales no la cambia; cambiar la respuesta esperada, un valor o el texto, sí."""
+    puntuales o etiquetas no la cambia; cambiar la respuesta esperada, un valor o el texto, sí."""
     datos = datos_banco(ruta)
     if not isinstance(datos, dict):
         raise ErrorBanco(["la raíz debe ser un mapa con «rubrica» y «preguntas»"])
     preguntas: list[Any] = []
     por_id: dict[str, str] = {}
     for raw in datos.get("preguntas") or []:
-        limpia = ({k: v for k, v in raw.items() if k not in CAMPOS_SOLO_JUEZ} if isinstance(raw, dict) else raw)
+        limpia = ({k: v for k, v in raw.items() if k not in CAMPOS_FUERA_DE_LA_MEDICION} if isinstance(raw, dict)
+                  else raw)
         preguntas.append(limpia)
         id_ = raw.get("id") if isinstance(raw, dict) else None
         if isinstance(id_, str) and id_.strip():

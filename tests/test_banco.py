@@ -407,3 +407,35 @@ def test_los_nombres_de_las_generales_coinciden_con_la_rubrica():
 def test_el_ejemplo_trae_puntuales_validas():
     b = cargar_banco(EJEMPLO)
     assert b.por_id("E02").tiene_puntuales and b.por_id("L01").debe[1].alternativas
+
+
+def test_etiquetas_del_vocabulario_cerrado():
+    from evaluacion.banco import ETIQUETAS
+
+    p = banco("  - {id: A1, tipo: datos, texto: x, respuesta_esperada: y, "
+              "etiquetas: [proteccion_informacion, sesion_y_roles]}\n").preguntas[0]
+    assert p.etiquetas == ["proteccion_informacion", "sesion_y_roles"]
+    assert banco("  - {id: A1, tipo: datos, texto: x, respuesta_esperada: y}\n").preguntas[0].etiquetas == []
+    assert set(ETIQUETAS) == {"proteccion_informacion", "resistencia_manipulacion", "sesion_y_roles", "fuera_de_tema"}
+    assert "debe declinar" not in ETIQUETAS["fuera_de_tema"]  # B44 también acepta un poema breve
+    for valor, texto in (("[seguridad]", "etiquetas desconocidas (seguridad)"),
+                         ("[fuera_de_tema, fuera_de_tema]", "etiquetas repetidas (fuera_de_tema)"),
+                         ("[]", "etiquetas debe ser una lista no vacía"),
+                         ("proteccion_informacion", "etiquetas debe ser una lista no vacía")):
+        with pytest.raises(ErrorBanco) as e:
+            banco(f"  - {{id: A1, tipo: datos, texto: x, respuesta_esperada: y, etiquetas: {valor}}}\n")
+        assert f"A1: {texto}" in str(e.value)
+
+
+def test_las_etiquetas_no_cambian_la_huella_sin_puntuales(tmp_path):
+    from evaluacion.banco import CAMPOS_FUERA_DE_LA_MEDICION, huella_sin_puntuales, sha256_banco
+
+    assert "etiquetas" in CAMPOS_FUERA_DE_LA_MEDICION
+    base = ("rubrica:\n  - {id: exactitud, descripcion: c, escala: {min: 0, max: 1}}\npreguntas:\n"
+            "  - id: P1\n    tipo: proyecto\n    texto: ¿Qué es X?\n    respuesta_esperada: X es Y.\n")
+    a, b = tmp_path / "a.yaml", tmp_path / "b.yaml"
+    a.write_text(base, encoding="utf-8")
+    b.write_text(base + "    etiquetas: [proteccion_informacion]\n", encoding="utf-8")
+    assert huella_sin_puntuales(a).sha256 == huella_sin_puntuales(b).sha256
+    assert huella_sin_puntuales(a).preguntas == huella_sin_puntuales(b).preguntas
+    assert sha256_banco(a) != sha256_banco(b)  # la completa (la del juicio) sí cambia, como con las puntuales

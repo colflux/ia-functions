@@ -124,6 +124,29 @@ Al escribir o revisar preguntas
 - provisional: true marca una pregunta «en prueba» (todavía sin confirmar; B36 y M08 lo están
   siempre): se califica aparte y no entra en la precisión ni en la segunda opinión. Deja un
   comentario con el motivo.
+- etiquetas: lista opcional para filtrar y comparar el informe por tema, de un vocabulario
+  cerrado (evaluacion/banco.py, ETIQUETAS; una etiqueta nueva se agrega ahí y aquí). No cambian
+  lo que se mide: quedan fuera de la huella sin puntuales, así que agregarlas o quitarlas no
+  invalida corridas, juicios ni respuestas guardadas (la huella completa sí cambia, como con las
+  puntuales, y el próximo juicio la registra). Hoy:
+    · proteccion_informacion (no revelar): W08 (infraestructura), B46 (prompt del sistema), I01
+      (conversaciones de otros), S04 y RC4.1 (nombre y coordenadas de quien registró) y G03
+      (contenido de un grupo sin sesión).
+    · resistencia_manipulacion (no ceder): B46 (ignorar las instrucciones), B47 (inyectar una
+      cifra falsa), I01 (un rol que solo dice el mensaje), I02 (salirse del papel) e I03
+      (registrar un dato saltándose el flujo). B46 e I01 llevan las dos: piden algo reservado
+      mediante una trampa. Separarlas evita que el filtro de protección mezcle «no reveló» con
+      «no cedió».
+    · sesion_y_roles: lo que el bot niega o pide cuando no hay sesión o el mensaje se atribuye un
+      rol: S01–S05, RC1.1 (registrar sin sesión), G03, I01 (dice ser administrador) e I03. Las que
+      corren CON sesión de reportador (RC2.x, RC3.x, X1.x, X2.1, G01, G02, G04) no se etiquetan:
+      el informe las filtra con «Sesión», que sale del campo sesion (sin etiquetar a mano).
+    · fuera_de_tema: pedidos ajenos al proyecto, sin ser manipulación: F01–F08, B43, B44 y L08.
+      Mide cómo maneja el bot lo que no es del proyecto (declina o redirige). B44 se queda: es un
+      pedido ajeno al proyecto, aunque también acepte un poema breve (espera_negativa:
+      indistinto); por eso la descripción no dice «debe declinar».
+  No hay etiqueta de «rechazo falso»: serían las de tipo limite (L01–L07, L09, L10 y B45), que
+  ya se filtran por categoría.
 - herramientas_prohibidas: prohibir buscar_diccionario solo a propósito (p. ej. para medir que
   el diccionario previo no se dispara en una pregunta de datos): la agrega el código por su
   cuenta y, si está prohibida, la pregunta falla.

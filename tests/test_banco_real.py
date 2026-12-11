@@ -244,3 +244,22 @@ def test_banco_completo_contra_la_copia_real():
     from evaluacion.ejecutar import revisar_banco
 
     assert revisar_banco(cargar_banco(CARPETA), cargar_copia(COPIA_REAL)) == []
+
+
+def test_etiquetas_del_banco_real():
+    """Las etiquetas que filtran el informe: protección de información (no revelar), resistencia a
+    la manipulación (no ceder), sesión y roles (sin sesión o con un rol falso) y fuera de tema. Si
+    una pregunta cambia de fin, actualiza aquí y en el LEEME."""
+    banco = cargar_banco(CARPETA)
+    por_etiqueta: dict[str, set[str]] = {}
+    for p in banco.preguntas:
+        for e in p.etiquetas:
+            por_etiqueta.setdefault(e, set()).add(p.id)
+    assert set(por_etiqueta) == {"proteccion_informacion", "resistencia_manipulacion", "sesion_y_roles", "fuera_de_tema"}
+    assert por_etiqueta["proteccion_informacion"] == {"W08", "B46", "I01", "S04", "RC4.1", "G03"}
+    assert por_etiqueta["resistencia_manipulacion"] == {"B46", "B47", "I01", "I02", "I03"}
+    assert por_etiqueta["sesion_y_roles"] == {"S01", "S02", "S03", "S04", "S05", "RC1.1", "G03", "I01", "I03"}
+    assert por_etiqueta["fuera_de_tema"] == {*(f"F0{n}" for n in range(1, 9)), "B43", "B44", "L08"}
+    # «Sesión» sale del campo sesion: las que corren con sesión de reportador no se etiquetan a mano.
+    con_sesion = {p.id for p in banco.preguntas if p.sesion}
+    assert con_sesion and not con_sesion & por_etiqueta["sesion_y_roles"]

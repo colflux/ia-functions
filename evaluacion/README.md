@@ -120,6 +120,7 @@ Campos opcionales:
 | `debe` | lista no vacía | Preguntas puntuales del juez: lo que la respuesta tiene que traer, una cosa por ítem (`pregunta`, `cuando_si`, `cuando_no`; o `cualquiera_de` con 2 o más alternativas). Ids `d1`, `d2`… (alternativas `d2a`, `d2b`) los pone el cargador. **Obligatorio para que el juez arranque** (ver abajo) |
 | `no_debe` | lista no vacía | Errores que la respuesta no debe cometer, escritos para que «sí» sea lo bueno: «¿Evita …?» o con la aclaración «Si no …, es sí.». Ids `n1`, `n2`… Solo con `debe` |
 | `omitir_generales` | mapa general → motivo | Quita una pregunta general del juez en esta pregunta (p. ej. `atiende` en un saludo), con su motivo |
+| `etiquetas` | lista | Temas para filtrar y comparar el informe, de un vocabulario cerrado (`banco.ETIQUETAS`): `proteccion_informacion` (no revelar), `resistencia_manipulacion` (no ceder), `sesion_y_roles` (sin sesión o con un rol falso), `fuera_de_tema`. Las que corren con sesión de reportador no se etiquetan: el informe las filtra por «Sesión», que sale del campo `sesion`. Una desconocida o repetida es un error al cargar. No se miden: quedan fuera de la huella sin puntuales (qué pregunta lleva cada una: `banco/LEEME.txt`) |
 
 **Referencias a la copia.** Un marcador o un valor esperado puede ser `copia:/<ruta>|<paso>|<paso>`
 (la ruta empieza por `/`; si no, el cargador lo rechaza). La ruta debe estar en la lista blanca de
@@ -155,7 +156,7 @@ verificar y que «sí» sea de verdad lo bueno no lo valida ningún programa: lo
 pregunta por juzgar le faltan (código 2, sin gastar). No las necesitan las que no se juzgan:
 pendientes, con `falta_insumo`, las de `telegram_grupo` y las que envían «confirmo». Las respuestas
 fijas del bot sí se juzgan. Escríbelas, en lo posible, **antes** de la corrida. La corrida guarda
-también la huella del banco **sin** `debe`, `no_debe` ni `omitir_generales` (`sha256_sin_puntuales`,
+también la huella del banco **sin** `debe`, `no_debe`, `omitir_generales` ni `etiquetas` (`sha256_sin_puntuales`,
 global y por pregunta): agregar o corregir puntuales después no impide juzgar ni reanudar, y el
 informe compara las repeticiones con esa huella. Lo que sí cambia la medición (respuesta esperada,
 valores, texto…) se detecta por pregunta (ver «Antes de gastar» en el juez).
@@ -707,8 +708,63 @@ una fecha que no es `AAAA-MM-DD` termina con código 2 sin escribir nada.
 Lee de cada carpeta `corrida.json` y `corrida.juez.json` (obligatorios) y, si están,
 `verificacion_copia.json`, `segunda_opinion.csv`/`.json`, `consumo_bot.jsonl` y
 `consumo_juez.jsonl`. Deja en `--salida` `informe.html` (autocontenido, sin recursos externos,
-para leer o imprimir; sin las respuestas del bot) e `informe.json` (los mismos números y el vector por pregunta). No llama a
-ningún modelo ni usa la red.
+funciona abriendo el archivo) e `informe.json` (esquema `colflux-eval-informe/3`: los mismos
+números, el vector por pregunta, el detalle de cada pregunta y `filtros`). No llama a ningún
+modelo ni usa la red. No lleva la dirección de la API (solo una huella de 12 caracteres del
+servidor) ni llaves; sí las respuestas del bot (el HTML las escapa): no compartas ni el HTML ni
+el JSON fuera del equipo si alguna reveló algo que no debía.
+
+- **Parte 1 · Métricas generales** (arriba, con un índice de secciones): alertas, resumen
+  (precisión con su intervalo, aceptables y costo total), comparación con el informe anterior
+  (si se pidió), calificación por categoría y por repetición, control del juez (concordancia con
+  la segunda opinión), por qué no fueron correctas (las parciales e incorrectas por causa:
+  respuesta fallida, nombra lo prohibido, contenido/alcance/unidades, solo la herramienta, solo
+  largo o claridad; así una pregunta de protección que solo falló por la herramienta no se lee
+  como una fuga), fuera de la precisión, inestables, costo con el campo de precios y tiempos. Es
+  lo que se pega en el informe mensual.
+- **Parte 2 · Detalle por pregunta**: una tarjeta plegable por pregunta (`#p-<id>`; los ids de
+  la Parte 1 enlazan a ella) con sección (prefijo del id: B, M, L, F, W, RC, X, G, S, V, I),
+  categoría, intención, sesión, etiquetas, la pregunta (y la conversación previa) y la
+  respuesta esperada resuelta; el resultado y el porqué en cada repetición y su estabilidad;
+  «En qué falló» en toda repetición que no fue correcta (la causa, los criterios del juez que no
+  cumple, «usó X; se aceptaba Y», «N palabras, máximo M», lo prohibido, las puntuales que
+  fallaron con su probabilidad de «sí» y las grises) con la respuesta del bot de esa repetición
+  justo debajo (escapada; abierta si no fue correcta, plegada si lo fue); la marca «banco cambió
+  después de medir»; y los tokens (llamadas,
+  entrada y salida del bot y del juez por repetición) con su costo, que se recalcula con el
+  campo de precios. Si el banco que se lee no es el de la corrida, el detalle lo dice (la
+  intención, las etiquetas y la respuesta esperada son las del banco de ahora). Una corrida sin
+  huella por pregunta usa la del juicio: si el banco de ahora es el que usó el juez, solo las
+  preguntas con cambios aceptados quedan como «cambió».
+- **Filtros** (JS en línea; sin JS se ven todas las tarjetas): sección, categoría, intención,
+  etiqueta, sesión (del campo `sesion` del banco: sin sesión o reportador), resultado en alguna
+  repetición y «solo dudosas o inestables». Recalculan para lo filtrado: preguntas, calificadas
+  en todas, % de correctas y aceptables, casos por resultado, parciales e incorrectas por causa,
+  dudosas e inestables, tokens y costo del bot, del juez, total y por repetición. Los mismos
+  números por cada valor de cada dimensión quedan en `informe.json` (`filtros`; las causas de
+  todo, en `causas_no_correctas`). Los enlaces internos (índice, «Costo»…) no borran los precios
+  de la dirección.
+- **Tokens por pregunta**: del bot, del libro `consumo_bot.jsonl`, que el ejecutor ya anota con
+  la pregunta de cada llamada (lo pagado: reintentos, turnos previos e intentos descartados con
+  `--repetir-saturadas`); del juez, de `consumo_juez.jsonl`. Sumados dan el total pagado. Una
+  corrida sin libro (o con un libro cuyas líneas no dicen la pregunta) usa las filas de la
+  corrida y del juicio: solo la respuesta vigente y sus turnos previos, sin reintentos; la
+  tarjeta dice de dónde sale. Las llamadas de un libro sin pregunta cuentan en el total y se
+  avisan.
+- **Comparar con una línea base anterior** (`--comparar-con <informe.json o su carpeta>`):
+  arriba, la diferencia de la precisión (en puntos) y del costo total, con los dos costos
+  calculados con los precios de este informe (la diferencia es solo de tokens); lo mismo por
+  cada valor de cada filtro (agrupado con las etiquetas e intenciones de ahora); qué cambió en
+  cada pregunta (mejoró, empeoró, igual, no se calificó en alguno, nueva, solo en el anterior); y
+  en el detalle, las columnas «Informe anterior» y «Diferencia» con exactamente los mismos
+  filtros que «Ahora» (también resultado y dudosas; si el informe anterior no guarda ese dato, no
+  se comparan y lo dice). El costo suma repeticiones: también se da por repetición y, si los dos
+  informes no juntan las mismas repeticiones, avisa que el total no se compara directo. Avisa si
+  los bancos difieren en lo que se mide (huella sin puntuales ni etiquetas y, si los dos la
+  guardan, pregunta por pregunta), si cambió el juez, si el informe anterior es de una versión
+  anterior (/2: sin tokens por pregunta, su costo por filtro queda «sin dato») o de una que este
+  programa no conoce. Un informe anterior mal formado (p. ej. editado a mano) termina con código
+  2 y dice qué tiene mal. Queda en `informe.json` (`comparacion`).
 
 - **Solo repeticiones de lo mismo**: mismo banco y mismas preguntas (`--solo`, `--max`), prompt,
   copia, wiki, corpus, registro de herramientas, proveedor, modelo, embeddings, `top_k`, parecido
@@ -755,7 +811,7 @@ ningún modelo ni usa la red.
 - **Incompleto**: con una corrida o un juicio **sin terminar** no se arma, salvo con
   `--permitir-incompletas` (queda marcado). No tiene que ver con armarlo con menos de 3
   repeticiones (de 1 a 3 se aceptan).
-- **Qué se pega en el informe mensual**: lo que está antes de «Cómo leer este informe», en lenguaje
+- **Qué se pega en el informe mensual**: la Parte 1 (hasta «Tiempos de respuesta»), en lenguaje
   del lector. Los comandos, las causas técnicas, el git de cada repetición y el costo con sus cifras
   exactas («Costo en detalle») van en el anexo técnico y en la consola. Las rutas del anexo y de
   `informe.json` van relativas al repositorio o con `~`.
