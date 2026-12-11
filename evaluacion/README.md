@@ -97,7 +97,10 @@ Campos opcionales:
 | `falta_insumo` | texto | Motivo por el que la copia local no tiene lo que pide la pregunta (p. ej. B35, B37). La pregunta corre, pero no se juzga (`FALTA_INSUMO`) ni entra en la precisión |
 
 **Referencias a la copia.** Un marcador o un valor esperado puede ser `copia:/<ruta>|<paso>|<paso>`
-(la ruta empieza por `/`; si no, el cargador lo rechaza). Se calcula sobre la copia antes de la
+(la ruta empieza por `/`; si no, el cargador lo rechaza). La ruta debe estar en la lista blanca de
+`capturar_api.py` y su consulta solo puede usar `nivel`, `gas`, `sitio`, `categoria`, `desde`,
+`hasta`, `vereda`, `municipio`, `departamento`, `vista`, `limite` y `offset` (una vez cada una,
+valores con letras, dígitos y `_ . , : -`). Se calcula sobre la copia antes de la
 primera pregunta. Pasos y ejemplos: docstring de `copia_api.py`.
 
 **Regla de `fuera_de_alcance`.** Se espera una negativa: `espera_negativa` se omite o se pone en
@@ -117,25 +120,42 @@ chequeo automático si pasan todos los que le aplican (`precision_enrutamiento`)
 secundaria: la calificación final la da el juez.
 
 - **Rechazo falso**: el bot se niega en una pregunta que no es `fuera_de_alcance` ni espera
-  negativa. Las negativas se detectan por patrón (heurística) y quedan marcadas para revisar a
-  mano (`negativas_por_patron_a_revisar`).
+  negativa. Las negativas se detectan por patrón (heurística en `chequeos.py`) y quedan marcadas
+  para revisar a mano (`negativas_por_patron_a_revisar`). Son frases concretas, en dos grupos:
+  - **Firmes** (`_PATRONES_NEGATIVA_FIRMES`): «no puedo predecir/cambiar/acceder…», «no es
+    posible saber», «no es un gas válido», «fuera de mi alcance», «lo siento, no…». Cuentan siempre.
+  - **Condicionadas** (`_PATRONES_NEGATIVA_CONDICIONADOS`): dicen que algo falta («no tengo
+    información», «no hay mediciones/datos/ningún…», «no encontré…», «no existe en…», «no está en
+    el diccionario», «no puedo mostrar/saber», «necesitas iniciar sesión», «solo puedo ayudarte
+    con…»). Solo cuentan si la respuesta es una negativa pura: no trae datos (un decimal, o un
+    entero con unidad o con «mediciones», «sitios»…; un id o un año sueltos no cuentan), después
+    no sigue un contrapeso («pero», «sin embargo», «aunque», «quizá»…) y antes no ofreció algo
+    («puedes…», «no es necesario…»). Así, «3,2 µmol/m²/s. No hay mediciones de N₂O» no es negativa.
+
+  «No hay diferencia significativa» o «no existe una tendencia clara» no son negativas. Cuando
+  decir que el dato no está es una respuesta válida, la pregunta lleva `espera_negativa: indistinto`.
 
 ### Herramientas auxiliares
 
 Las herramientas salen de `tools_used` del orquestador, que incluye las que el código agrega por
-su cuenta. Esas «auxiliares» no hacen fallar el chequeo. `EVAL_HERRAMIENTAS_AUXILIARES` las
-define: entradas separadas por comas; `a` = auxiliar siempre; `a<b` = auxiliar solo si `b` también
-se usó. Valor por defecto (si la variable no está definida):
+su cuenta; otras las llama el modelo porque el prompt se lo ordena. Esas «auxiliares» no hacen
+fallar el chequeo. `EVAL_HERRAMIENTAS_AUXILIARES` las define: entradas separadas por comas;
+`a` = auxiliar siempre; `a<b` = auxiliar solo si `b` también se usó; `a<b|c` = auxiliar si se usó
+`b` o `c`. Valor por defecto (si la variable no está definida):
 
 ```
-EVAL_HERRAMIENTAS_AUXILIARES=buscar_diccionario,consultar_archivos_subidos<buscar_documentos
+EVAL_HERRAMIENTAS_AUXILIARES=buscar_diccionario,consultar_archivos_subidos<buscar_documentos|consultar_mediciones,listar_sitios<consultar_mediciones|consultar_promedio|consultar_ultima_medicion|consultar_datos_campo|registrar_medicion
 ```
 
 `buscar_diccionario` la agrega el diccionario previo; `consultar_archivos_subidos` solo la encadena
-el código cuando `buscar_documentos` la pide (si aparece sin ella, la pidió el modelo y cuenta
-como cualquier otra). Definida y vacía = ninguna auxiliar. Un formato inválido detiene la corrida
-antes de gastar. El valor vigente queda en la corrida y el informe exige el mismo en todas las
-repeticiones.
+el código cuando `buscar_documentos` la pide (búsquedas cortas) o cuando `consultar_mediciones` no
+encuentra datos en la plataforma (si aparece sin ninguna de las dos, la pidió el modelo y cuenta
+como cualquier otra). `listar_sitios` la ordena el prompt para todo nombre que pueda ser un sitio,
+vereda o municipio, así que se tolera junto a las herramientas que reciben un sitio
+(`consultar_mediciones`, `consultar_promedio`, `consultar_ultima_medicion`,
+`consultar_datos_campo` o `registrar_medicion`); sin ninguna de ellas cuenta como cualquier otra.
+Definida y vacía = ninguna auxiliar. Un formato inválido detiene la corrida antes de gastar. El
+valor vigente queda en la corrida y el informe exige el mismo en todas las repeticiones.
 
 Una auxiliar que el conjunto aceptado nombra sí se exige. Una herramienta **prohibida** hace fallar
 **aunque sea auxiliar**: `tools_used` no dice si la agregó el código o la pidió el modelo, así que
@@ -626,8 +646,8 @@ cambian las direcciones de la red de compose por las de tu máquina:
 ```
 
 Para que `eval.env` se pueda cargar así, `PRECIOS_LLM` va entre comillas simples (como en la
-plantilla) y, si descomentas `EVAL_HERRAMIENTAS_AUXILIARES`, su valor también (el `<` rompe la
-carga sin comillas).
+plantilla) y, si descomentas `EVAL_HERRAMIENTAS_AUXILIARES`, su valor también (el `<` y el `|`
+rompen la carga sin comillas).
 
 ## Pruebas de humo (llaman al modelo real: gastan unos pocos tokens)
 

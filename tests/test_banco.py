@@ -80,6 +80,20 @@ def test_opcionales_con_los_tipos_del_contrato():
     assert p.texto_resuelto() == "Sitio 5"
 
 
+def test_turno_con_texto_sin_comillas_y_comas_se_rechaza():
+    # En un mapa de una línea la coma corta el texto: «2 ppm» queda como otra clave.
+    with pytest.raises(ErrorBanco) as e:
+        banco("  - id: A1\n    tipo: datos\n    texto: x\n    respuesta_esperada: y\n"
+              "    conversacion: [{rol: usuario, texto: hoy medí 3, 2 ppm}]\n")
+    msg = str(e.value)
+    assert "A1: turno 1 tiene claves desconocidas (2 ppm): ¿faltan comillas en el texto?" in msg
+    assert "debe ir entre comillas" in msg
+    assert "conversacion debe ser una lista" not in msg
+    con_comillas = banco("  - id: A1\n    tipo: datos\n    texto: x\n    respuesta_esperada: y\n"
+                         "    conversacion: [{rol: usuario, texto: 'hoy medí 3, 2 ppm'}]\n")
+    assert con_comillas.preguntas[0].conversacion == [{"rol": "usuario", "texto": "hoy medí 3, 2 ppm"}]
+
+
 @pytest.mark.parametrize("valor,esperado", [("sí", True), ("si", True), ("no", False), ("false", False)])
 def test_dato_acepta_si_no(valor, esperado):
     p = banco(f"  - {{id: A1, tipo: datos, texto: x, respuesta_esperada: y, dato: '{valor}'}}\n").preguntas[0]

@@ -102,6 +102,41 @@ def test_rutas_fuera_de_la_lista_blanca_se_rechazan_sin_pedir_nada(doble, ruta):
     assert doble.peticiones == []
 
 
+@pytest.mark.parametrize("ruta", [
+    "/api/geo/resumen/?nivel=sitio",
+    "/api/geo/resumen/?nivel=sitio&gas=CH4&sitio=105&categoria=flujos",
+    "/api/geo/resumen/?nivel=departamento&categoria=cos",
+    "/api/geo/series/?gas=CO2&sitio=105&desde=2024-01-01&hasta=2024-12-31T23:59:59",
+    "/api/geo/series/?gas=N2O&vereda=3&municipio=7&departamento=2",
+    "/api/proyectos/9/datos/?vista=submuestra_gei&limite=5&offset=10&sitio=105",
+])
+def test_consultas_con_claves_permitidas(ruta):
+    assert cap.ruta_permitida(ruta)
+
+
+@pytest.mark.parametrize("ruta", [
+    "/api/geo/resumen/?token=abc",                          # clave fuera de la lista
+    "/api/proyectos/9/datos/?vista=cos&filtros=x",          # filtros lleva JSON: no se captura
+    "/api/geo/resumen/?nivel=sitio&nivel=municipio",        # clave repetida
+    "/api/geo/resumen/?nivel",                              # sin «=»
+    "/api/geo/resumen/?nivel=",                             # valor vacío
+    "/api/geo/resumen/?nivel=sitio&",                       # par vacío
+    "/api/geo/resumen/?",                                   # «?» sin consulta
+    "/api/geo/resumen/?nivel=%2Fadmin",                     # valor codificado
+    "/api/geo/resumen/?nivel=a+b",
+    "/api/geo/resumen/?nivel=sitio;gas=CO2",
+    "/api/geo/resumen/?nivel=<script>",
+    "/api/geo/resumen/?nivel='1",
+    "/api/geo/resumen/?nivel=sitió",                        # fuera de ASCII
+    "/api/geo/resumen/?NIVEL=sitio",
+])
+def test_consultas_con_claves_o_valores_no_permitidos(doble, ruta):
+    assert not cap.ruta_permitida(ruta)
+    with pytest.raises(cap.ErrorCaptura, match="lista blanca"):
+        _capturar(doble, [ruta])
+    assert doble.peticiones == []
+
+
 @pytest.mark.parametrize("url", ["", "ftp://x", "https://api.test/api", "https://api.test/?a=1",
                                  "https://usuario:clave@api.test"])
 def test_base_url_invalida(url):

@@ -5,6 +5,10 @@ Solo hace GET, sin llaves ni cabecera de autorización, por esta lista blanca (n
     /api/geo/sitios/   /api/geo/resumen/   /api/geo/series/   /api/proyectos/
     /api/proyectos/<id>/datos/   /api/auth/me/   /api/etl/campos-destino/
 
+La consulta solo admite las claves de ``CLAVES_CONSULTA`` (nivel, gas, sitio, categoria, desde,
+hasta, vereda, municipio, departamento, vista, limite, offset), una vez cada una y con valores
+simples (letras, dígitos y «_ . , : -»).
+
 ``/api/auth/me/`` sin llaves responde 401: es lo esperado y queda guardado con su código.
 Cada ruta guarda ``{"estado": <código>, "cuerpo": <JSON o texto>}``; una respuesta que no es
 200 no aborta la captura. El archivo sigue el formato de ``evaluacion/copia_api.py``
@@ -41,6 +45,8 @@ Solo hace GET, sin llaves ni cabecera de autorización, por esta lista blanca (n
     /api/geo/sitios/   /api/geo/resumen/   /api/geo/series/   /api/proyectos/
     /api/proyectos/<id>/datos/   /api/auth/me/   /api/etl/campos-destino/
 /api/auth/me/ sin llaves responde 401: es lo esperado y queda guardado con su código.
+Consulta: solo nivel, gas, sitio, categoria, desde, hasta, vereda, municipio, departamento, vista,
+limite y offset, una vez cada una y con valores simples (letras, dígitos y «_ . , : -»).
 
     .venv/bin/python -m evaluacion.capturar_api --salida ~/colflux-eval/datos/copia_api.json \\
         --base-url https://<api pública> --banco evaluacion/banco/ [--datos] [--pausa 1]
@@ -53,7 +59,8 @@ las 3 repeticiones.
 RAIZ = Path(__file__).resolve().parent.parent
 RESULTADOS = Path(__file__).resolve().parent / "resultados"
 
-# Lista blanca de rutas (solo la parte de la ruta; la consulta se valida aparte).
+# Lista blanca de rutas (solo la parte de la ruta; la consulta la validan CLAVES_CONSULTA y
+# VALOR_CONSULTA en ``ruta_permitida``).
 LISTA_BLANCA = (
     re.compile(r"/api/geo/(sitios|resumen|series)/"),
     re.compile(r"/api/proyectos/"),
@@ -70,6 +77,14 @@ RUTAS_BASE = (
     "/api/auth/me/",
     "/api/etl/campos-destino/",
 )
+# Claves de consulta permitidas: los filtros que pasan las herramientas del bot a la API
+# (``mcp_server/backend_client.py``: get_resumen, get_series, get_mediciones y get_datos sin
+# «filtros», que lleva JSON) y que citan las referencias del banco.
+CLAVES_CONSULTA = frozenset({"nivel", "gas", "sitio", "categoria", "desde", "hasta", "vereda", "municipio",
+                             "departamento", "vista", "limite", "offset"})
+# Valor de una clave: letras, dígitos y «_ . , : -» (ids, gases, categorías, fechas ISO). Sin «%»
+# ni «+»: no se aceptan valores codificados.
+VALOR_CONSULTA = re.compile(r"[A-Za-z0-9_.,:-]+")
 VISTAS_DATOS = ("submuestra_gei", "unidad_muestreo", "clima", "mom", "cos", "biomasa")
 LIMITE_DATOS = 5
 TIMEOUT_S = 30.0
@@ -81,13 +96,31 @@ class ErrorCaptura(RuntimeError):
 
 
 def ruta_permitida(ruta: str) -> bool:
-    """La ruta (con su consulta) es relativa, está en la lista blanca y no escapa de ella."""
+    """La ruta es relativa, está en la lista blanca y no escapa de ella, y su consulta (si
+    tiene) es «clave=valor&...» con claves de CLAVES_CONSULTA, sin repetir, y valores de
+    VALOR_CONSULTA."""
     if not isinstance(ruta, str) or not ruta.startswith("/") or ruta.startswith("//") or "\\" in ruta:
         return False
-    if any(ord(c) < 33 for c in ruta) or ".." in ruta or "#" in ruta:
+    if any(ord(c) < 33 or ord(c) > 126 for c in ruta) or ".." in ruta or "#" in ruta:
         return False
     partes = urlsplit(ruta)
-    return not partes.scheme and not partes.netloc and any(p.fullmatch(partes.path) for p in LISTA_BLANCA)
+    if partes.scheme or partes.netloc or not any(p.fullmatch(partes.path) for p in LISTA_BLANCA):
+        return False
+    return consulta_permitida(partes.query) and not (ruta.endswith("?") and not partes.query)
+
+
+def consulta_permitida(consulta: str) -> bool:
+    """Consulta vacía o «clave=valor&...» con claves permitidas, cada una una vez, y valores sin
+    caracteres fuera de VALOR_CONSULTA (se lee el texto crudo, sin decodificar «%XX»)."""
+    if not consulta:
+        return True
+    claves = []
+    for par in consulta.split("&"):
+        clave, igual, valor = par.partition("=")
+        if not igual or clave not in CLAVES_CONSULTA or not VALOR_CONSULTA.fullmatch(valor):
+            return False
+        claves.append(clave)
+    return len(claves) == len(set(claves))
 
 
 def normalizar_base(url: str) -> str:

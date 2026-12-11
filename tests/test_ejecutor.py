@@ -1091,7 +1091,10 @@ def test_configuracion_registra_lo_que_debe_ser_igual_entre_repeticiones(entorno
     doc = _correr(entorno)
     conf = doc["configuracion"]
     assert conf["min_score"] == settings.retrieval_min_score
-    assert conf["herramientas_auxiliares"] == "buscar_diccionario,consultar_archivos_subidos<buscar_documentos"
+    assert conf["herramientas_auxiliares"] == (
+        "buscar_diccionario,consultar_archivos_subidos<buscar_documentos|consultar_mediciones,"
+        "listar_sitios<consultar_mediciones|consultar_promedio|consultar_ultima_medicion|consultar_datos_campo"
+        "|registrar_medicion")
     assert "listar_sitios" in conf["herramientas_registro"]
     assert conf["herramientas_registro"] == doc["entorno"]["mcp"]["herramientas_registro"]
     assert conf["corpus_sha256"] == "c0" * 32 and conf["corpus_fragmentos"] == {"dictionary": 30, "documents": 14}

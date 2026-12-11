@@ -129,12 +129,25 @@ def _pieza_valida(pieza: str) -> bool:
     return pieza.startswith(PREFIJO_ANEXO) and bool(pieza[len(PREFIJO_ANEXO):].strip())
 
 
+_CLAVES_TURNO = {"rol", "texto"}
+
+
 def _conversacion(valor: Any) -> list[dict[str, str]] | None:
-    """Turnos previos: cadenas (alternan usuario/asistente) o ``{rol, texto}``."""
+    """Turnos previos: cadenas (alternan usuario/asistente) o ``{rol, texto}``; None si no vale.
+
+    Una clave desconocida en un turno levanta ValueError con su propio mensaje: casi siempre es un
+    texto con comas sin comillas en un mapa de una línea (``{rol: usuario, texto: 3, 2 ppm}``
+    deja «2 ppm» como otra clave y el texto cortado), que de otro modo pasaría en silencio.
+    """
     if not isinstance(valor, list):
         return None
     turnos: list[dict[str, str]] = []
     for i, t in enumerate(valor):
+        if isinstance(t, dict) and set(t) - _CLAVES_TURNO:
+            extras = ", ".join(sorted(str(k) for k in set(t) - _CLAVES_TURNO))
+            raise ValueError(f"turno {i + 1} tiene claves desconocidas ({extras}): ¿faltan comillas en el "
+                             "texto? Un texto con comas en un mapa de una línea {rol: …, texto: …} debe ir "
+                             "entre comillas.")
         if isinstance(t, str) and t.strip():
             turnos.append({"rol": "usuario" if i % 2 == 0 else "asistente", "texto": t})
         elif (isinstance(t, dict) and t.get("rol") in ("usuario", "asistente")
@@ -285,11 +298,15 @@ def _pregunta(raw: Any, indice: int, errores: list[str]) -> Pregunta | None:
         else:
             err("criterio_revisor debe ser texto")
     if "conversacion" in raw:
-        conv = _conversacion(raw["conversacion"])
-        if conv is None:
-            err("conversacion debe ser una lista de textos o de {rol: usuario|asistente, texto}")
+        try:
+            conv = _conversacion(raw["conversacion"])
+        except ValueError as e:
+            err(str(e))
         else:
-            p.conversacion = conv
+            if conv is None:
+                err("conversacion debe ser una lista de textos o de {rol: usuario|asistente, texto}")
+            else:
+                p.conversacion = conv
     for campo in ("sesion", "intencion", "origen_pregunta"):
         if campo in raw:
             v = raw[campo]

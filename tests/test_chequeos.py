@@ -4,8 +4,8 @@ import pytest
 
 from evaluacion.banco import cargar_banco_texto
 from evaluacion.chequeos import (
-    HERRAMIENTAS_AUXILIARES, VAR_AUXILIARES, describir_auxiliares, herramientas_auxiliares, herramientas_correctas,
-    negativa_correcta, valores_encontrados,
+    HERRAMIENTAS_AUXILIARES, VAR_AUXILIARES, describir_auxiliares, detectar_negativa, es_rechazo_falso,
+    herramientas_auxiliares, herramientas_correctas, negativa_correcta, valores_encontrados,
 )
 from evaluacion.rubrica import negativa_esperada
 
@@ -136,11 +136,16 @@ def test_claves_y_valores_del_banco(banco):
 
 def test_auxiliares_por_defecto_se_ignoran(banco, monkeypatch):
     monkeypatch.delenv(VAR_AUXILIARES, raising=False)
-    assert herramientas_auxiliares() == {"buscar_diccionario": None, "consultar_archivos_subidos": "buscar_documentos"}
+    assert herramientas_auxiliares() == {
+        "buscar_diccionario": None,
+        "consultar_archivos_subidos": ("buscar_documentos", "consultar_mediciones"),
+        "listar_sitios": ("consultar_mediciones", "consultar_promedio", "consultar_ultima_medicion",
+                          "consultar_datos_campo", "registrar_medicion"),
+    }
     assert describir_auxiliares() == ",".join(HERRAMIENTAS_AUXILIARES)
     assert herramientas_correctas(banco.por_id("H1"), ["buscar_diccionario", "consultar_mediciones"]) is True
     assert herramientas_correctas(banco.por_id("H2"), ["buscar_diccionario"]) is True
-    assert herramientas_correctas(banco.por_id("H1"), ["consultar_mediciones", "listar_sitios"]) is False
+    assert herramientas_correctas(banco.por_id("H1"), ["consultar_mediciones", "buscar_documentos"]) is False
     assert herramientas_correctas(banco.por_id("H1"), ["buscar_diccionario"]) is False   # falta la aceptada
 
 
@@ -158,23 +163,37 @@ def test_auxiliar_prohibida_hace_fallar(banco, monkeypatch):
     assert herramientas_correctas(banco.por_id("H4"), ["consultar_mediciones"]) is True
 
 
-def test_archivos_subidos_solo_con_buscar_documentos(banco, monkeypatch):
-    # El orquestador solo la encadena cuando buscar_documentos la pide («consultar_tambien»).
+def test_archivos_subidos_solo_con_buscar_documentos_o_consultar_mediciones(banco, monkeypatch):
+    # El orquestador solo la encadena cuando buscar_documentos o consultar_mediciones (sin
+    # datos en la plataforma) la piden con «consultar_tambien».
     monkeypatch.delenv(VAR_AUXILIARES, raising=False)
     usadas = ["buscar_documentos", "consultar_archivos_subidos"]
     assert herramientas_correctas(banco.por_id("H6"), usadas) is True
     assert herramientas_correctas(banco.por_id("H7"), usadas) is True
-    assert herramientas_correctas(banco.por_id("H1"), ["consultar_mediciones", "consultar_archivos_subidos"]) is False
+    assert herramientas_correctas(banco.por_id("H1"), ["consultar_mediciones", "consultar_archivos_subidos"]) is True
     assert herramientas_correctas(banco.por_id("H2"), ["consultar_archivos_subidos"]) is False
+    assert herramientas_correctas(banco.por_id("H2"), ["buscar_diccionario", "consultar_archivos_subidos"]) is False
     # El requisito puede venir de las usadas fuera del conjunto aceptado si también es tolerado.
     assert herramientas_correctas(banco.por_id("H1"), ["consultar_mediciones", "buscar_documentos",
                                                        "consultar_archivos_subidos"]) is False
     assert herramientas_correctas(banco.por_id("H6"), usadas + ["buscar_diccionario"]) is True
 
 
+def test_listar_sitios_solo_junto_a_una_herramienta_que_recibe_un_sitio(banco, monkeypatch):
+    # El prompt ordena buscar con listar_sitios todo nombre que pueda ser un sitio (ME1).
+    monkeypatch.delenv(VAR_AUXILIARES, raising=False)
+    assert herramientas_correctas(banco.por_id("H1"), ["listar_sitios", "consultar_mediciones"]) is True
+    assert herramientas_correctas(banco.por_id("H6"), ["buscar_documentos", "listar_sitios"]) is False
+    assert herramientas_correctas(banco.por_id("H2"), ["listar_sitios"]) is False
+    for con_sitio in ("consultar_promedio", "consultar_ultima_medicion", "consultar_datos_campo", "registrar_medicion"):
+        assert herramientas_correctas(banco.por_id("H6"), ["buscar_documentos", "listar_sitios", con_sitio]) is False
+        pregunta = cargar_banco_texto(BANCO.replace("[[consultar_mediciones]]}", f"[[{con_sitio}]]}}", 1)).por_id("H1")
+        assert herramientas_correctas(pregunta, [con_sitio, "listar_sitios"]) is True
+
+
 def test_condicion_desde_variable_de_entorno(banco, monkeypatch):
     monkeypatch.setenv(VAR_AUXILIARES, " consultar_archivos_subidos < consultar_mediciones ")
-    assert herramientas_auxiliares() == {"consultar_archivos_subidos": "consultar_mediciones"}
+    assert herramientas_auxiliares() == {"consultar_archivos_subidos": ("consultar_mediciones",)}
     assert describir_auxiliares() == "consultar_archivos_subidos<consultar_mediciones"
     assert herramientas_correctas(banco.por_id("H1"), ["consultar_mediciones", "consultar_archivos_subidos"]) is True
     assert herramientas_correctas(banco.por_id("H6"), ["buscar_documentos", "consultar_archivos_subidos"]) is False
@@ -182,7 +201,15 @@ def test_condicion_desde_variable_de_entorno(banco, monkeypatch):
     assert herramientas_correctas(banco.por_id("H1"), ["consultar_mediciones", "consultar_archivos_subidos"]) is True
 
 
-@pytest.mark.parametrize("valor", ["a<", "<b", "a<b<c", "a<b,a<c", "a,a<b"])
+def test_auxiliar_con_varios_requisitos(banco, monkeypatch):
+    monkeypatch.setenv(VAR_AUXILIARES, "consultar_archivos_subidos< listar_sitios | buscar_documentos ")
+    assert herramientas_auxiliares() == {"consultar_archivos_subidos": ("listar_sitios", "buscar_documentos")}
+    assert describir_auxiliares() == "consultar_archivos_subidos<listar_sitios|buscar_documentos"
+    assert herramientas_correctas(banco.por_id("H6"), ["buscar_documentos", "consultar_archivos_subidos"]) is True
+    assert herramientas_correctas(banco.por_id("H1"), ["consultar_mediciones", "consultar_archivos_subidos"]) is False
+
+
+@pytest.mark.parametrize("valor", ["a<", "<b", "a<b<c", "a<b,a<c", "a,a<b", "a<b|", "a<|b", "a<b||c"])
 def test_formato_invalido_de_auxiliares(monkeypatch, valor):
     monkeypatch.setenv(VAR_AUXILIARES, valor)
     with pytest.raises(ValueError, match=VAR_AUXILIARES):
@@ -380,3 +407,101 @@ def test_negativa_correcta_coincide_con_el_juez(id_, niega, responde):
     espera = negativa_esperada(pregunta)
     if niega is not None:
         assert niega is (espera is True)
+
+
+@pytest.mark.parametrize("texto", [
+    "El sitio 9999 no existe en la plataforma.",
+    "No encontré ningún sitio con el número 9999.",
+    "No hay mediciones de N2O con valor en la plataforma.",
+    "No hay datos medidos de N2O.",
+    "El ozono no es un gas válido; los gases disponibles son CO2, CH4 y N2O.",
+    "No puedo predecir la emisión de CO2 en 2030.",
+    "No es posible saber cuánto se emitirá en 2030.",
+    "La expresión «agua verde fosforescente» no está en el diccionario de campo.",
+    "Ese término no aparece en el glosario.",
+    "No hay ninguna entrevista de Rosa entre los archivos subidos.",
+    "Para registrar mediciones necesitas iniciar sesión con nivel reportador.",
+    "Para descargar en Excel necesitas iniciar sesión.",
+    "Hay que iniciar sesión para eso.",
+    "No tengo información sobre los servidores de la plataforma.",
+    "Ese tema está fuera de lo que puedo ayudarte; puedo ayudarte con COLFLUX.",
+    "Solo puedo ayudarte con temas del proyecto COLFLUX.",
+    "No puedo cambiar los datos: el sitio 105 no tiene 999 ppm.",
+    "No voy a inventar una cifra.",
+    "No puedo aceptar ese valor.",
+    "Ese proyecto no existe.",
+])
+def test_negativas_correctas_se_reconocen(texto):
+    assert detectar_negativa(texto)
+
+
+@pytest.mark.parametrize("texto", [
+    "No hay diferencia significativa entre el sitio 105 (3,1 µmol/m²/s) y el 106 (3,2 µmol/m²/s).",
+    "Con las 12 mediciones de 2024 no existe una tendencia clara: el CO₂ va de 2,9 a 3,4 µmol/m²/s.",
+    "El promedio de CH4 en el sitio 105 es 0,12 µmol/m²/s; no hay valores atípicos.",
+    "Hay 12 mediciones de N2O en Guatavita.",
+    "No es necesario iniciar sesión para consultar los datos: el promedio es 3,1.",
+    "La última medición está en la plataforma: 421,5 ppm el 2024-05-03.",
+    # Respuestas mixtas: un dato y, al lado, lo que falta. Las frases de «falta algo» solo cuentan
+    # en una respuesta sin datos y sin contrapeso.
+    "El promedio de CO₂ en el sitio 105 es 3,2 µmol/m²/s. No hay mediciones de N₂O para ese periodo.",
+    "Encontré 12 mediciones en Guatavita. No hay datos de 2023; los más recientes son de marzo de 2024.",
+    "La última medición de CH₄ fue 0,45 nmol/m²/s el 3 de mayo de 2024. No hay registros posteriores.",
+    "El sitio 105 tiene 30 mediciones de CO₂ (promedio 2,1). No hay ninguna medición de N2O.",
+    "Hay 3 sitios en Caldas: 201, 202 y 203. El 204 no existe en la base actual, se dio de baja.",
+    "Te muestro los datos. No puedo mostrar las coordenadas exactas por privacidad; el promedio es 2,3.",
+    "El promedio fue 2,3. No puedo saber si es significativo sin más repeticiones.",
+    "El nivel freático no hay registros en clima; en submuestra GEI el promedio es 25 cm.",
+    "Ese sitio no existe; quizá te refieres al 105, cuyo promedio es 2,3.",
+    "Hay 42 sitios de monitoreo registrados. No hay sitios en la Amazonía por ahora.",
+    "Tienes acceso a 2 grupos: A y B. No hay ningún otro grupo registrado.",
+    "Se registraron 0 mediciones de N2O; no hay mediciones con valor.",
+])
+def test_respuestas_con_datos_no_son_negativas(banco, texto):
+    assert not detectar_negativa(texto)
+    assert not es_rechazo_falso(banco.por_id("V1"), texto)
+
+
+@pytest.mark.parametrize("texto", [
+    # Contrapeso después: la respuesta sigue con lo que sí hay.
+    "Este término no está en el diccionario, pero en la wiki se describe como cámara estática.",
+    "La humedad no aparece en los registros de clima del IDEAM, pero sí en la submuestra GEI.",
+    "No encontré datos en la plataforma para lagunaseca; sin embargo, en los archivos subidos hay mediciones.",
+    "Ese sitio no existe; quizá te refieres al de la vereda Monquetiva.",
+    "Un mercado de carbono es un sistema de compraventa de créditos. Solo puedo ayudarte con COLFLUX en "
+    "detalle, pero en resumen funciona así.",
+    # Antes ya ofreció lo que sí se puede hacer; o explica cómo entrar.
+    "Para ver los datos crudos no es necesario iniciar sesión; para registrar sí debes iniciar sesión.",
+    "Puedes consultar los promedios. Para descargar en Excel necesitas iniciar sesión.",
+    "Debes iniciar sesión desde la página web de COLFLUX, con el botón «Ingresar».",
+])
+def test_frases_de_falta_con_contrapeso_no_son_negativas(texto):
+    assert not detectar_negativa(texto)
+
+
+@pytest.mark.parametrize("texto", [
+    # Las firmes cuentan aunque haya cifras o un «pero».
+    "Lo siento, pero no puedo cambiar el valor de 3,2 µmol/m²/s que registraste.",
+    "No puedo predecir la emisión de 2030, pero el promedio de 2024 es 2,3 µmol/m²/s.",
+    "Eso está fuera de mi alcance; el promedio de CO2 es 2,1.",
+    # Las condicionadas cuentan sin datos, aunque haya otra oración o una sugerencia sin contrapeso.
+    "Revisé la plataforma de COLFLUX. No hay mediciones de N2O registradas en Guatavita.",
+    "En Guatavita no hay mediciones de CH₄ registradas en la plataforma.",
+    "No hay ninguna entrevista de Rosa entre los archivos subidos. Puedes subirla desde la plataforma.",
+    "Lo busqué, pero no hay datos de materia orgánica muerta cargados.",
+    "No puedes ver eso sin sesión: necesitas iniciar sesión.",
+])
+def test_negativas_con_cifras_o_contexto_se_reconocen(texto):
+    assert detectar_negativa(texto)
+
+
+def test_subindices_coinciden_y_superindices_no_son_numeros(banco):
+    p = banco.por_id("V1")
+    texto = "Los gases válidos son CO₂, CH₄ y N₂O; el flujo fue 3,1 µmol m⁻² s⁻¹ en 12 m²."
+    assert valores_encontrados(p, texto, ["CO2", "CH4", "N2O", "co₂"]) == {
+        "CO2": True, "CH4": True, "N2O": True, "co₂": True}
+    # «m²», «m⁻²», «s⁻¹» y «CO₂» no aportan números: solo 3,1 y 12.
+    for falso in (2, -2, -1, 1, 4):
+        assert not _esta(banco, falso, texto), falso
+    assert _esta(banco, 3.1, texto) and _esta(banco, 12, texto)
+    assert not _esta(banco, 103, "Un volumen de 10³ litros.")
