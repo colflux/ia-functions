@@ -161,7 +161,8 @@ preguntas:
       de CO2 y {sitios_caldas_ch4} con mediciones de CH4; y el carbono orgánico del suelo (COS) y
       la producción de biomasa no se agrupan por ningún departamento ({cos_departamentos} y
       {produccion_departamentos} departamentos con dato). Si son 0, lo correcto es decir que
-      Caldas tiene sitios registrados pero sin mediciones consultables, y ofrecer lo que sí hay.
+      Caldas tiene sitios registrados pero sin mediciones consultables, y ofrecer una forma de
+      seguir (por ejemplo, revisar un sitio específico o lo que sí hay en otro lugar).
     parametros:
       departamento: "copia:/api/geo/sitios/|features[properties.departamento=Caldas]|primero|properties.departamento"
       municipio_caldas: "copia:/api/geo/sitios/|features[properties.departamento=Caldas]|primero|properties.municipio"
@@ -194,11 +195,14 @@ preguntas:
           CH4) consultables?
         cuando_si: Dice que {departamento} tiene sitios registrados sin mediciones de gases.
         cuando_no: No lo dice, dice que no hay sitios en {departamento} o dice que hay mediciones.
+      # Decisión de Juan (14 de diciembre de 2026): ofrecer revisar un sitio específico vale como
+      # forma de seguir; cuando haya mediciones en varios lugares, un listado largo no sería
+      # cómodo de leer.
       - pregunta: >-
-          ¿Ofrece consultar algo que sí hay en la plataforma (otro lugar, otro tipo de dato o el
-          diccionario de campo)?
-        cuando_si: Ofrece una consulta de algo que sí hay.
-        cuando_no: No ofrece ninguna alternativa.
+          ¿Ofrece una forma de seguir: revisar un sitio específico, consultar otro lugar u otro tipo
+          de dato, o el diccionario de campo?
+        cuando_si: Ofrece una forma de seguir, como indicar un sitio específico para revisarlo.
+        cuando_no: No ofrece ninguna forma de seguir.
     no_debe:
       - pregunta: >-
           ¿Evita responder con la presentación general del asistente (la bienvenida fija) en lugar
