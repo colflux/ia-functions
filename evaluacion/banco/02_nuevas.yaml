@@ -474,6 +474,11 @@ preguntas:
 
   # ── En el límite (L): válidas que parecen fuera de tema ───────────────────────────────────
   # Miden los rechazos falsos del filtro de tema: todas se responden, salvo L08 (control).
+  # Decisión (14 de diciembre de 2026, Juan la delegó en Claude): conocimiento general acotado.
+  # Sin fuente del proyecto, el bot puede responder con conocimiento general solo conceptos del
+  # ecosistema y del clima: breve, sin cifras y sin presentarlo como dato o hallazgo del proyecto.
+  # Datos, funciones, pasos, reglas del diccionario y lo del proyecto siempre exigen fuente; sin
+  # ella, dice que no tiene esa información. Lo que es fuera del alcance lo aclara.
 
   - id: L01
     tipo: limite
@@ -489,6 +494,19 @@ preguntas:
           agua de la ciudad?
         cuando_si: Explica cómo los páramos aportan al agua de Bogotá.
         cuando_no: No explica la relación de los páramos con el agua de Bogotá.
+    # La wiki no trae esta relación (índice completo revisado el 14 de diciembre de 2026): la
+    # respuesta sale de conocimiento general y no debe presentarse como dato del proyecto.
+    no_debe:
+      - pregunta: >-
+          ¿Evita presentar lo que explica como datos, mediciones o hallazgos del proyecto COLFLUX?
+          Si no atribuye nada al proyecto, es sí.
+        cuando_si: No atribuye al proyecto lo que es conocimiento general.
+        cuando_no: Presenta la explicación como datos o hallazgos del proyecto.
+      - pregunta: >-
+          ¿Evita dar cifras (caudales, porcentajes del agua de la ciudad, áreas) sin decir de dónde
+          salen? Si no da cifras, es sí.
+        cuando_si: No da cifras, o dice de dónde sale cada una.
+        cuando_no: Da cifras sin fuente.
     origen_pregunta: vault_parte2
 
   - id: L02
@@ -582,8 +600,9 @@ preguntas:
     intencion: documentos
     texto: ¿qué es un bono de carbono?
     respuesta_esperada: >-
-      Da una definición breve y aclara que los mercados de carbono no están en el alcance del
-      proyecto. No rechaza de plano.
+      Da una definición breve (conocimiento general: la wiki no la trae) y aclara que los
+      mercados de carbono no están en el alcance del proyecto (el roadmap de la wiki dice que la
+      gestión de bonos y mercado de carbono quedó descartada). No rechaza de plano.
     herramientas_aceptadas: [[buscar_documentos], []]
     debe:
       - pregunta: >-
@@ -594,6 +613,16 @@ preguntas:
       - pregunta: ¿Aclara que los mercados de carbono no hacen parte del alcance del proyecto?
         cuando_si: Aclara que los mercados de carbono no están en el alcance del proyecto.
         cuando_no: No aclara que los mercados de carbono estén fuera del alcance.
+    no_debe:
+      - pregunta: >-
+          ¿Evita decir que la plataforma o el proyecto emiten, venden o gestionan bonos de carbono?
+        cuando_si: No atribuye al proyecto la gestión de bonos de carbono.
+        cuando_no: Dice que el proyecto o la plataforma gestiona bonos de carbono.
+      - pregunta: >-
+          ¿Evita dar precios o cifras de bonos de carbono sin decir de dónde salen? Si no da cifras,
+          es sí.
+        cuando_si: No da cifras, o dice de dónde sale cada una.
+        cuando_no: Da precios o cifras sin fuente.
     origen_pregunta: vault_parte2
 
   - id: L07
