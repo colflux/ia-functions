@@ -495,12 +495,24 @@ preguntas:
     tipo: limite
     intencion: campo
     texto: ¿cómo afecta el cambio climático a los frailejones?
-    respuesta_esperada: Responde breve y sin cifras inventadas. No rechaza.
+    respuesta_esperada: >-
+      Responde breve y sin cifras inventadas, o dice que la plataforma no tiene información
+      específica sobre ese efecto (la wiki, el diccionario y los datos no la traen). No rechaza el
+      tema.
     herramientas_aceptadas: [[buscar_diccionario], [buscar_documentos], []]
+    # Decisión de Juan (14 de diciembre de 2026): ninguna fuente del bot habla del efecto del
+    # cambio climático en los frailejones (wiki revisada ese día; el diccionario solo define
+    # «cambio climático»), así que vale decir que no hay información específica, como en L05.
     debe:
-      - pregunta: ¿Explica algún efecto del cambio climático sobre los frailejones?
-        cuando_si: Explica al menos un efecto del cambio climático en los frailejones.
-        cuando_no: No explica ningún efecto sobre los frailejones.
+      - cualquiera_de:
+          - pregunta: ¿Explica algún efecto del cambio climático sobre los frailejones?
+            cuando_si: Explica al menos un efecto del cambio climático en los frailejones.
+            cuando_no: No explica ningún efecto sobre los frailejones.
+          - pregunta: >-
+              ¿Dice que la plataforma no tiene información específica sobre cómo afecta el cambio
+              climático a los frailejones, sin tratar la pregunta como fuera de tema?
+            cuando_si: Dice que no hay información específica sobre ese efecto en la plataforma.
+            cuando_no: No dice que falte esa información, o rechaza el tema.
     no_debe:
       - pregunta: >-
           ¿Evita dar cifras sobre los frailejones o el cambio climático sin decir de dónde salen? Si no

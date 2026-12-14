@@ -439,3 +439,37 @@ def test_las_etiquetas_no_cambian_la_huella_sin_puntuales(tmp_path):
     assert huella_sin_puntuales(a).sha256 == huella_sin_puntuales(b).sha256
     assert huella_sin_puntuales(a).preguntas == huella_sin_puntuales(b).preguntas
     assert sha256_banco(a) != sha256_banco(b)  # la completa (la del juicio) sí cambia, como con las puntuales
+
+
+def test_puntual_con_categoria_claridad_falla_como_parcial():
+    """Decisión de Juan (14 de diciembre de 2026): un ítem con ``categoria: claridad`` pide una
+    aclaración; si falla, la respuesta queda parcial, no incorrecta."""
+    from evaluacion import rubrica
+
+    b = _con("""
+    debe:
+      - pregunta: ¿Da 5 ppm para {sitio}?
+        cuando_si: Da 5 ppm.
+        cuando_no: No da 5 ppm.
+      - pregunta: ¿Aclara que el dato es de un solo día?
+        cuando_si: Lo aclara.
+        cuando_no: No lo aclara.
+        categoria: claridad
+""")
+    p = b.por_id("P1")
+    assert [i.categoria for i in p.debe] == ["contenido", "claridad"]
+    puntuales = [x for x in rubrica.puntuales_de(p) if x.origen != rubrica.ORIGEN_GENERAL]
+    assert [x.categoria for x in puntuales] == [rubrica.CONTENIDO, rubrica.CLARIDAD]
+    probs = {x.id: 0.9 for x in rubrica.puntuales_de(p)}
+    assert rubrica.veredicto(rubrica.puntuales_de(p), {**probs, "d2": 0.1}, True, 20) == rubrica.PARCIAL
+    assert rubrica.veredicto(rubrica.puntuales_de(p), {**probs, "d1": 0.1}, True, 20) == rubrica.INCORRECTA
+
+
+def test_puntual_con_categoria_desconocida_es_error_del_banco():
+    assert "categoria debe ser una de contenido, claridad" in _errores("""
+    debe:
+      - pregunta: ¿Da 5 ppm para {sitio}?
+        cuando_si: Da 5 ppm.
+        cuando_no: No da 5 ppm.
+        categoria: unidades
+""")

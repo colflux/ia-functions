@@ -80,7 +80,9 @@ GENERALES = ("unidades", "funciones", "atiende", "claridad_primero", "claridad_s
 
 # Forma de un ítem de ``debe``/``no_debe``: tope de largo de la pregunta (una sola cosa por ítem).
 MAX_CHARS_PUNTUAL = 500
-_CLAVES_PUNTUAL = {"pregunta", "cuando_si", "cuando_no"}
+_CLAVES_PUNTUAL = {"pregunta", "cuando_si", "cuando_no", "categoria"}
+# Categorías que el banco puede poner a un ítem (sin la clave, «contenido»).
+CATEGORIAS_ITEM = ("contenido", "claridad")
 _CLAVES_ALTERNATIVAS = {"cualquiera_de"}
 
 _SI = {"si", "sí", "true", "yes", "1"}
@@ -110,12 +112,15 @@ class ItemPuntual:
 
     ``id`` lo pone el cargador por posición (``d1``, ``d2``… en ``debe``; ``n1``… en
     ``no_debe``; las alternativas de ``cualquiera_de`` llevan una letra: ``d2a``, ``d2b``).
-    Un ítem con ``alternativas`` no tiene texto propio: cumple si cumple alguna de ellas."""
+    Un ítem con ``alternativas`` no tiene texto propio: cumple si cumple alguna de ellas.
+    ``categoria`` es «contenido» (fallar deja la respuesta incorrecta) salvo que el banco ponga
+    «claridad»: lo que falta es una aclaración y fallar la deja parcial."""
     id: str
     pregunta: str = ""
     cuando_si: str = ""
     cuando_no: str = ""
     alternativas: list["ItemPuntual"] = field(default_factory=list)
+    categoria: str = "contenido"
 
 
 @dataclass
@@ -344,8 +349,12 @@ def _item_puntual(raw: Any, id_item: str, lista: str, donde: str, problemas: lis
     extras = sorted(str(k) for k in claves - _CLAVES_PUNTUAL)
     if extras:
         ayuda = " (los ids los pone el cargador: d1, d2… y n1, n2…)" if "id" in extras else ""
-        problemas.append(f"{donde}: claves desconocidas ({', '.join(extras)}){ayuda}; van pregunta, cuando_si y "
-                         "cuando_no")
+        problemas.append(f"{donde}: claves desconocidas ({', '.join(extras)}){ayuda}; van pregunta, cuando_si, "
+                         "cuando_no y, si hace falta, categoria")
+        return None
+    categoria = raw.get("categoria", "contenido")
+    if categoria not in CATEGORIAS_ITEM:
+        problemas.append(f"{donde}: categoria debe ser una de {', '.join(CATEGORIAS_ITEM)}")
         return None
     textos = {}
     for clave in ("pregunta", "cuando_si", "cuando_no"):
@@ -361,7 +370,7 @@ def _item_puntual(raw: Any, id_item: str, lista: str, donde: str, problemas: lis
             problemas.append(f"{donde}: {clave} describe la respuesta, no es una pregunta (quita «¿?»)")
     if textos["cuando_si"] == textos["cuando_no"]:
         problemas.append(f"{donde}: cuando_si y cuando_no son iguales")
-    return ItemPuntual(id=id_item, **textos) if len(problemas) == n0 else None
+    return ItemPuntual(id=id_item, categoria=categoria, **textos) if len(problemas) == n0 else None
 
 
 def _textos_item(item: ItemPuntual) -> list[str]:

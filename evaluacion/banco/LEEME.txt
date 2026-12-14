@@ -234,8 +234,8 @@ Los ids los pone el cargador por posición: d1, d2… en debe; n1, n2… en no_d
 de cualquiera_de llevan letra (d2a, d2b). No escribas «id».
 
 Lo que rechaza el cargador (no carga el banco y dice qué corregir):
-- claves que no son pregunta, cuando_si y cuando_no (o cualquiera_de), un «id» escrito a mano y
-  textos vacíos;
+- claves que no son pregunta, cuando_si, cuando_no y categoria (o cualquiera_de), un «id» escrito
+  a mano, una categoria distinta de contenido o claridad y textos vacíos;
 - una pregunta que no empieza por «¿» o que no trae exactamente un «¿» y un «?» (las
   aclaraciones van después del «?»);
 - cuando_si o cuando_no con «¿?», o iguales entre sí;
@@ -267,6 +267,9 @@ Lo que revisas tú con --mostrar (ningún programa lo valida; pasa la carga aunq
 - Que no repita una general (abajo).
 - cualquiera_de: cumple si cumple alguna (p. ej. «da los valores» o «pide acotar», cuando la
   esperada acepta las dos).
+- categoria: claridad (opcional, en un ítem simple): para una aclaración que falta sin que lo
+  dicho esté mal. Si falla, la respuesta queda parcial y no incorrecta (p. ej. B32: da «Turba /
+  turbera» sin aclarar que «turba desnuda» no está). Sin la clave, el ítem es de contenido.
 
 Qué NO va en debe/no_debe: lo que ya cubren las generales (las fija evaluacion/rubrica.py, igual
 para todo el banco):

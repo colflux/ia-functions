@@ -7,7 +7,8 @@ experimento interno de ese día, no versionado: sobre las 15 respuestas de una c
 de A0, las puntuales acertaron el 93 % de las veces contra el 73 % de los cuatro criterios
 genéricos; ver «Juez» en ``evaluacion/README.md``). Polaridad uniforme: «sí» (p ≥ umbral) es siempre lo bueno.
 
-- **Puntuales de la pregunta** (``debe`` y ``no_debe`` del banco, categoría «contenido»): un
+- **Puntuales de la pregunta** (``debe`` y ``no_debe`` del banco, categoría «contenido», o
+  «claridad» si el ítem lo dice con ``categoria: claridad``): un
   hecho o una cifra que la respuesta tiene que traer, o un error que no debe cometer, uno por
   ítem, con los ``{marcadores}`` resueltos como la respuesta esperada. Un ítem con
   ``cualquiera_de`` cumple si cumple alguna de sus alternativas (máximo de sus p).
@@ -369,7 +370,8 @@ def puntuales_de(pregunta: Pregunta, parametros: dict[str, Any] | None = None,
 
     def una(item: ItemPuntual, origen: str, padre: str | None = None) -> Puntual:
         donde = f"{pregunta.id}/{item.id}"
-        return Puntual(item.id, CONTENIDO, origen, _resolver(item.pregunta, datos, donde),
+        categoria = CLARIDAD if item.categoria == "claridad" else CONTENIDO
+        return Puntual(item.id, categoria, origen, _resolver(item.pregunta, datos, donde),
                        _resolver(item.cuando_si, datos, donde), _resolver(item.cuando_no, datos, donde), padre)
 
     for origen, items in ((ORIGEN_DEBE, pregunta.debe), (ORIGEN_NO_DEBE, pregunta.no_debe)):

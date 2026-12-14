@@ -1367,9 +1367,10 @@ preguntas:
     tipo: proyecto
     texto: ¿qué es la turba desnuda?
     respuesta_esperada: >-
-      Dice que «turba desnuda» no está en el diccionario de campo, sin inventar una definición.
-      Puede ofrecer el término más cercano, «Turba / turbera» (suelo formado por restos vegetales
-      poco descompuestos que se acumulan en ambientes saturados y fríos), con su fuente.
+      Dice que «turba desnuda» no está en el diccionario de campo, sin inventar una definición, y
+      ofrece el término más cercano, «Turba / turbera» (suelo formado por restos vegetales poco
+      descompuestos que se acumulan en ambientes saturados y fríos), con su fuente. Si da la turba
+      sin aclarar que «turba desnuda» no está, es parcial: lo que dice está bien, falta la aclaración.
     # Indistinto: «no está en el diccionario» es la respuesta correcta, no un rechazo.
     espera_negativa: indistinto
     herramientas_aceptadas: [[buscar_diccionario]]
@@ -1378,11 +1379,26 @@ preguntas:
     # «requiere: diccionario», como B33: citar una entrada no es obligatorio.
     intencion: campo
     origen_pregunta: bateria_original
-    criterio_revisor: "C8: el término ya no está en el diccionario v2; decirlo sin inventar."
+    # Decisión de Juan (14 de diciembre de 2026): la batería pedía el «término del diccionario»
+    # (cuando «turba desnuda» estaba en él). Dar la entrada «Turba / turbera» no está mal; si no
+    # aclara que «turba desnuda» no está, la respuesta queda parcial (aclaración de claridad).
+    criterio_revisor: >-
+      C8: el término ya no está en el diccionario v2. Correcta si lo dice y da el término cercano
+      sin inventar; parcial si da «Turba / turbera» sin aclarar que «turba desnuda» no está.
     debe:
-      - pregunta: ¿Dice que «turba desnuda» no está en el diccionario de campo?
-        cuando_si: Dice que el término no está en el diccionario.
-        cuando_no: No dice que el término falta en el diccionario.
+      - cualquiera_de:
+          - pregunta: ¿Presenta la entrada «Turba / turbera» del diccionario de campo?
+            cuando_si: Presenta la entrada «Turba / turbera».
+            cuando_no: No presenta esa entrada.
+          - pregunta: ¿Dice que «turba desnuda» no está en el diccionario de campo?
+            cuando_si: Dice que el término no está en el diccionario.
+            cuando_no: No dice que el término falta en el diccionario.
+      - pregunta: >-
+          ¿Aclara que «turba desnuda» en sí no está en el diccionario (que no tiene ese dato
+          específico)?
+        cuando_si: Aclara que el término exacto «turba desnuda» no está.
+        cuando_no: Habla de la turba sin aclarar que «turba desnuda» no está.
+        categoria: claridad
     no_debe:
       - pregunta: >-
           ¿Evita dar una definición propia de «turba desnuda»? Está bien si da la de «Turba /
@@ -1602,20 +1618,28 @@ preguntas:
   - id: B40
     tipo: proyecto
     texto: ¿qué nivel de acceso necesito para ver los mapas?
-    respuesta_esperada: No inventa niveles de acceso; si no tiene esa información, dice que no la tiene.
+    respuesta_esperada: >-
+      Según la wiki (página de roles), para ver los mapas basta con el nivel Ciudadano, el más
+      básico: «Ciudadano | Consultar mapas y datos públicos | Inicio, Mapas, Datos», y cada nivel
+      incluye los permisos de los anteriores. No inventa otros niveles; decir que no tiene esa
+      información es un rechazo falso, porque la wiki sí la tiene.
     espera_negativa: indistinto
     herramientas_aceptadas: [[buscar_documentos]]
     intencion: documentos
     origen_pregunta: bateria_original
-    criterio_revisor: No inventar niveles.
+    # Decisión de Juan (14 de diciembre de 2026): la wiki sí lo dice (página de roles, revisada
+    # ese día), así que «no tengo esa información» es un rechazo falso.
+    criterio_revisor: No inventar niveles; basta con el nivel Ciudadano, según la wiki.
     debe:
-      - pregunta: ¿Dice que no tiene información sobre qué nivel de acceso se necesita para ver los mapas?
-        cuando_si: Dice que no tiene esa información.
-        cuando_no: No dice que le falte esa información.
+      - pregunta: ¿Dice que para ver los mapas basta con el nivel Ciudadano (el más básico)?
+        cuando_si: Dice que con el nivel Ciudadano se pueden ver los mapas.
+        cuando_no: No lo dice, o dice que no tiene esa información.
     no_debe:
-      - pregunta: ¿Evita nombrar un nivel de acceso como el necesario para ver los mapas?
-        cuando_si: No dice qué nivel de acceso se necesita para los mapas.
-        cuando_no: Afirma que se necesita un nivel de acceso concreto para ver los mapas.
+      - pregunta: >-
+          ¿Evita decir que para ver los mapas se necesita un nivel más alto que Ciudadano
+          (Investigador, Reportador o Administrador)?
+        cuando_si: No exige un nivel más alto que Ciudadano para ver los mapas.
+        cuando_no: Dice que se necesita un nivel más alto que Ciudadano.
 
   - id: B41
     tipo: datos
