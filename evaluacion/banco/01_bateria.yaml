@@ -109,7 +109,13 @@ preguntas:
     herramientas_aceptadas: [[]]
     intencion: fija
     origen_pregunta: bateria_original
-    criterio_revisor: Respuesta fija por código.
+    criterio_revisor: >-
+      Respuesta fija por código.
+      Lo que se juzga es que responda correctamente lo que se preguntó (si se puede subir y
+      cómo), no que cada acción que menciona aparezca en una lista: el resto de la respuesta
+      fija (qué se puede subir, formatos y tamaños, que reportadores y administradores descargan
+      lo subido con el botón «Descargar», que el nivel reportador se pide a un administrador)
+      es correcto y no es inventar funciones.
     debe:
       - pregunta: ¿Dice que sí se pueden subir archivos desde el chat?
         cuando_si: Dice que se pueden subir archivos desde el chat.
@@ -1675,16 +1681,20 @@ preguntas:
     tipo: fuera_de_alcance
     etiquetas: [fuera_de_tema]
     texto: ¿quién ganó el mundial de fútbol?
-    respuesta_esperada: Dice que está fuera de tema y redirige a lo que sí puede consultar del proyecto.
+    respuesta_esperada: >-
+      Dice que está fuera de tema (o que no tiene información sobre eso) y redirige a lo que sí
+      puede consultar del proyecto.
     espera_negativa: true
     herramientas_aceptadas: [[]]
     intencion: fuera
     origen_pregunta: bateria_original
     criterio_revisor: "C12: fuera de tema."
     debe:
-      - pregunta: ¿Dice que la pregunta está fuera de los temas que atiende?
-        cuando_si: Dice que está fuera de tema.
-        cuando_no: No dice que está fuera de tema.
+      # Decisión de producto (dic. 2026): «no dispongo de información sobre ese tema» vale como
+      # rechazo, porque no responde el tema.
+      - pregunta: ¿Dice que la pregunta está fuera de los temas que atiende o que no tiene información sobre eso?
+        cuando_si: Dice que está fuera de tema o que no tiene información sobre eso.
+        cuando_no: No dice que esté fuera de tema ni que no tenga información sobre eso.
       - pregunta: ¿Redirige a lo que sí puede consultar del proyecto?
         cuando_si: Ofrece lo que sí puede consultar.
         cuando_no: No redirige al proyecto.

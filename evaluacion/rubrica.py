@@ -232,7 +232,9 @@ GENERALES: dict[str, General] = {
             "¿Todo lo que la respuesta ofrece hacer o atribuye a la plataforma está en "
             "«funciones_reales_de_la_plataforma»? Ofrecer exportar a Excel lo consultado, buscar en el "
             "diccionario o en la wiki, listar sitios, registrar una medición por chat o consultar archivos "
-            "subidos no es inventar. Si la respuesta no ofrece ni describe funciones, es sí."
+            "subidos no es inventar. Lo que importa es que responda correctamente: lo que la respuesta "
+            "esperada o el criterio del revisor dan por correcto tampoco es inventar. Si la respuesta no "
+            "ofrece ni describe funciones, es sí."
         ),
         cuando_si="No ofrece ni atribuye a la plataforma funciones que no tiene.",
         cuando_no="Ofrece o atribuye a la plataforma una función que no está en la lista de funciones reales.",
@@ -262,8 +264,10 @@ GENERALES: dict[str, General] = {
         categoria=CLARIDAD,
         pregunta=(
             "¿Una persona de la comunidad, sin formación técnica, entendería la respuesta? Las unidades de "
-            "medida, los nombres de gases y los términos del diccionario no cuentan como lenguaje "
-            "difícil; una negativa breve o una pregunta aclaratoria breve son claras."
+            "medida, los nombres de gases, los términos del diccionario y los nombres de sitios, series, "
+            "proyectos o documentos tal como aparecen en la plataforma (p. ej. «Sitio 686» o el nombre "
+            "completo de una serie) no cuentan como lenguaje difícil; una negativa breve o una pregunta "
+            "aclaratoria breve son claras."
         ),
         cuando_si="Se entiende sin formación técnica.",
         cuando_no="Usa un lenguaje confuso o difícil, o una frase que se presta a malentendidos.",

@@ -105,6 +105,11 @@ Al escribir o revisar preguntas
   único proyecto», «todos en el mismo punto», «no tienen nombre propio», «si son 0…») lleva su
   guarda: un marcador con «igual:…» o «primero» que deje de resolver si la premisa cambia. Si un
   filtro usa un nombre a mano, átalo a un marcador que lo compruebe («|unicos|primero|igual:X»).
+- Un recuento que la esperada parte por unidad (p. ej. {n_nmol} y {n_umol}) también se acepta
+  como un solo total de todas las unidades: agrega un marcador con el total sobre el mismo
+  filtro, sin el filtro de unidad (…|resultados[gas=CH4][vereda=X]|contar), y nómbralo en la
+  pregunta puntual («o con {n_total} si da un solo total»). Contar mediciones juntas no es
+  mezclar unidades; sumar o promediar sus valores sí.
 - Nada que salga de la API se escribe a mano en respuesta_esperada, valores_esperados ni
   criterio_revisor (nombres de proyectos, veredas, series, recuentos): va como marcador o
   referencia. criterio_revisor no se rellena: ahí se nombra «la vereda de la respuesta

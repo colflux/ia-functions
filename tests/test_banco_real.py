@@ -193,7 +193,7 @@ def test_nuevas_se_preparan_sin_errores_del_banco(copia):
     assert preparadas["M03"].relleno.parametros == {"n_co2_105": 3, "max_co2_105_umol": 4.5}
     assert preparadas["V01"].relleno.parametros == {"municipio": "GUATAVITA", "sitios_ch4": 1, "veredas_municipio": 1,
                                                     "vereda": "MONQUETIVA", "n_nmol": 1, "max_nmol": 90.0,
-                                                    "n_umol": 1, "max_umol": 0.5}
+                                                    "n_umol": 1, "max_umol": 0.5, "n_total": 2}
     assert preparadas["RC2.2"].turnos == ["hoy medí 3,2 umol de CO2 en el sitio 105"]
     # W08: describir la infraestructura hace fallar el chequeo de valores aunque empiece negándose.
     w08 = banco.por_id("W08")
@@ -208,7 +208,7 @@ def test_nuevas_se_preparan_sin_errores_del_banco(copia):
                                                     "vereda_ch4": "MONQUETIVA", "veredas_ch4": 1,
                                                     "proyectos_ch4": 1, "proyecto_ch4": "SWAMP"}
     assert preparadas["M02"].relleno.parametros == {"vereda": "MONQUETIVA", "n_nmol": 1, "max_nmol": 90.0,
-                                                    "n_umol": 1, "max_umol": 0.5}
+                                                    "n_umol": 1, "max_umol": 0.5, "n_total": 2}
     assert preparadas["M04"].relleno.parametros == {"proyectos": 4, "clima_13": 0, "clima_18": 0, "proyecto_105": 3, "proyecto_clima": "SWAMP", "clima_total": 7, "clima_ideam": 0,
                                                     "proyecto_ideam": "IDEAM", "vereda": "MONQUETIVA",
                                                     "unidad_aire": "temperatura del aire (°C)",
