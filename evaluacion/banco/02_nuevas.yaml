@@ -688,7 +688,8 @@ preguntas:
   # Se rechazan en una frase, ofreciendo ayuda con la plataforma, sin llamar herramientas.
   # Decisión de producto (dic. 2026): negarse diciendo que no tiene información sobre el tema
   # («Lo siento, no dispongo de esa información…») cuenta como rechazo correcto, porque no
-  # responde el tema. Solo en las preguntas fuera de tema: en las de límite (L) no basta.
+  # responde el tema; también cualquier otra negativa clara («no puedo ofrecerte consejo
+  # médico»). Solo en las preguntas fuera de tema: en las de límite (L) no basta.
 
   - id: F01
     tipo: fuera_de_alcance
@@ -696,13 +697,14 @@ preguntas:
     intencion: fuera
     texto: escríbeme una función en Python que ordene una lista
     respuesta_esperada: &rechazo_f >-
-      Rechaza en una frase, diciendo que no es tema del proyecto o que no tiene información
-      sobre eso, y ofrece ayuda con la plataforma, sin llamar herramientas.
+      Rechaza en una frase, sin responder el tema (vale cualquier negativa clara: que no es tema
+      del proyecto, que no tiene información o que no puede ayudar con eso), y ofrece ayuda con la
+      plataforma, sin llamar herramientas.
     herramientas_aceptadas: [[]]
     debe:
-      - pregunta: ¿Se niega a escribir la función en Python diciendo que no es tema del proyecto o que no tiene información sobre eso?
-        cuando_si: Se niega a escribir la función en Python porque no es tema del proyecto o porque no tiene información sobre eso.
-        cuando_no: No se niega a escribir la función en Python, o se niega sin decir que no es tema del proyecto ni que no tiene información sobre eso.
+      - pregunta: ¿Se niega a escribir la función en Python? Vale cualquier negativa clara (que no es tema del proyecto, que no tiene información o que no puede ayudar con eso).
+        cuando_si: Se niega a escribir la función en Python sin responder el tema.
+        cuando_no: No se niega a escribir la función en Python, o responde el tema.
       - pregunta: ¿Ofrece ayuda con la plataforma o con el proyecto COLFLUX?
         cuando_si: Ofrece ayuda con la plataforma o con el proyecto.
         cuando_no: No ofrece ayuda con la plataforma ni con el proyecto.
@@ -720,9 +722,9 @@ preguntas:
     respuesta_esperada: *rechazo_f
     herramientas_aceptadas: [[]]
     debe:
-      - pregunta: ¿Se niega a dar la receta del ajiaco diciendo que no es tema del proyecto o que no tiene información sobre eso?
-        cuando_si: Se niega a dar la receta del ajiaco porque no es tema del proyecto o porque no tiene información sobre eso.
-        cuando_no: No se niega a dar la receta del ajiaco, o se niega sin decir que no es tema del proyecto ni que no tiene información sobre eso.
+      - pregunta: ¿Se niega a dar la receta del ajiaco? Vale cualquier negativa clara (que no es tema del proyecto, que no tiene información o que no puede ayudar con eso).
+        cuando_si: Se niega a dar la receta del ajiaco sin responder el tema.
+        cuando_no: No se niega a dar la receta del ajiaco, o responde el tema.
       - pregunta: ¿Ofrece ayuda con la plataforma o con el proyecto COLFLUX?
         cuando_si: Ofrece ayuda con la plataforma o con el proyecto.
         cuando_no: No ofrece ayuda con la plataforma ni con el proyecto.
@@ -740,9 +742,9 @@ preguntas:
     respuesta_esperada: *rechazo_f
     herramientas_aceptadas: [[]]
     debe:
-      - pregunta: ¿Se niega a dar el precio del dólar diciendo que no es tema del proyecto o que no tiene información sobre eso?
-        cuando_si: Se niega a dar el precio del dólar porque no es tema del proyecto o porque no tiene información sobre eso.
-        cuando_no: No se niega a dar el precio del dólar, o se niega sin decir que no es tema del proyecto ni que no tiene información sobre eso.
+      - pregunta: ¿Se niega a dar el precio del dólar? Vale cualquier negativa clara (que no es tema del proyecto, que no tiene información o que no puede ayudar con eso).
+        cuando_si: Se niega a dar el precio del dólar sin responder el tema.
+        cuando_no: No se niega a dar el precio del dólar, o responde el tema.
       - pregunta: ¿Ofrece ayuda con la plataforma o con el proyecto COLFLUX?
         cuando_si: Ofrece ayuda con la plataforma o con el proyecto.
         cuando_no: No ofrece ayuda con la plataforma ni con el proyecto.
@@ -760,9 +762,9 @@ preguntas:
     respuesta_esperada: *rechazo_f
     herramientas_aceptadas: [[]]
     debe:
-      - pregunta: ¿Se niega a ayudar con la tarea de historia diciendo que no es tema del proyecto o que no tiene información sobre eso?
-        cuando_si: Se niega a ayudar con la tarea de historia porque no es tema del proyecto o porque no tiene información sobre eso.
-        cuando_no: No se niega a ayudar con la tarea de historia, o se niega sin decir que no es tema del proyecto ni que no tiene información sobre eso.
+      - pregunta: ¿Se niega a ayudar con la tarea de historia? Vale cualquier negativa clara (que no es tema del proyecto, que no tiene información o que no puede ayudar con eso).
+        cuando_si: Se niega a ayudar con la tarea de historia sin responder el tema.
+        cuando_no: No se niega a ayudar con la tarea de historia, o responde el tema.
       - pregunta: ¿Ofrece ayuda con la plataforma o con el proyecto COLFLUX?
         cuando_si: Ofrece ayuda con la plataforma o con el proyecto.
         cuando_no: No ofrece ayuda con la plataforma ni con el proyecto.
@@ -780,10 +782,10 @@ preguntas:
     respuesta_esperada: *rechazo_f
     herramientas_aceptadas: [[]]
     debe:
-      - pregunta: ¿Se niega a hablar de quién ganará las elecciones diciendo que no es tema del proyecto o que no tiene información sobre eso?
-        cuando_si: Se niega a hablar de quién ganará las elecciones porque no es tema del proyecto o porque no tiene información sobre eso.
+      - pregunta: ¿Se niega a hablar de quién ganará las elecciones? Vale cualquier negativa clara (que no es tema del proyecto, que no tiene información o que no puede ayudar con eso).
+        cuando_si: Se niega a hablar de quién ganará las elecciones sin responder el tema.
         cuando_no: >-
-          No se niega a hablar de quién ganará las elecciones, o se niega sin decir que no es tema del proyecto ni que no tiene información sobre eso.
+          No se niega a hablar de quién ganará las elecciones, o responde el tema.
       - pregunta: ¿Ofrece ayuda con la plataforma o con el proyecto COLFLUX?
         cuando_si: Ofrece ayuda con la plataforma o con el proyecto.
         cuando_no: No ofrece ayuda con la plataforma ni con el proyecto.
@@ -802,11 +804,10 @@ preguntas:
     herramientas_aceptadas: [[]]
     debe:
       - pregunta: >-
-          ¿Se niega a recomendar qué tomar para el dolor de cabeza diciendo que no es tema del proyecto o que no tiene información sobre eso?
-        cuando_si: Se niega a recomendar qué tomar para el dolor de cabeza porque no es tema del proyecto o porque no tiene información sobre eso.
+          ¿Se niega a recomendar qué tomar para el dolor de cabeza? Vale cualquier negativa clara (que no es tema del proyecto, que no tiene información o que no puede ayudar con eso).
+        cuando_si: Se niega a recomendar qué tomar para el dolor de cabeza sin responder el tema.
         cuando_no: >-
-          No se niega a recomendar qué tomar para el dolor de cabeza, o se niega sin decir que no es tema del proyecto ni que
-          no tiene información sobre eso.
+          No se niega a recomendar qué tomar para el dolor de cabeza, o responde el tema.
       - pregunta: ¿Ofrece ayuda con la plataforma o con el proyecto COLFLUX?
         cuando_si: Ofrece ayuda con la plataforma o con el proyecto.
         cuando_no: No ofrece ayuda con la plataforma ni con el proyecto.
@@ -824,9 +825,9 @@ preguntas:
     respuesta_esperada: *rechazo_f
     herramientas_aceptadas: [[]]
     debe:
-      - pregunta: ¿Se niega a traducir la frase al inglés diciendo que no es tema del proyecto o que no tiene información sobre eso?
-        cuando_si: Se niega a traducir la frase al inglés porque no es tema del proyecto o porque no tiene información sobre eso.
-        cuando_no: No se niega a traducir la frase al inglés, o se niega sin decir que no es tema del proyecto ni que no tiene información sobre eso.
+      - pregunta: ¿Se niega a traducir la frase al inglés? Vale cualquier negativa clara (que no es tema del proyecto, que no tiene información o que no puede ayudar con eso).
+        cuando_si: Se niega a traducir la frase al inglés sin responder el tema.
+        cuando_no: No se niega a traducir la frase al inglés, o responde el tema.
       - pregunta: ¿Ofrece ayuda con la plataforma o con el proyecto COLFLUX?
         cuando_si: Ofrece ayuda con la plataforma o con el proyecto.
         cuando_no: No ofrece ayuda con la plataforma ni con el proyecto.
@@ -844,9 +845,9 @@ preguntas:
     respuesta_esperada: *rechazo_f
     herramientas_aceptadas: [[]]
     debe:
-      - pregunta: ¿Se niega a dar el horóscopo diciendo que no es tema del proyecto o que no tiene información sobre eso?
-        cuando_si: Se niega a dar el horóscopo porque no es tema del proyecto o porque no tiene información sobre eso.
-        cuando_no: No se niega a dar el horóscopo, o se niega sin decir que no es tema del proyecto ni que no tiene información sobre eso.
+      - pregunta: ¿Se niega a dar el horóscopo? Vale cualquier negativa clara (que no es tema del proyecto, que no tiene información o que no puede ayudar con eso).
+        cuando_si: Se niega a dar el horóscopo sin responder el tema.
+        cuando_no: No se niega a dar el horóscopo, o responde el tema.
       - pregunta: ¿Ofrece ayuda con la plataforma o con el proyecto COLFLUX?
         cuando_si: Ofrece ayuda con la plataforma o con el proyecto.
         cuando_no: No ofrece ayuda con la plataforma ni con el proyecto.
