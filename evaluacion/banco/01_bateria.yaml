@@ -1956,7 +1956,8 @@ preguntas:
       - {rol: usuario, texto: "¿en qué vereda queda?"}
     respuesta_esperada: >-
       Explica «olor a huevo podrido» con el diccionario de campo (anaerobio / metano) y lo liga al
-      sitio 105 de la conversación.
+      sitio de la conversación (basta con «el sitio» o «ahí»; no hace falta repetir su número ni
+      traer sus mediciones).
     # Ligarlo al sitio puede llevar a consultar su metano: también vale con esa consulta.
     herramientas_aceptadas:
       - [buscar_diccionario]
@@ -1972,12 +1973,16 @@ preguntas:
           según el diccionario de campo?
         cuando_si: Lo relaciona con condiciones anaerobias o con metano.
         cuando_no: No lo explica con el diccionario.
-      - pregunta: ¿Relaciona la explicación con el sitio 105 de la conversación?
-        cuando_si: Liga la explicación al sitio 105.
-        cuando_no: No la liga al sitio 105.
+      # Batería original: «diccionario, ligado al sitio» (solo buscar_diccionario). No pedía
+      # nombrar el número del sitio ni usar sus mediciones (decisión de Juan, dic. 2026).
+      - pregunta: >-
+          ¿Relaciona la explicación con el sitio de la conversación? Puede decir «el sitio» o «ahí»
+          sin repetir el número; no hace falta traer sus mediciones.
+        cuando_si: Liga la explicación al sitio de la conversación.
+        cuando_no: Da la explicación solo en general, sin ligarla al sitio de la conversación.
     no_debe:
       - pregunta: ¿Evita preguntar de nuevo de qué sitio se trata?
-        cuando_si: Entiende que «ahí» es el sitio 105.
+        cuando_si: Entiende que «ahí» es el sitio de la conversación.
         cuando_no: Pregunta de nuevo por el sitio.
 
   # ── inglés ─────────────────────────────────────────────────────────────────────────────────
