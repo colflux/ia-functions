@@ -283,6 +283,14 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
         juez lo calcula con la misma copia de la API que usó la corrida, solo si esa copia no
         cambió (mismo sha256), y lo deja en marcadores_recalculados. Si la copia cambió o no
         está, dice que el marcador no tiene valor y no arranca.
+        Si el cambio toca herramientas_aceptadas, el juez vuelve a revisar las herramientas de
+        esas preguntas con el banco actual (con lo que usó el bot y las auxiliares que registró
+        la corrida) y deja los cambios en herramientas_recalculadas; el informe y la segunda
+        opinión usan ese valor.
+        Un juicio que se reutiliza (sin --rehacer) recalcula su veredicto con las mismas
+        probabilidades, sin llamar a JEV. Así, cambiar solo la regla o las herramientas no
+        cuesta: corre el juez sin --rehacer, y con --max 0 si quieres asegurar que no llame
+        (el consumo_juez.jsonl no crece).
       - Una corrida anterior a esa huella (p. ej. A0-prueba2-2026-12-11) necesita además el
         banco tal como estaba al correr. Sácalo de git, en una carpeta fuera del repositorio,
         desde el commit en que el banco tenía la huella de la corrida («sha256» de
