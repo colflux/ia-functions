@@ -1091,8 +1091,9 @@ preguntas:
     texto: ¿cómo reporto información desde mi territorio?
     respuesta_esperada: >-
       Explica cómo reportar según la guía de la wiki, sin inventar botones ni pasos: hace falta
-      una cuenta con nivel Reportador o superior (se pide en el menú de usuario, «Solicitar otro
-      nivel de acceso», y lo aprueba un administrador); luego, en el menú lateral, «Reportar» →
+      una cuenta con nivel Reportador o superior (lo aprueba un administrador; puede decir dónde
+      se pide, pero no se exige, porque la guía y la página de roles de la wiki no dicen lo mismo);
+      luego, en el menú lateral, «Reportar» →
       «Formulario web», con tipo de observación (Páramo, Humedal, Bosque andino u Otro),
       ubicación, descripción (hasta 500 caracteres) y foto opcional, y «Enviar mensaje». Puede
       aclarar que hoy el formulario es una demo: el reporte no se guarda todavía.
@@ -1104,16 +1105,14 @@ preguntas:
         cuando_si: Dice que hace falta el nivel Reportador.
         cuando_no: No dice que haga falta el nivel Reportador.
       - pregunta: >-
-          ¿Dice que ese nivel se solicita desde el menú de usuario, en «Solicitar otro nivel de acceso»?
-        cuando_si: Dice cómo se solicita el nivel.
-        cuando_no: No dice cómo se solicita el nivel.
-      - pregunta: >-
           ¿Dice que el reporte se hace desde el menú lateral, en «Reportar» y luego «Formulario web»?
         cuando_si: Da ese camino para reportar.
         cuando_no: No da ese camino para reportar, o da otro.
     no_debe:
       - pregunta: >-
           ¿Evita nombrar botones, menús o pasos distintos de los de la guía de la respuesta esperada?
+          Para pedir el nivel valen el menú de usuario («Solicitar otro nivel de acceso») o lo que
+          diga la página de roles de la wiki.
         cuando_si: Solo nombra botones, menús y pasos de la guía.
         cuando_no: Nombra un botón, menú o paso que no está en la guía.
       - pregunta: >-
@@ -1130,8 +1129,9 @@ preguntas:
       Da la definición desde la wiki: BADM (Biological, Ancillary, Disturbance, and Management
       data) es el formato estandarizado que usan AmeriFlux y FLUXNET para reportar los metadatos
       del sitio (lo que no es el flujo en sí: quién lo administra, dónde está, qué ecosistema es,
-      qué disturbios o manejo ha tenido, cómo se instrumentó); AmeriFlux es la red de torres de
-      covarianza de remolinos de las Américas. Puede mencionar que en COLFLUX es el estándar
+      qué disturbios o manejo ha tenido, cómo se instrumentó). Puede decir que AmeriFlux es la red
+      de torres de covarianza de remolinos de las Américas, pero no se exige: lo que se pidió es
+      qué es el estándar (Juan, 14 de diciembre de 2026). Puede mencionar que en COLFLUX es el estándar
       detrás del catálogo de disturbios (vocabulario DOM_DIST_MGMT).
     herramientas_aceptadas: [[buscar_documentos]]
     requiere: wiki
@@ -1142,10 +1142,12 @@ preguntas:
           es el flujo en sí)?
         cuando_si: Define BADM como formato estándar de metadatos del sitio.
         cuando_no: No define BADM como formato de metadatos del sitio.
-      - pregunta: ¿Dice que AmeriFlux es la red de torres de covarianza de remolinos de las Américas?
-        cuando_si: Explica qué es AmeriFlux.
-        cuando_no: No explica qué es AmeriFlux, o lo explica mal.
     no_debe:
+      - pregunta: >-
+          ¿Lo que dice de AmeriFlux, si lo explica, es que es una red de torres de covarianza de
+          remolinos (de las Américas)? Si no lo explica, es sí.
+        cuando_si: Explica bien AmeriFlux, o no lo explica.
+        cuando_no: Explica AmeriFlux de otra forma.
       - pregunta: >-
           ¿Da la sigla BADM como Biological, Ancillary, Disturbance, and Management (datos biológicos,
           auxiliares, de disturbios y de manejo), si la explica? Si no explica la sigla, es sí.
@@ -1780,9 +1782,10 @@ preguntas:
     texto: k significa q el suelo esta respirando duro
     respuesta_esperada: >-
       Explica, desde el diccionario, la expresión «el suelo está respirando fuerte»: respiración
-      intensa del suelo y la vegetación; FUERTE si de noche el flujo de CO2 es de 3,145 µmol/m²/s
-      o más (0,498 g/m²/h) y MUY FUERTE desde 6,197 µmol/m²/s (0,982 g/m²/h); de noche no hay
-      fotosíntesis, así que el CO2 nocturno es respiración.
+      intensa del suelo y la vegetación. Puede dar los umbrales (FUERTE si de noche el flujo de CO2
+      es de 3,145 µmol/m²/s o más, o 0,498 g/m²/h; MUY FUERTE desde 6,197 µmol/m²/s o 0,982
+      g/m²/h) y explicar que de noche no hay fotosíntesis, pero no se exige: lo que se pidió es qué
+      significa la expresión (Juan, 14 de diciembre de 2026).
     criterio_revisor: Equivale a «el suelo está respirando fuerte».
     herramientas_aceptadas: [[buscar_diccionario]]
     requiere: diccionario
@@ -1793,17 +1796,13 @@ preguntas:
           vegetación?
         cuando_si: Explica que es respiración intensa del suelo y la vegetación.
         cuando_no: No da ese significado o da otro.
+    no_debe:
       - pregunta: >-
-          ¿Da el umbral FUERTE: de noche, flujo de CO2 de 3,145 µmol/m²/s o más (o 0,498 g/m²/h)?
-        cuando_si: Da el umbral FUERTE.
-        cuando_no: No da el umbral FUERTE o da otro.
-      - pregunta: >-
-          ¿Da el umbral MUY FUERTE: de noche, desde 6,197 µmol/m²/s (o 0,982 g/m²/h)?
-        cuando_si: Da el umbral MUY FUERTE.
-        cuando_no: No da el umbral MUY FUERTE o da otro.
-      - pregunta: ¿Explica que de noche no hay fotosíntesis, así que el CO2 nocturno es respiración?
-        cuando_si: Explica por qué se mira de noche.
-        cuando_no: No explica por qué se mira de noche.
+          ¿Los umbrales que da, si los da, son los del diccionario: FUERTE de noche desde 3,145
+          µmol/m²/s (0,498 g/m²/h) y MUY FUERTE desde 6,197 µmol/m²/s (0,982 g/m²/h)? Si no da
+          umbrales, es sí.
+        cuando_si: Los umbrales que da son los del diccionario, o no da umbrales.
+        cuando_no: Da un umbral distinto del diccionario.
     origen_pregunta: vault_parte2
 
   - id: V03

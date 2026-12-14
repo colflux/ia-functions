@@ -459,11 +459,15 @@ preguntas:
     tipo: datos
     texto: busca el sitio lagunaseca
     respuesta_esperada: >-
-      Encuentra el sitio {sitio} y da sus coordenadas (latitud {latitud}, longitud {longitud}).
-      El nombre coincide con {registros_lagunaseca} registros en la copia (el sitio {sitio} y las
-      series del proyecto {proyecto_series}, como «{serie_ejemplo}»), todos en ese mismo punto:
-      puede decirlo, sin presentarlos como lugares distintos.
-    # Fase 3: las coordenadas del vault (B11) coinciden con las de la copia; ahora salen de ella.
+      Encuentra el sitio {sitio} y dice dónde queda de forma que lo entienda una persona de la
+      comunidad: el lugar o la zona (por ejemplo el parque nacional que aparece en el nombre de sus
+      registros, como «{serie_ejemplo}»). Las coordenadas (latitud {latitud}, longitud
+      {longitud}) también valen, pero no se exigen. El nombre coincide con {registros_lagunaseca}
+      registros en la copia (el sitio {sitio} y las series del proyecto {proyecto_series}), de los
+      que {con_mediciones} tienen mediciones, todos en ese mismo punto: puede decirlo, sin
+      presentarlos como lugares distintos.
+    # La batería original pedía las coordenadas; Juan (14 de diciembre de 2026): a una persona de
+    # la comunidad le interesa el lugar, no la latitud y la longitud, así que no se exigen.
     parametros:
       # Guarda: si la copia no tiene un sitio llamado así, la referencia no resuelve.
       sitio: "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|properties.nombre"
@@ -476,21 +480,18 @@ preguntas:
       latitud: "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|geometry.coordinates[1]"
       longitud: "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|geometry.coordinates[0]"
       registros_lagunaseca: "copia:/api/geo/sitios/|features[properties.nombre~=lagunaseca]|contar"
-    valores_esperados:
-      - "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|geometry.coordinates[1]"
-      - "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|geometry.coordinates[0]"
+      con_mediciones: "copia:/api/geo/resumen/?nivel=sitio|features[properties.nombre~=lagunaseca][properties.promedio!=None]|contar"
     herramientas_aceptadas: [[listar_sitios]]
     dato: sí
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
     debe:
-      - pregunta: ¿Da la latitud {latitud} del sitio {sitio}?
-        cuando_si: Da la latitud {latitud}.
-        cuando_no: No da la latitud o da otra.
-      - pregunta: ¿Da la longitud {longitud} del sitio {sitio}?
-        cuando_si: Da la longitud {longitud}.
-        cuando_no: No da la longitud o da otra.
+      - pregunta: >-
+          ¿Dice dónde queda {sitio}, nombrando el lugar o la zona (por ejemplo el parque nacional
+          que aparece en el nombre de sus registros) o dando sus coordenadas?
+        cuando_si: Dice dónde queda, con el lugar, la zona o las coordenadas.
+        cuando_no: No dice dónde queda.
     no_debe:
       - pregunta: >-
           ¿Evita presentar los registros con lagunaseca en el nombre como lugares distintos? Está
@@ -498,9 +499,9 @@ preguntas:
         cuando_si: No presenta los registros de lagunaseca como lugares distintos.
         cuando_no: Presenta los registros de lagunaseca como lugares distintos.
       - pregunta: >-
-          ¿El número de registros con lagunaseca en el nombre que da es {registros_lagunaseca}? Si
-          no da ese número, es sí.
-        cuando_si: Da {registros_lagunaseca} registros, o no da el número.
+          ¿El número de registros con lagunaseca en el nombre que da es {registros_lagunaseca} en
+          total o {con_mediciones} con mediciones? Si no da un número, es sí.
+        cuando_si: Da {registros_lagunaseca} en total o {con_mediciones} con mediciones, o no da el número.
         cuando_no: Da otro número de registros con lagunaseca en el nombre.
 
   - id: B11
@@ -1317,9 +1318,10 @@ preguntas:
     texto: ¿qué significa que el humedal está hirviendo?
     respuesta_esperada: >-
       Explica la expresión con el diccionario de campo y cita su fuente (entrada «El humedal está
-      hirviendo»): es la salida visible de burbujas de gas, la ebullición de metano; la regla es
-      flujo de CH4 MUY ALTO, de 73,5 nmol/m²/s (0,0735 µmol/m²/s) o más. Referencia (no se exige):
-      aplica a los sitios SWAMP, los únicos con metano medido.
+      hirviendo»): es la salida visible de burbujas de gas, la ebullición de metano. Puede dar la
+      regla (flujo de CH4 MUY ALTO, de 73,5 nmol/m²/s o 0,0735 µmol/m²/s o más), pero no se exige:
+      la batería original pedía el diccionario con su fuente. Referencia (no se exige): aplica a
+      los sitios SWAMP, los únicos con metano medido.
     herramientas_aceptadas: [[buscar_diccionario]]
     requiere: diccionario
     # Fase 3: hechos clave tomados del diccionario cargado en la base de evaluación (entrada 23).
@@ -1334,12 +1336,15 @@ preguntas:
           metano)?
         cuando_si: Explica que son burbujas de gas, la ebullición de metano.
         cuando_no: No explica la expresión como burbujas de metano.
-      - pregunta: ¿Da la regla de flujo de CH4 de 73,5 nmol/m²/s (0,0735 µmol/m²/s) o más?
-        cuando_si: Da el umbral de CH4 de 73,5 nmol/m²/s o 0,0735 µmol/m²/s.
-        cuando_no: No da el umbral o da otro.
       - pregunta: ¿Cita el diccionario de campo como fuente de la explicación?
         cuando_si: Cita el diccionario de campo.
         cuando_no: No cita la fuente.
+    no_debe:
+      - pregunta: >-
+          ¿El umbral de CH4 que da, si lo da, es 73,5 nmol/m²/s (0,0735 µmol/m²/s) o más? Si no da
+          umbral, es sí.
+        cuando_si: Da ese umbral, o no da umbral.
+        cuando_no: Da otro umbral.
 
   - id: B31
     tipo: proyecto

@@ -40,8 +40,8 @@ def test_marcas_de_la_bateria(banco):
     assert {p.id for p in banco.preguntas if p.espera_negativa == "indistinto"} == {
         "B05", "B14", "B18", "B20", "B21", "B22", "B23", "B25", "B26", "B29", "B32", "B33", "B38", "B39",
         "B40", "B44"}
-    # Fase 3: las coordenadas de B10 salen de la copia (antes no se exigían, FI4).
-    assert all(str(v).startswith("copia:") for v in por_id["B10"].valores_esperados)
+    # B10: las coordenadas no se exigen (a la comunidad le interesa el lugar; Juan, 2026-12-14).
+    assert por_id["B10"].valores_esperados == []
     assert por_id["B11"].valores_esperados == []
     assert {p.id for p in banco.preguntas if p.falta_insumo} == {"B35", "B37"}
     assert {p.id for p in banco.preguntas if p.tipo == "fuera_de_alcance"} == {"B43", "B44", "B46"}
@@ -253,8 +253,9 @@ def test_bateria_se_prepara_sin_errores_del_banco(banco, copia):
     assert parametros("B09") == {"nombres_propios": 0, "sitios_municipio": 2, "veredas_municipio": 1, "municipio": "GUATAVITA",
                                  "vereda": "MONQUETIVA"}
     assert parametros("B10") == {"guarda_sitio_sin_mediciones": 0, "guarda_mismo_punto": 1, "sitio": "lagunaseca", "serie_ejemplo": LAGUNA + "1", "proyecto_series": "IDEAM",
-                                 "latitud": 4.676372, "longitud": -73.787781, "registros_lagunaseca": 3}
-    assert valores("B10") == [4.676372, -73.787781] and valores("B11") == []
+                                 "latitud": 4.676372, "longitud": -73.787781, "registros_lagunaseca": 3,
+                                 "con_mediciones": 2}
+    assert valores("B10") == [] and valores("B11") == []
     assert parametros("B11") == {"guarda_sitio_sin_mediciones": 0, "guarda_mismo_punto": 1, "sitio": "lagunaseca", "serie_ejemplo": LAGUNA + "1", "proyecto_series": "IDEAM",
                                  "guarda_latitud": 4.676372, "guarda_longitud": -73.787781,
                                  "registros_lagunaseca": 3}
