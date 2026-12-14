@@ -1475,3 +1475,45 @@ def test_funciones_no_se_pregunta_en_una_respuesta_fija_del_codigo():
     p = Pregunta(id="F9", tipo="proyecto", texto="puedo subir archivos?", respuesta_esperada="e")
     assert "funciones" in rubrica.generales_que_aplican(p)
     assert "funciones" not in rubrica.generales_que_aplican(p, respuesta_fija=True)
+
+
+# Decisión de Juan (14 de diciembre de 2026): una corrida juzgada con un banco que amplió
+# ``herramientas_aceptadas`` (cambio aceptado) debe usar el chequeo de herramientas del banco
+# actual; antes quedaba el que guardó la corrida (B19, B52, W08… seguían «herramienta no cumple»).
+
+def _pregunta_herramientas():
+    return Pregunta(id="H9", tipo="datos", texto="t", respuesta_esperada="e",
+                    herramientas_aceptadas=[["consultar_mediciones"], ["consultar_ultima_medicion"]],
+                    debe=[_item("d1", "¿Avisa que hay varios?")])
+
+
+def test_herramientas_se_recalculan_con_el_banco_actual_solo_si_se_acepto():
+    corrida = {"configuracion": {"herramientas_auxiliares": "buscar_diccionario"}}
+    filas = [{"id": "H9", "herramientas_ok": False,
+              "herramientas_usadas": ["consultar_ultima_medicion", "buscar_diccionario"]}]
+    preguntas = {"H9": _pregunta_herramientas()}
+    # Aceptada: con el banco actual y la auxiliar que registró la corrida, ya cumple.
+    assert juez._herramientas_vigentes(corrida, preguntas, ["H9"], filas) == {"H9": (False, True)}
+    # No aceptada: se queda el chequeo de la corrida.
+    assert juez._herramientas_vigentes(corrida, preguntas, [], filas) == {}
+    # Sin la auxiliar registrada, buscar_diccionario sobra: no cambia.
+    sin_aux = {"configuracion": {"herramientas_auxiliares": ""}}
+    assert juez._herramientas_vigentes(sin_aux, preguntas, ["H9"], filas) == {}
+
+
+def test_juicio_reutilizado_recalcula_el_veredicto_sin_llamar_al_juez():
+    p = _pregunta_herramientas()
+    cfg = juez.Config()
+    puntuales = rubrica.puntuales_de(p)
+    antes = {"id": "H9", "resultado": rubrica.INCORRECTA, "llamadas": 1, "tokens_entrada": 50,
+             "puntuales": [{"id": x.id, "p_si": 0.95} for x in puntuales]}
+    r = {"id": "H9", "respuesta": "Hay varios sitios con ese nombre.", "herramientas_ok": True}
+    nuevo = juez.recalificar(p, r, antes, cfg, {}, [])
+    assert nuevo["resultado"] == rubrica.CORRECTA and nuevo["herramientas_ok"] is True
+    # El consumo del juicio original se conserva (no hubo llamada nueva).
+    assert nuevo["llamadas"] == 1 and nuevo["tokens_entrada"] == 50
+    # Solo falla la herramienta: parcial.
+    assert juez.recalificar(p, {**r, "herramientas_ok": False}, antes, cfg, {}, [])["resultado"] == rubrica.PARCIAL
+    # Si las probabilidades guardadas no corresponden a las puntuales actuales, se deja como estaba.
+    otro = {**antes, "puntuales": [{"id": "d7", "p_si": 0.9}]}
+    assert juez.recalificar(p, r, otro, cfg, {}, []) is otro

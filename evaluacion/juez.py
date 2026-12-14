@@ -100,7 +100,9 @@ from typing import Any, Callable
 from evaluacion.banco import (
     BancoNoVerificable, ComparacionBanco, ErrorBanco, Pregunta, cargar_banco, comparar_con_corrida,
 )
-from evaluacion.chequeos import es_saturado, valores_prohibidos_encontrados
+from evaluacion.chequeos import (
+    auxiliares_desde_texto, es_saturado, herramientas_correctas, valores_prohibidos_encontrados,
+)
 from evaluacion.copia_api import ErrorCopia, cargar_copia, rellenar
 from evaluacion.esquema import (
     COBRO_COBRADA, COBRO_DESCONOCIDO, COBRO_RECHAZADA, cobro_de, escribir_atomico, leer_corrida, mensaje_error_so,
@@ -218,6 +220,9 @@ class ResultadoJuez:
     prohibidos: list[str] = field(default_factory=list)  # valores_prohibidos que nombra (incorrecta)
     respuesta_sha256: str = ""            # huella de la respuesta juzgada (ver ``huella_respuesta``)
     consumo_perdido: bool = False         # alguna llamada pudo cobrarse sin que se conozca su consumo
+    # The tool check this verdict used: the run's, or re-checked against the current bank when the
+    # question's change was accepted (see ``_herramientas_vigentes``). Consumers prefer this value.
+    herramientas_ok: bool | None = None
 
     def como_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -366,7 +371,7 @@ def juzgar_una(pregunta: Pregunta, r: dict[str, Any], valores: list[Any], evalua
     ``consumo_perdido`` por la llamada que pudo cobrarse sin que se conozca su consumo."""
     res = ResultadoJuez(id=r["id"], tipo=r.get("tipo") or pregunta.tipo, outcome=FAILED,
                         provisional=bool(r.get("provisional")), proveedor=PROVEEDOR, modelo=cfg.modelo_efectivo,
-                        respuesta_sha256=huella_respuesta(r))
+                        respuesta_sha256=huella_respuesta(r), herramientas_ok=r.get("herramientas_ok"))
     # Las puntuales ya se comprobaron antes de la primera llamada (``puntuales_por_juzgar``).
     puntuales = puntuales_de(pregunta, parametros, valores, respuesta_fija=bool(r.get("respuesta_fija")))
     estado = estado_jev(pregunta, r, valores, cfg.max_chars, parametros)
@@ -723,6 +728,59 @@ def _decidir_banco(comp: ComparacionBanco, ids_corrida: list[str], aceptar_cambi
                     "registrado)")
 
 
+def _herramientas_vigentes(corrida: dict[str, Any], preguntas: dict[str, Pregunta], aceptadas: list[str],
+                           resultados: list[dict[str, Any]]) -> dict[str, tuple[bool, bool]]:
+    """Tool checks to re-do for the questions accepted with --aceptar-cambios.
+
+    The run stores ``herramientas_ok`` computed with the bank it ran with; when an accepted change
+    widens or narrows ``herramientas_aceptadas``, the stored value is stale. It is re-computed here
+    from the tools the bot used and the auxiliaries the run recorded (same tolerance as the run).
+    Rows the run left without a tool check (None) keep it. Returns {id: (before, now)} for the
+    ones that change."""
+    if not aceptadas:
+        return {}
+    registro = (corrida.get("configuracion") or {}).get("herramientas_auxiliares")
+    if registro is None:
+        registro = (corrida.get("entorno") or {}).get("herramientas_auxiliares")
+    try:
+        auxiliares = auxiliares_desde_texto(registro) if isinstance(registro, str) else None
+    except ValueError:
+        auxiliares = None
+    cambios: dict[str, tuple[bool, bool]] = {}
+    for r in resultados:
+        p = preguntas.get(r.get("id"))
+        antes = r.get("herramientas_ok")
+        if p is None or p.id not in aceptadas or antes is None:
+            continue
+        ahora = herramientas_correctas(p, list(r.get("herramientas_usadas") or []), auxiliares)
+        if ahora is not None and ahora != antes:
+            cambios[p.id] = (bool(antes), bool(ahora))
+    return cambios
+
+
+def recalificar(pregunta: Pregunta, r: dict[str, Any], antes: dict[str, Any], cfg: Config,
+                parametros: dict[str, Any] | None, valores: list[Any]) -> dict[str, Any]:
+    """A reused judgment with its verdict re-derived, without calling the judge: the same JEV
+    probabilities (stored in ``puntuales``) through the current rule, tool check and length. The
+    verdict is deterministic, so a change in the rule or in the tool check needs no new call. If
+    the stored probabilities do not match the current puntuales, the judgment is kept as it was
+    (the evidence changed, and then it is not reused anyway)."""
+    try:
+        puntuales = puntuales_de(pregunta, parametros, valores, respuesta_fija=bool(r.get("respuesta_fija")))
+    except (MarcadorSinValor, SinPuntuales):
+        return antes
+    probs = {x.get("id"): x.get("p_si") for x in antes.get("puntuales") or []}
+    if {p.id for p in puntuales} != set(probs) or any(not isinstance(v, (int, float)) for v in probs.values()):
+        return antes
+    nota = calificar_puntuales(puntuales, {k: float(v) for k, v in probs.items()}, r.get("herramientas_ok"),
+                               contar_palabras(r.get("respuesta")), cfg.umbral, cfg.confianza_min, cfg.max_palabras)
+    detalle = nota.como_dict()
+    return {**antes, "resultado": nota.resultado, "dudosa": nota.dudosa, "criterios": detalle["criterios"],
+            "puntuales": detalle["puntuales"], "puntuales_fallan": detalle["puntuales_fallan"],
+            "dudosa_por": detalle["dudosa_por"], "motivo": motivo_puntuales(nota.criterios, nota.puntuales_fallan),
+            "herramientas_ok": r.get("herramientas_ok")}
+
+
 def _marcadores_nuevos(corrida: dict[str, Any], preguntas: dict[str, Pregunta], aceptadas: list[str],
                        calculados: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Markers added to the bank after the run, for the questions accepted with --aceptar-cambios.
@@ -817,18 +875,9 @@ def juzgar_corrida(ruta_corrida: str | os.PathLike[str], cfg: Config | None = No
     hechos: dict[str, dict[str, Any]] = {}
 
     resultados_bot = [r for r in corrida.get("resultados", []) if r.get("id")]
-    # Lo que no necesita juez se decide siempre de nuevo desde la corrida (barato y sigue a la
-    # corrida y al banco): una fila que dejó de estar saturada o con falla técnica se juzga.
-    pendientes: list[tuple[Pregunta, dict[str, Any]]] = []
-    for r in resultados_bot:
-        fijo = clasificar(preguntas.get(r["id"]), r)
-        antes = juzgadas_antes.get(r["id"])
-        if fijo is not None:
-            hechos[r["id"]] = fijo.como_dict()
-        elif antes is not None and antes["respuesta_sha256"] == huella_respuesta(r):
-            hechos[r["id"]] = {**antes, "provisional": bool(r.get("provisional"))}
-        else:
-            pendientes.append((preguntas[r["id"]], r))
+    herramientas_cambiadas = _herramientas_vigentes(corrida, preguntas, cambios_aceptados, resultados_bot)
+    resultados_bot = [{**r, "herramientas_ok": herramientas_cambiadas[r["id"]][1]}
+                      if r["id"] in herramientas_cambiadas else r for r in resultados_bot]
 
     def valores_de(p: Pregunta) -> list[Any]:
         calculado = calculados.get(p.id) or {}
@@ -838,6 +887,22 @@ def juzgar_corrida(ruta_corrida: str | os.PathLike[str], cfg: Config | None = No
 
     def parametros_de(p: Pregunta) -> dict[str, Any]:
         return {**(recalculados.get(p.id) or {}), **((calculados.get(p.id) or {}).get("parametros") or {})}
+
+    # Lo que no necesita juez se decide siempre de nuevo desde la corrida (barato y sigue a la
+    # corrida y al banco): una fila que dejó de estar saturada o con falla técnica se juzga. Un
+    # juicio que se reutiliza recalcula su veredicto con las mismas probabilidades (sin llamar).
+    pendientes: list[tuple[Pregunta, dict[str, Any]]] = []
+    for r in resultados_bot:
+        fijo = clasificar(preguntas.get(r["id"]), r)
+        antes = juzgadas_antes.get(r["id"])
+        if fijo is not None:
+            hechos[r["id"]] = {**fijo.como_dict(), "herramientas_ok": r.get("herramientas_ok")}
+        elif antes is not None and antes["respuesta_sha256"] == huella_respuesta(r):
+            p = preguntas[r["id"]]
+            hechos[r["id"]] = {**recalificar(p, r, antes, cfg, parametros_de(p), valores_de(p)),
+                               "provisional": bool(r.get("provisional"))}
+        else:
+            pendientes.append((preguntas[r["id"]], r))
 
     # Sin puntuales no hay juicio: un error del banco, antes de gastar (todas las que faltan juzgar,
     # no solo las de esta pasada con --max).
@@ -867,6 +932,8 @@ def juzgar_corrida(ruta_corrida: str | os.PathLike[str], cfg: Config | None = No
                         "banco_coincide": banco_coincide,
                         "banco_cambios_aceptados": cambios_aceptados,
                         "marcadores_recalculados": {i: sorted(v) for i, v in recalculados.items()},
+                        "herramientas_recalculadas": {i: {"antes": a, "ahora": b}
+                                                      for i, (a, b) in sorted(herramientas_cambiadas.items())},
                         "banco_distinto_permitido": bool(permitir_banco_distinto and banco_coincide is not True
                                                          and not cambios_aceptados)},
             "juez": {"proveedor": PROVEEDOR, "modelo": cfg.modelo_efectivo, "modelos_devueltos": devueltos},

@@ -212,17 +212,25 @@ def herramientas_auxiliares() -> dict[str, tuple[str, ...] | None]:
     return _leer_auxiliares(HERRAMIENTAS_AUXILIARES if valor is None else valor.split(","))
 
 
+def auxiliares_desde_texto(texto: str) -> dict[str, tuple[str, ...] | None]:
+    """The auxiliaries as a run recorded them (``describir_auxiliares`` format), so a later
+    re-check of the tools uses the same tolerance the run had. ValueError if malformed."""
+    return _leer_auxiliares(texto.split(","))
+
+
 def describir_auxiliares() -> str:
     """Las auxiliares vigentes en el mismo formato de la variable, para dejarlas en la corrida."""
     return ",".join(n if r is None else f"{n}<{'|'.join(r)}" for n, r in herramientas_auxiliares().items())
 
 
-def herramientas_correctas(pregunta: Pregunta, usadas: list[str]) -> bool | None:
+def herramientas_correctas(pregunta: Pregunta, usadas: list[str],
+                           auxiliares: dict[str, tuple[str, ...] | None] | None = None) -> bool | None:
     """None si la pregunta no restringe herramientas; si no, si lo usado es aceptable.
 
     Lo usado debe contener todo alguno de los conjuntos aceptados ([] = ninguna
     herramienta) y, fuera de él, solo auxiliares con alguno de sus requisitos (si tienen)
-    también usado. Una auxiliar que el conjunto aceptado nombra sí se exige.
+    también usado. Una auxiliar que el conjunto aceptado nombra sí se exige. ``auxiliares``
+    reemplaza a las vigentes (p. ej. las que registró la corrida, al volver a revisarla).
 
     Una herramienta prohibida hace fallar aunque sea auxiliar, también buscar_diccionario:
     ``tools_used`` no distingue si la añadió el diccionario previo o la pidió el modelo, y
@@ -234,7 +242,8 @@ def herramientas_correctas(pregunta: Pregunta, usadas: list[str]) -> bool | None
         return False
     if pregunta.herramientas_aceptadas is None:
         return None if not pregunta.herramientas_prohibidas else True
-    auxiliares = herramientas_auxiliares()
+    if auxiliares is None:
+        auxiliares = herramientas_auxiliares()
 
     def tolerada(nombre: str) -> bool:
         requisitos = auxiliares.get(nombre, ())

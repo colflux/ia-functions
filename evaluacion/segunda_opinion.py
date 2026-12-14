@@ -564,7 +564,10 @@ def opinar_una(pregunta: Pregunta, r: dict[str, Any], fila_juez: dict[str, Any],
         except Exception as exc:  # cualquier otra falla también es FAILED, sin la traza
             res.motivo = limpiar(f"error {type(exc).__name__}")[:MAX_MOTIVO]
             return res
-    nota = calificar({c: 1.0 if v else 0.0 for c, v in veredicto.items()}, aplican, r.get("herramientas_ok"),
+    # The judge's tool check when it has one (it is re-checked against the bank when a change was
+    # accepted); otherwise the run's.
+    herramientas_ok = fila_juez["herramientas_ok"] if "herramientas_ok" in fila_juez else r.get("herramientas_ok")
+    nota = calificar({c: 1.0 if v else 0.0 for c, v in veredicto.items()}, aplican, herramientas_ok,
                      contar_palabras(r.get("respuesta")), max_palabras=max_palabras)
     res.outcome, res.resultado, res.veredicto = JUZGADA, nota.resultado, veredicto
     res.criterios = nota.como_dict()["criterios"]

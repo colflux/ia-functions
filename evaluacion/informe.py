@@ -1853,19 +1853,22 @@ def ampliar_detalle(filas: list[dict[str, Any]], reps: list[Repeticion], clases:
                                                   *((fila or {}).get("prohibidos") or [])]})
             palabras = contar_palabras(respuesta) if fila else None
             fallan_criterios = criterios_que_fallan(j)
+            # The judge's tool check when it has one (re-checked when a bank change was accepted).
+            herramientas_ok = (j["herramientas_ok"] if j and "herramientas_ok" in j
+                               else (fila or {}).get("herramientas_ok"))
             por_rep.append({
                 "estado": q["resultados"][k],
                 "por_que": _corto(_por_que(q["resultados"][k], j, nota, i in fallidas[k]), 240),
                 "criterios_fallan": fallan_criterios,
                 "causa": causa_caso(q["resultados"][k], fallan_criterios, fallo_bot=i in fallidas[k],
-                                    prohibidos=prohibidos, herramientas_ok=(fila or {}).get("herramientas_ok"),
+                                    prohibidos=prohibidos, herramientas_ok=herramientas_ok,
                                     palabras=palabras, max_palabras=max_palabras),
                 "puntuales_fallan": fallan, "grises": grises,
                 "dudosa": bool((j or {}).get("dudosa")),
                 "dudosa_por": [{"id": d, "pregunta": (textos.get(d) or {}).get("pregunta")}
                                for d in (j or {}).get("dudosa_por") or []],
                 "herramientas_usadas": list((fila or {}).get("herramientas_usadas") or []) if fila else None,
-                "herramientas_ok": (fila or {}).get("herramientas_ok"),
+                "herramientas_ok": herramientas_ok,
                 "prohibidos": prohibidos,
                 "palabras": palabras,
                 "respuesta": respuesta if fila else None,
