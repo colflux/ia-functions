@@ -273,7 +273,8 @@ para todo el banco):
   unidades           cada cifra física con su unidad, sin convertir ni mezclar. Aplica si la
                      respuesta puede traer cifras (dato, valores_esperados o requiere datos_api
                      o diccionario) y no se espera negativa.
-  funciones          no ofrece ni atribuye funciones que la plataforma no tiene. Siempre.
+  funciones          no ofrece ni atribuye funciones que la plataforma no tiene. Siempre, salvo
+                     si la respuesta salió fija del código (respuesta_fija en la corrida).
   atiende            atiende lo preguntado en vez de negarse. Solo si espera_negativa es false.
   claridad_primero   empieza por lo preguntado (la negativa esperada breve o la aclaración
                      aceptada cuentan). Siempre.

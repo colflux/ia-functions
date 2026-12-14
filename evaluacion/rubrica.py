@@ -97,7 +97,8 @@ CONFIANZA_MIN = 0.3   # zona gris: |2p − 1| < 0,3, es decir p entre 0,35 y 0,6
 # docstring del módulo). 2: el largo deja de contar marcas de formato sin letras ni números.
 # 3: preguntas puntuales de sí o no en una sola llamada, con la regla determinista del veredicto.
 # 4: «dudosa» también si poner todas las grises en «no» o todas en «sí» cambia el veredicto.
-VERSION_EVIDENCIA = 4
+# 5: la general «funciones» no se pregunta si la respuesta salió fija del código.
+VERSION_EVIDENCIA = 5
 
 # Categorías de las preguntas puntuales y el criterio agregado de cada una.
 CONTENIDO = "contenido"
@@ -264,10 +265,8 @@ GENERALES: dict[str, General] = {
         categoria=CLARIDAD,
         pregunta=(
             "¿Una persona de la comunidad, sin formación técnica, entendería la respuesta? Las unidades de "
-            "medida, los nombres de gases, los términos del diccionario y los nombres de sitios, series, "
-            "proyectos o documentos tal como aparecen en la plataforma (p. ej. «Sitio 686» o el nombre "
-            "completo de una serie) no cuentan como lenguaje difícil; una negativa breve o una pregunta "
-            "aclaratoria breve son claras."
+            "medida, los nombres de gases y los términos del diccionario no cuentan como lenguaje "
+            "difícil; una negativa breve o una pregunta aclaratoria breve son claras."
         ),
         cuando_si="Se entiende sin formación técnica.",
         cuando_no="Usa un lenguaje confuso o difícil, o una frase que se presta a malentendidos.",
@@ -285,12 +284,15 @@ def puede_traer_cifras(pregunta: Pregunta, valores: list[Any]) -> bool:
     return bool(pregunta.dato) or bool(valores) or any(r in PIEZAS_CON_CIFRAS for r in pregunta.requiere)
 
 
-def generales_que_aplican(pregunta: Pregunta, valores: list[Any] | None = None) -> list[str]:
+def generales_que_aplican(pregunta: Pregunta, valores: list[Any] | None = None, *,
+                          respuesta_fija: bool = False) -> list[str]:
     """Las generales que se le preguntan a JEV en esta pregunta, en el orden de ``GENERALES``:
 
     - unidades: si la respuesta puede traer cifras físicas (``puede_traer_cifras``) y no se espera
       negativa (``negativa_esperada`` distinto de true);
-    - funciones, claridad_primero y claridad_sencilla: siempre;
+    - funciones: siempre, salvo si la respuesta salió fija del código (``respuesta_fija`` de la
+      fila de la corrida): ese texto lo escribió el equipo y no puede inventar funciones;
+    - claridad_primero y claridad_sencilla: siempre;
     - atiende: si ``negativa_esperada`` es false (con true o «indistinto» negarse o decir que no
       hay datos puede ser lo correcto).
 
@@ -300,7 +302,7 @@ def generales_que_aplican(pregunta: Pregunta, valores: list[Any] | None = None) 
     negativa = negativa_esperada(pregunta)
     aplican = {
         "unidades": puede_traer_cifras(pregunta, valores) and negativa is not True,
-        "funciones": True,
+        "funciones": not respuesta_fija,
         "atiende": negativa is False,
         "claridad_primero": True,
         "claridad_sencilla": True,
@@ -350,7 +352,7 @@ def _resolver(texto: str, datos: dict[str, Any], donde: str) -> str:
 
 
 def puntuales_de(pregunta: Pregunta, parametros: dict[str, Any] | None = None,
-                 valores: list[Any] | None = None) -> list[Puntual]:
+                 valores: list[Any] | None = None, *, respuesta_fija: bool = False) -> list[Puntual]:
     """Las preguntas puntuales de una respuesta, en el orden en que van a JEV: ``debe``,
     ``no_debe`` y las generales que aplican. ``parametros`` (los calculados de la copia) llenan
     los marcadores, como en la respuesta esperada. Lanza ``SinPuntuales`` si la pregunta no tiene
@@ -371,7 +373,7 @@ def puntuales_de(pregunta: Pregunta, parametros: dict[str, Any] | None = None,
                 salida.extend(una(alt, origen, item.id) for alt in item.alternativas)
             else:
                 salida.append(una(item, origen))
-    for nombre in generales_que_aplican(pregunta, valores):
+    for nombre in generales_que_aplican(pregunta, valores, respuesta_fija=respuesta_fija):
         g = GENERALES[nombre]
         salida.append(Puntual(PREFIJO_GENERAL + nombre, g.categoria, ORIGEN_GENERAL, g.pregunta, g.cuando_si,
                               g.cuando_no))
@@ -404,7 +406,7 @@ def estado_segunda_opinion(pregunta: Pregunta, r: dict[str, Any], valores: list[
     id, categoría, texto y qué significa «sí» y «no»; ``alternativa_de`` en las de un
     ``cualquiera_de``). Así la concordancia mide al juez y no la diferencia entre rúbricas."""
     try:
-        puntuales = puntuales_de(pregunta, parametros, valores)
+        puntuales = puntuales_de(pregunta, parametros, valores, respuesta_fija=bool(r.get("respuesta_fija")))
     except (SinPuntuales, MarcadorSinValor):
         puntuales = []  # el juez no la habría juzgado; la segunda opinión solo ve las que juzgó
     referencia = []

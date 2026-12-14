@@ -1327,7 +1327,7 @@ def test_huella_cambia_con_el_texto_de_una_general(monkeypatch):
     monkeypatch.setitem(rubrica.GENERALES, "atiende", rubrica.General(general.categoria, general.pregunta + " x",
                                                                        general.cuando_si, general.cuando_no))
     assert rubrica.huella_rubrica("jev-1.13.0") != antes
-    assert rubrica.VERSION_EVIDENCIA == 4 and juez.ESQUEMA_JUEZ == "colflux-eval-juez/4"
+    assert rubrica.VERSION_EVIDENCIA == 5 and juez.ESQUEMA_JUEZ == "colflux-eval-juez/4"
 
 
 @pytest.mark.parametrize("nombre, valor", [("CATEGORIAS_GRAVES", ("contenido", "unidades")),
@@ -1466,3 +1466,9 @@ def test_marcador_nuevo_se_calcula_de_la_misma_copia_solo_si_se_acepto(tmp_path)
 def test_marcador_nuevo_no_se_calcula_si_la_copia_cambio(tmp_path):
     corrida = _copia_y_corrida(tmp_path, sha="otra")
     assert juez._marcadores_nuevos(corrida, {"V9": _pregunta_con_total()}, ["V9"], {}) == {}
+
+
+def test_funciones_no_se_pregunta_en_una_respuesta_fija_del_codigo():
+    p = Pregunta(id="F9", tipo="proyecto", texto="puedo subir archivos?", respuesta_esperada="e")
+    assert "funciones" in rubrica.generales_que_aplican(p)
+    assert "funciones" not in rubrica.generales_que_aplican(p, respuesta_fija=True)

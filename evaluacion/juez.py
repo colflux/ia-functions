@@ -368,7 +368,7 @@ def juzgar_una(pregunta: Pregunta, r: dict[str, Any], valores: list[Any], evalua
                         provisional=bool(r.get("provisional")), proveedor=PROVEEDOR, modelo=cfg.modelo_efectivo,
                         respuesta_sha256=huella_respuesta(r))
     # Las puntuales ya se comprobaron antes de la primera llamada (``puntuales_por_juzgar``).
-    puntuales = puntuales_de(pregunta, parametros, valores)
+    puntuales = puntuales_de(pregunta, parametros, valores, respuesta_fija=bool(r.get("respuesta_fija")))
     estado = estado_jev(pregunta, r, valores, cfg.max_chars, parametros)
 
     def consumir(usos: list[UsoLlamada]) -> None:
