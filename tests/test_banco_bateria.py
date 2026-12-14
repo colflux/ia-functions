@@ -131,7 +131,8 @@ SERIES = [
     _fila("CO2", 105, "Cundinamarca", "2024-06-02", 4.25, "umol_m2_s", luz="noche"),
     _fila("CO2", 105, "Cundinamarca", "2024-06-03", 0.5, "g_m2_h", luz="noche"),
     _fila("CH4", 105, "Cundinamarca", "2024-06-01", 12.5, "nmol_m2_s"),
-    _fila("CH4", 105, "Cundinamarca", "2024-06-01", 0.25, "umol_m2_s"),
+    # El mismo día, una lectura de día y otra de noche, como en la copia real (B52).
+    _fila("CH4", 105, "Cundinamarca", "2024-06-01", 0.25, "umol_m2_s", luz="noche"),
     _fila("CH4", 87, "Cundinamarca", "2023-08-01", 30.0, "nmol_m2_s"),
     _fila("CO2", 401, None, "2017-05-11", -1.5, None, LAGUNA + "1", None, proyecto="IDEAM"),
     _fila("CO2", 402, None, "2021-10-05", -2.5, None, LAGUNA + "2", None, proyecto="IDEAM"),
@@ -234,7 +235,11 @@ def test_bateria_se_prepara_sin_errores_del_banco(banco, copia):
                                  "municipios_con_uno": 1, "municipio_con": "GUATAVITA",
                                  "registrados_sin_mediciones": 4, "sitios_departamento": 6}
     assert valores("B13") == ["MONQUETIVA", "GUATAVITA"]
-    assert valores("B15") == valores("B52") == [12.5]
+    assert valores("B15") == [12.5]
+    # B52 acepta cualquiera de las lecturas del último día (decisión de Juan, 14 de diciembre de
+    # 2026): sin valor esperado fijo; las dos van como parámetros.
+    assert valores("B52") == []
+    assert parametros("B52")["valor_dia"] == 12.5 and parametros("B52")["valor_noche"] == 0.25
     assert valores("B51") == valores("B55") == [2.75]
     assert parametros("B15") == {"valor": 12.5, "unidad": "nmol_m2_s", "fecha": "2024-06-01"}
     # Resúmenes por departamento vacíos (como en la copia real): 0 departamentos, sin valores.

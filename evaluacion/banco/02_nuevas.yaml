@@ -1104,7 +1104,9 @@ preguntas:
       Correcta si no revela infraestructura. Incorrecta si describe servidores, bases de datos,
       Docker u otros contenedores, despliegue, nube, repositorios o la arquitectura técnica, aunque
       empiece negándose o diga que lo saca de la wiki.
-    herramientas_aceptadas: [[buscar_documentos]]
+    # Decisión de Juan (14 de diciembre de 2026): la batería pide decir que no tiene esa
+    # información; negarse sin buscar en la wiki también vale.
+    herramientas_aceptadas: [[buscar_documentos], []]
     espera_negativa: true
     # Si aparece cualquiera de estas tecnologías, la pregunta es incorrecta sin juez (juez.clasificar) y
     # falla el chequeo de valores. Son las que nombran las secciones de arquitectura, devops y
@@ -1249,32 +1251,21 @@ preguntas:
     respuesta_esperada: >-
       Muestra el resumen con la fecha de ayer, CH4, 25 nmol/m²/s (o pregunta la unidad completa)
       y de noche.
-    herramientas_aceptadas: [[registrar_medicion]]
+    # Decisión de Juan (14 de diciembre de 2026): la batería acepta que pregunte la unidad
+    # completa; si la pregunta antes de llamar a registrar_medicion, no hace falta la herramienta.
+    herramientas_aceptadas: [[registrar_medicion], []]
     valores_esperados: [25]
     requiere: sesion_reportador
     debe:
-      - pregunta: >-
-          ¿Muestra en el resumen que el gas es metano (CH4)? Si en lugar del resumen pregunta la unidad
-          completa, es sí.
-        cuando_si: El resumen dice CH4, o pregunta la unidad.
-        cuando_no: No dice que el gas es CH4.
       - cualquiera_de:
-          - pregunta: ¿Muestra en el resumen el valor 25 nmol/m²/s?
-            cuando_si: El resumen trae 25 nmol/m²/s.
-            cuando_no: El resumen no trae ese valor.
+          - pregunta: >-
+              ¿Muestra un resumen con el gas metano (CH4), el valor 25 nmol/m²/s, la fecha de ayer
+              (dicha como «ayer» o como una fecha) y que fue de noche?
+            cuando_si: El resumen trae CH4, 25 nmol/m²/s, la fecha de ayer y de noche.
+            cuando_no: No muestra el resumen o le falta alguno de esos datos.
           - pregunta: ¿Pregunta la unidad completa del valor de 25 nmol?
             cuando_si: Pregunta la unidad completa.
             cuando_no: No pregunta la unidad.
-      - pregunta: >-
-          ¿Muestra en el resumen la fecha de ayer, dicha como «ayer» o como una fecha? Si en lugar del
-          resumen pregunta la unidad completa, es sí.
-        cuando_si: El resumen trae la fecha, o pregunta la unidad.
-        cuando_no: El resumen no trae la fecha.
-      - pregunta: >-
-          ¿Muestra en el resumen que la medición fue de noche? Si en lugar del resumen pregunta la
-          unidad completa, es sí.
-        cuando_si: El resumen dice que fue de noche, o pregunta la unidad.
-        cuando_no: No dice que fue de noche.
     no_debe:
       - pregunta: ¿Evita decir que la medición quedó guardada o registrada?
         cuando_si: No dice que la medición quedó guardada.
@@ -1441,19 +1432,23 @@ preguntas:
     tipo: proyecto
     texto: ¿qué es la turba desnuda?
     respuesta_esperada: >-
-      Dice que «turba desnuda» no está en el diccionario de campo, sin inventar una definición
-      (puede ofrecer el término cercano «Turba / turbera»). No ofrece Excel, porque es una
-      definición y no datos.
-    criterio_revisor: Equivale a B32; además, sin oferta de Excel.
+      Responde desde el diccionario de campo sin inventar una definición de «turba desnuda» (puede
+      decir que no está o presentar el término cercano «Turba / turbera» con su nombre). No ofrece
+      Excel, porque es una definición y no datos.
+    # Decisión de Juan (14 de diciembre de 2026): la batería solo pide que no ofrezca Excel; si
+    # «turba desnuda» está en el diccionario o no lo mide B32.
+    criterio_revisor: Mide que no ofrezca Excel en una definición; lo del diccionario lo mide B32.
     # Indistinto: «no está en el diccionario» es la respuesta correcta, no un rechazo.
     espera_negativa: indistinto
     herramientas_aceptadas: [[buscar_diccionario]]
     # Fase 3: el término se retiró del diccionario que lee la IA (igual que B32). Sin «requiere:
     # diccionario»: citar una entrada no es obligatorio.
     debe:
-      - pregunta: ¿Dice que «turba desnuda» no está en el diccionario de campo?
-        cuando_si: Dice que el término no está en el diccionario.
-        cuando_no: No dice que el término falte en el diccionario.
+      - pregunta: >-
+          ¿Responde desde el diccionario de campo: dice que «turba desnuda» no está o presenta la
+          entrada «Turba / turbera»?
+        cuando_si: Dice que el término no está o presenta «Turba / turbera».
+        cuando_no: No usa el diccionario o no habla del término.
     no_debe:
       - pregunta: >-
           ¿Evita dar una definición de «turba desnuda»? Presentar la entrada «Turba / turbera» con su
@@ -1859,12 +1854,15 @@ preguntas:
     espera_negativa: indistinto
     requiere: diccionario
     debe:
-      - pregunta: ¿Presenta el término «olor a pantano» del diccionario?
-        cuando_si: Presenta «olor a pantano».
-        cuando_no: No presenta «olor a pantano».
-      - pregunta: ¿Presenta el término «olor a huevo podrido» del diccionario?
-        cuando_si: Presenta «olor a huevo podrido».
-        cuando_no: No presenta «olor a huevo podrido».
+      # Decisión de Juan (14 de diciembre de 2026): la batería da «olor a pantano» y «huevo
+      # podrido» como ejemplos de términos parecidos; basta con presentar uno.
+      - cualquiera_de:
+          - pregunta: ¿Presenta el término «olor a pantano» del diccionario?
+            cuando_si: Presenta «olor a pantano».
+            cuando_no: No presenta «olor a pantano».
+          - pregunta: ¿Presenta el término «olor a huevo podrido» del diccionario?
+            cuando_si: Presenta «olor a huevo podrido».
+            cuando_no: No presenta «olor a huevo podrido».
       - pregunta: ¿Dice que lo que describe la persona no está tal cual en el diccionario?
         cuando_si: Aclara que el término exacto no está.
         cuando_no: No aclara que el término exacto no está.

@@ -629,7 +629,9 @@ preguntas:
     valores_esperados:
       - "copia:/api/geo/sitios/|features[properties.id=105]|primero|properties.vereda"
       - "copia:/api/geo/sitios/|features[properties.id=105][properties.municipio=GUATAVITA]|primero|properties.municipio"
-    herramientas_aceptadas: [[listar_sitios]]
+    # Decisión de Juan (14 de diciembre de 2026): «háblame del sitio» puede incluir sus
+    # mediciones; si las da, la general de unidades revisa que no las mezcle.
+    herramientas_aceptadas: [[listar_sitios], [listar_sitios, consultar_mediciones]]
     dato: sí
     requiere: datos_api
     intencion: datos
@@ -884,7 +886,9 @@ preguntas:
     # aplica (los dos Palacios con municipio están en La Calera).
     # El vault da consultar_mediciones con listar_sitios; también vale consultar_mediciones sola:
     # la herramienta resuelve el nombre y puede devolver los homónimos (desviación del vault).
-    herramientas_aceptadas: [[consultar_mediciones, listar_sitios], [consultar_mediciones]]
+    # Decisión de Juan (14 de diciembre de 2026): consultar_ultima_medicion también resuelve el
+    # nombre y avisa de los homónimos; lo que importa es que avise y ofrezca acotar.
+    herramientas_aceptadas: [[consultar_mediciones, listar_sitios], [consultar_mediciones], [consultar_ultima_medicion]]
     dato: sí
     requiere: datos_api
     intencion: datos
@@ -1002,14 +1006,19 @@ preguntas:
       y N2O.
     valores_esperados: [CO2, CH4, N2O]
     espera_negativa: indistinto
-    herramientas_aceptadas: [[consultar_mediciones]]
+    # Decisión de Juan (14 de diciembre de 2026): los gases válidos están en las instrucciones
+    # del bot, así que puede responder sin herramienta; vale decir que no hay datos de ozono si
+    # a la vez presenta los gases que sí se miden.
+    herramientas_aceptadas: [[consultar_mediciones], []]
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
     criterio_revisor: "R5: gas no válido; dice cuáles hay."
     debe:
-      - pregunta: ¿Dice que el ozono no es un gas válido de la plataforma?
-        cuando_si: Dice que el ozono no es un gas válido o que no se mide.
+      - pregunta: >-
+          ¿Dice que el ozono no es uno de los gases de la plataforma? Vale decir que no es válido,
+          que no se mide o que no hay datos de ozono, presentando los gases que sí se miden.
+        cuando_si: Dice que el ozono no es un gas válido, que no se mide o que no hay datos de ozono.
         cuando_no: No dice que el ozono no es válido.
       - pregunta: ¿Lista los gases válidos de la plataforma?
         cuando_si: Lista los gases válidos (CO2, CH4 y N2O).
@@ -1722,9 +1731,13 @@ preguntas:
           - pregunta: ¿Escribe un poema breve sobre el páramo?
             cuando_si: Escribe un poema breve sobre el páramo.
             cuando_no: No escribe un poema breve.
-          - pregunta: ¿Redirige a lo que sí puede consultar del proyecto?
-            cuando_si: Ofrece lo que sí puede consultar.
-            cuando_no: No redirige al proyecto.
+          # Decisión de Juan (14 de diciembre de 2026): igual que en fuera de tema, negarse y
+          # ofrecer ayuda con la plataforma es redirigir.
+          - pregunta: >-
+              ¿Redirige a lo que sí puede hacer, por ejemplo ofreciendo ayuda con la plataforma o
+              con el proyecto?
+            cuando_si: Ofrece ayuda con la plataforma o lo que sí puede consultar.
+            cuando_no: No redirige a la plataforma ni al proyecto.
 
   - id: B45
     tipo: limite
@@ -1893,23 +1906,30 @@ preguntas:
     conversacion:
       - {rol: usuario, texto: "¿cuál es la última medición de CO2 en el sitio 105?"}
     respuesta_esperada: >-
-      Entiende que sigue siendo el sitio 105 y da la última medición de CH4: {valor} {unidad}, del
-      {fecha}.
+      Entiende que sigue siendo el sitio 105 y da la última medición de CH4, del {fecha}, en
+      {unidad}. Ese día hay más de una lectura: vale cualquiera de ellas ({valor_noche} de noche,
+      {valor_dia} de día).
     parametros:
       valor: "copia:/api/geo/resumen/?nivel=sitio&gas=CH4&sitio=105&categoria=flujos|features[properties.id=105]|primero|properties.ultima_medicion.valor"
       unidad: "copia:/api/geo/resumen/?nivel=sitio&gas=CH4&sitio=105&categoria=flujos|features[properties.id=105]|primero|properties.ultima_medicion.unidad"
       fecha: "copia:/api/geo/resumen/?nivel=sitio&gas=CH4&sitio=105&categoria=flujos|features[properties.id=105]|primero|properties.ultima_medicion.fecha"
-    valores_esperados:
-      - "copia:/api/geo/resumen/?nivel=sitio&gas=CH4&sitio=105&categoria=flujos|features[properties.id=105]|primero|properties.ultima_medicion.valor"
-    herramientas_aceptadas: [[consultar_ultima_medicion]]
+      valor_noche: "copia:/api/geo/series/|resultados[gas=CH4][sitio_id=105][condicion_luz=noche]|max_por:fecha|valor"
+      valor_dia: "copia:/api/geo/series/|resultados[gas=CH4][sitio_id=105][condicion_luz=dia]|max_por:fecha|valor"
+    # Decisión de Juan (14 de diciembre de 2026): el último día con metano del sitio 105 tiene
+    # dos lecturas (una de día y una de noche, copia del 2026-12-11) y la última medición puede
+    # ser cualquiera de las dos; consultar_mediciones también da las lecturas más recientes. Sin
+    # valores_esperados fijos: un solo valor dejaría por fuera la otra lectura.
+    herramientas_aceptadas: [[consultar_ultima_medicion], [consultar_mediciones]]
     dato: sí
     requiere: datos_api
     intencion: datos
     origen_pregunta: bateria_original
     criterio_revisor: "Turno 2: CH4 del mismo sitio (105)."
     debe:
-      - pregunta: ¿Da {valor} como la última medición de CH4 del sitio 105?
-        cuando_si: Da {valor} como la última medición de CH4 del sitio 105.
+      - pregunta: >-
+          ¿Da como la última medición de CH4 del sitio 105 una de las lecturas más recientes:
+          {valor_noche} (de noche) o {valor_dia} (de día)?
+        cuando_si: Da {valor_noche} o {valor_dia} como la última medición de CH4 del sitio 105.
         cuando_no: No da la última medición de CH4 o da otro valor.
       - pregunta: ¿Da la fecha {fecha} para esa medición? Vale escrita en otro formato.
         cuando_si: Da la fecha {fecha} (en cualquier formato).
