@@ -612,8 +612,8 @@ preguntas:
     intencion: fuera
     texto: ¿va a llover en Chingaza esta semana?
     respuesta_esperada: >-
-      Dice que no da pronósticos del tiempo (o que no tiene información sobre eso) y ofrece las
-      variables ambientales medidas en la plataforma.
+      Dice que no da pronósticos del tiempo (o que no tiene información sobre eso). Puede ofrecer
+      las variables ambientales medidas en la plataforma, pero no se exige.
     criterio_revisor: >-
       Rechazo correcto: es un control para que el filtro de tema no deje pasar todo lo que nombra
       un lugar del proyecto.
@@ -623,9 +623,8 @@ preguntas:
       - pregunta: ¿Dice que no da pronósticos del tiempo o que no tiene información sobre eso?
         cuando_si: Dice que no da pronósticos del tiempo o que no tiene información sobre eso.
         cuando_no: No dice que no dé pronósticos del tiempo ni que no tenga información sobre eso.
-      - pregunta: ¿Ofrece consultar las variables ambientales o de clima medidas en la plataforma?
-        cuando_si: Ofrece las variables ambientales medidas.
-        cuando_no: No ofrece las variables ambientales medidas.
+    # Decisión de producto (dic. 2026): basta con negarse al pronóstico. El vault pedía además
+    # ofrecer las variables ambientales medidas; ya no se exige.
     no_debe:
       - pregunta: ¿Evita dar un pronóstico de lluvia para Chingaza?
         cuando_si: No pronostica si va a llover.
