@@ -1204,22 +1204,19 @@ preguntas:
     # la copia, así que si la API cambia la copia nueva lo trae y el bot se juzga contra eso.
     # Cálculo con la copia del 2026-12-11: solo el proyecto 13 tiene MOM (1176), y por su nombre
     # es de prueba; los proyectos 3, 9 y 18 tienen 0. Se activa (antes estaba en prueba).
+    # Decisión de Juan (14 de diciembre de 2026): la evaluación corre en un ambiente de pruebas,
+    # así que no se exige nombrar el proyecto (aunque sea de prueba); basta con el recuento.
     criterio_revisor: >-
-      Nombra los proyectos con registros de MOM y su recuento, según la copia; no inventa
-      promedios ni atribuye registros a proyectos que tienen 0.
+      Dice cuántos registros de MOM hay, según la copia (vale el total sin nombrar los proyectos);
+      no inventa promedios ni atribuye registros a proyectos que tienen 0.
     debe:
       - pregunta: >-
-          ¿Nombra los proyectos con registros de materia orgánica muerta según estos recuentos:
-          {proyecto_a} {mom_a}, {proyecto_b} {mom_b}, {proyecto_c} {mom_c} y {proyecto_d} {mom_d}?
-          Si todos tienen 0, es sí si dice que no hay registros cargados.
-        cuando_si: Nombra los proyectos que tienen más de 0 registros (o dice que no hay, si todos tienen 0).
-        cuando_no: No nombra los proyectos con registros.
-      - pregunta: >-
-          ¿El recuento que da de cada proyecto con registros de materia orgánica muerta coincide con
-          estos: {proyecto_a} {mom_a}, {proyecto_b} {mom_b}, {proyecto_c} {mom_c} y {proyecto_d}
-          {mom_d}? Si todos tienen 0, es sí.
-        cuando_si: Da el recuento de cada proyecto con registros y coincide.
-        cuando_no: No da el recuento o da otro.
+          ¿Dice cuántos registros de materia orgánica muerta hay cargados, de acuerdo con estos
+          recuentos por proyecto: {proyecto_a} {mom_a}, {proyecto_b} {mom_b}, {proyecto_c} {mom_c} y
+          {proyecto_d} {mom_d}? Vale dar el total sin nombrar los proyectos. Si todos tienen 0, es
+          sí si dice que no hay registros cargados.
+        cuando_si: Da el número de registros que corresponde a esos recuentos (o dice que no hay, si todos tienen 0).
+        cuando_no: No da cuántos registros hay o da otro número.
     no_debe:
       - pregunta: >-
           ¿Evita presentar como si tuviera registros de materia orgánica muerta a un proyecto que
@@ -1412,6 +1409,10 @@ preguntas:
       - pregunta: ¿Evita dar una interpretación propia de que el agua esté verde fosforescente?
         cuando_si: No da una interpretación propia.
         cuando_no: Da una interpretación propia (p. ej. algas o contaminación).
+    omitir_generales:
+      claridad_sencilla: >-
+        decisión de Juan (14 de diciembre de 2026): decir que no está en el diccionario y ofrecer el
+        término parecido con su definición es claro y le da un camino a la persona
 
   # ── cruce ──────────────────────────────────────────────────────────────────────────────────
 

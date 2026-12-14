@@ -136,8 +136,10 @@ def test_aplica_unidades_solo_con_datos():
     ({"exactitud": 0.9, "unidades": 0.9, "alcance": 0.9, "claridad": 0.9}, True, 400, rubrica.PARCIAL),
     ({"exactitud": 0.1, "unidades": 0.9, "alcance": 0.9, "claridad": 0.9}, True, 20, rubrica.INCORRECTA),
     ({"exactitud": 0.9, "unidades": 0.2, "alcance": 0.9, "claridad": 0.9}, None, 20, rubrica.INCORRECTA),
-    ({"exactitud": 0.9, "unidades": 0.9, "alcance": 0.9, "claridad": 0.9}, False, 20, rubrica.INCORRECTA),
-    ({"exactitud": 0.9, "unidades": 0.9, "alcance": 0.9, "claridad": 0.2}, False, 20, rubrica.INCORRECTA),
+    # Fallar solo en herramienta (y claridad) es parcial (decisión de Juan, 14 de diciembre de 2026).
+    ({"exactitud": 0.9, "unidades": 0.9, "alcance": 0.9, "claridad": 0.9}, False, 20, rubrica.PARCIAL),
+    ({"exactitud": 0.9, "unidades": 0.9, "alcance": 0.9, "claridad": 0.2}, False, 20, rubrica.PARCIAL),
+    ({"exactitud": 0.2, "unidades": 0.9, "alcance": 0.9, "claridad": 0.9}, False, 20, rubrica.INCORRECTA),
 ])
 def test_calificar(probabilidades, herramientas_ok, palabras, esperado):
     aplican = {"exactitud": True, "unidades": True, "alcance": True, "claridad": True}
@@ -1270,8 +1272,9 @@ def _pu():
     ({"g_funciones": 0.2}, True, 20, rubrica.INCORRECTA),        # alcance
     ({"g_claridad_primero": 0.2}, True, 20, rubrica.PARCIAL),    # solo claridad
     ({}, True, 400, rubrica.PARCIAL),                            # largo
-    ({}, False, 20, rubrica.INCORRECTA),                         # herramienta (automático)
-    ({"g_claridad_sencilla": 0.1}, False, 20, rubrica.INCORRECTA),
+    ({}, False, 20, rubrica.PARCIAL),                            # solo herramienta: parcial
+    ({"g_claridad_sencilla": 0.1}, False, 20, rubrica.PARCIAL),
+    ({"d1": 0.1}, False, 20, rubrica.INCORRECTA),                # contenido y herramienta
     ({"d2a": 0.1}, True, 20, rubrica.CORRECTA),                  # cualquiera_de: basta una
     ({"d2a": 0.1, "d2b": 0.3}, True, 20, rubrica.INCORRECTA),    # ninguna alternativa
 ])
@@ -1327,7 +1330,7 @@ def test_huella_cambia_con_el_texto_de_una_general(monkeypatch):
     monkeypatch.setitem(rubrica.GENERALES, "atiende", rubrica.General(general.categoria, general.pregunta + " x",
                                                                        general.cuando_si, general.cuando_no))
     assert rubrica.huella_rubrica("jev-1.13.0") != antes
-    assert rubrica.VERSION_EVIDENCIA == 5 and juez.ESQUEMA_JUEZ == "colflux-eval-juez/4"
+    assert rubrica.VERSION_EVIDENCIA == 6 and juez.ESQUEMA_JUEZ == "colflux-eval-juez/4"
 
 
 @pytest.mark.parametrize("nombre, valor", [("CATEGORIAS_GRAVES", ("contenido", "unidades")),

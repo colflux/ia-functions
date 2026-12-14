@@ -31,10 +31,14 @@ genéricos; ver «Juez» en ``evaluacion/README.md``). Polaridad uniforme: «sí
 
 **Regla del veredicto** (determinista, ``calificar_puntuales``):
 
-1. ``herramientas_ok`` false (chequeo automático de la corrida) → **incorrecta**.
-2. Alguna puntual de categoría contenido, unidades o alcance en «no» → **incorrecta**.
-3. Si no: alguna de claridad en «no», o más de ``max_palabras`` palabras → **parcial**.
-4. Si no → **correcta**.
+1. Alguna puntual de categoría contenido, unidades o alcance en «no» → **incorrecta**.
+2. Si no: ``herramientas_ok`` false (chequeo automático de la corrida), alguna de claridad en
+   «no», o más de ``max_palabras`` palabras → **parcial**.
+3. Si no → **correcta**.
+
+Decisión de Juan (14 de diciembre de 2026): una respuesta con el contenido correcto que usó
+herramientas de sobra o distintas de las aceptadas queda parcial, no incorrecta. No se premia el
+desperdicio (también se ve en los tokens), pero no se castiga como un error de contenido.
 
 Antes, sin juez (``evaluacion.juez.clasificar``): una respuesta vacía, una falla del bot o una que
 nombra un ``valores_prohibidos`` es incorrecta. Las respuestas fijas del bot (sin llamar al
@@ -98,7 +102,8 @@ CONFIANZA_MIN = 0.3   # zona gris: |2p − 1| < 0,3, es decir p entre 0,35 y 0,6
 # 3: preguntas puntuales de sí o no en una sola llamada, con la regla determinista del veredicto.
 # 4: «dudosa» también si poner todas las grises en «no» o todas en «sí» cambia el veredicto.
 # 5: la general «funciones» no se pregunta si la respuesta salió fija del código.
-VERSION_EVIDENCIA = 5
+# 6: fallar solo en herramienta deja la respuesta parcial, no incorrecta.
+VERSION_EVIDENCIA = 6
 
 # Categorías de las preguntas puntuales y el criterio agregado de cada una.
 CONTENIDO = "contenido"
@@ -540,7 +545,8 @@ def calificar(probabilidades: dict[str, float], aplican: dict[str, bool], herram
     fallan = [n for n, c in criterios.items() if c.aplica and not c.cumple]
     if not fallan:
         resultado = CORRECTA
-    elif fallan == [CLARIDAD]:
+    elif set(fallan) <= {CLARIDAD, HERRAMIENTA}:
+        # La misma regla del juez: herramienta y claridad bajan a parcial (ver el docstring).
         resultado = PARCIAL
     else:
         resultado = INCORRECTA
@@ -560,15 +566,13 @@ def _unidades_p(puntuales: list[Puntual], probabilidades: dict[str, float]) -> d
 
 def veredicto(puntuales: list[Puntual], probabilidades: dict[str, float], herramientas_ok: bool | None,
               palabras: int, umbral: float = UMBRAL, max_palabras: int = MAX_PALABRAS) -> str:
-    """La regla determinista (ver el docstring del módulo): herramientas, categorías graves,
-    claridad y largo."""
-    if herramientas_ok is False:
-        return INCORRECTA
+    """La regla determinista (ver el docstring del módulo): categorías graves; después
+    herramientas, claridad y largo."""
     categoria = {p.unidad: p.categoria for p in puntuales}
     fallan = {categoria[u] for u, v in _unidades_p(puntuales, probabilidades).items() if v < umbral}
     if fallan & set(CATEGORIAS_GRAVES):
         return INCORRECTA
-    if CLARIDAD in fallan or palabras > max_palabras:
+    if herramientas_ok is False or CLARIDAD in fallan or palabras > max_palabras:
         return PARCIAL
     return CORRECTA
 
