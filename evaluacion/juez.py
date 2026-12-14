@@ -101,6 +101,7 @@ from evaluacion.banco import (
     BancoNoVerificable, ComparacionBanco, ErrorBanco, Pregunta, cargar_banco, comparar_con_corrida,
 )
 from evaluacion.chequeos import es_saturado, valores_prohibidos_encontrados
+from evaluacion.copia_api import ErrorCopia, cargar_copia, rellenar
 from evaluacion.esquema import (
     COBRO_COBRADA, COBRO_DESCONOCIDO, COBRO_RECHAZADA, cobro_de, escribir_atomico, leer_corrida, mensaje_error_so,
     motivo_error_so, tokens_por_modelo,
@@ -722,6 +723,41 @@ def _decidir_banco(comp: ComparacionBanco, ids_corrida: list[str], aceptar_cambi
                     "registrado)")
 
 
+def _marcadores_nuevos(corrida: dict[str, Any], preguntas: dict[str, Pregunta], aceptadas: list[str],
+                       calculados: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Markers added to the bank after the run, for the questions accepted with --aceptar-cambios.
+
+    The run freezes the marker values it computed; a marker added later has no value there. It is
+    computed here from the same API copy the run used, and only if that copy is unchanged (same
+    content sha256 as recorded in the run), so the value is exactly what the run would have had.
+    Markers the run already has are never replaced. Returns {id: {marker: value}} (only new ones).
+    """
+    if not aceptadas:
+        return {}
+    registro = corrida.get("copia_api") or {}
+    if not registro.get("ruta") or not registro.get("sha256"):
+        return {}
+    try:
+        copia = cargar_copia(registro["ruta"])
+    except ErrorCopia:
+        return {}
+    if copia.sha256 != registro["sha256"]:
+        return {}
+    nuevos: dict[str, dict[str, Any]] = {}
+    for pid in aceptadas:
+        p = preguntas.get(pid)
+        if p is None:
+            continue
+        ya = (calculados.get(pid) or {}).get("parametros") or {}
+        faltan = {k: v for k, v in p.parametros.items() if k not in ya}
+        if not faltan:
+            continue
+        relleno = rellenar(faltan, [], p.dato, copia)
+        if relleno.falta is None and relleno.parametros:
+            nuevos[pid] = dict(relleno.parametros)
+    return nuevos
+
+
 def juzgar_corrida(ruta_corrida: str | os.PathLike[str], cfg: Config | None = None, *, evaluador: Any = None,
                    banco_ruta: str | os.PathLike[str] | None = None, rehacer: bool = False,
                    permitir_banco_distinto: bool = False,
@@ -798,8 +834,10 @@ def juzgar_corrida(ruta_corrida: str | os.PathLike[str], cfg: Config | None = No
         calculado = calculados.get(p.id) or {}
         return list(calculado.get("valores_esperados") or p.valores_esperados)
 
+    recalculados = _marcadores_nuevos(corrida, preguntas, cambios_aceptados, calculados)
+
     def parametros_de(p: Pregunta) -> dict[str, Any]:
-        return dict((calculados.get(p.id) or {}).get("parametros") or {})
+        return {**(recalculados.get(p.id) or {}), **((calculados.get(p.id) or {}).get("parametros") or {})}
 
     # Sin puntuales no hay juicio: un error del banco, antes de gastar (todas las que faltan juzgar,
     # no solo las de esta pasada con --max).
@@ -828,6 +866,7 @@ def juzgar_corrida(ruta_corrida: str | os.PathLike[str], cfg: Config | None = No
                         "banco_comparado_con": comparacion.fuente,
                         "banco_coincide": banco_coincide,
                         "banco_cambios_aceptados": cambios_aceptados,
+                        "marcadores_recalculados": {i: sorted(v) for i, v in recalculados.items()},
                         "banco_distinto_permitido": bool(permitir_banco_distinto and banco_coincide is not True
                                                          and not cambios_aceptados)},
             "juez": {"proveedor": PROVEEDOR, "modelo": cfg.modelo_efectivo, "modelos_devueltos": devueltos},

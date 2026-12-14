@@ -1430,3 +1430,39 @@ def test_juicio_de_la_version_anterior_del_juez_no_se_mezcla(corrida):
 def test_ya_no_hay_modo_por_criterio(corrida):
     with pytest.raises(SystemExit):
         juez.main(["--judge", str(corrida), "--por-criterio"])
+
+
+# ---------------------------------------------------------------- marcadores agregados después de correr
+from evaluacion.copia_api import FORMATO as FORMATO_COPIA, sha256_respuestas  # noqa: E402
+
+_RESP_COPIA = {"/api/geo/series/": {"estado": 200, "cuerpo": {"resultados": [
+    {"gas": "CH4", "unidad": "nmol_m2_s", "valor": 1}, {"gas": "CH4", "unidad": "umol_m2_s", "valor": 2},
+    {"gas": "CH4", "unidad": "umol_m2_s", "valor": 3}]}}}
+
+
+def _copia_y_corrida(tmp_path, sha=None):
+    ruta = tmp_path / "copia.json"
+    ruta.write_text(json.dumps({"formato": FORMATO_COPIA, "fecha": "2026-12-11T00:00:00Z", "base_url": "https://x",
+                                "sha256": sha256_respuestas(_RESP_COPIA), "respuestas": _RESP_COPIA}))
+    return {"copia_api": {"ruta": str(ruta), "sha256": sha or sha256_respuestas(_RESP_COPIA)}}
+
+
+def _pregunta_con_total():
+    return Pregunta(id="V9", tipo="datos", texto="t", respuesta_esperada="e", dato=True, parametros={
+        "n_nmol": "copia:/api/geo/series/|resultados[unidad=nmol_m2_s]|contar",
+        "n_total": "copia:/api/geo/series/|resultados[gas=CH4]|contar"})
+
+
+def test_marcador_nuevo_se_calcula_de_la_misma_copia_solo_si_se_acepto(tmp_path):
+    corrida = _copia_y_corrida(tmp_path)
+    p = _pregunta_con_total()
+    calculados = {"V9": {"parametros": {"n_nmol": 99}}}
+    # Aceptada: solo el marcador que falta, y el de la corrida no se toca.
+    assert juez._marcadores_nuevos(corrida, {"V9": p}, ["V9"], calculados) == {"V9": {"n_total": 3}}
+    # No aceptada: nada.
+    assert juez._marcadores_nuevos(corrida, {"V9": p}, [], calculados) == {}
+
+
+def test_marcador_nuevo_no_se_calcula_si_la_copia_cambio(tmp_path):
+    corrida = _copia_y_corrida(tmp_path, sha="otra")
+    assert juez._marcadores_nuevos(corrida, {"V9": _pregunta_con_total()}, ["V9"], {}) == {}

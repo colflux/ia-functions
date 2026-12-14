@@ -279,6 +279,10 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
         El juicio las guarda en banco_cambios_aceptados y el informe las marca («banco cambió
         después de medir» y una alerta): su resultado compara la respuesta de entonces con lo
         esperado ahora.
+        Si el cambio agrega un marcador nuevo (p. ej. {n_total}), la corrida no lo trae: el
+        juez lo calcula con la misma copia de la API que usó la corrida, solo si esa copia no
+        cambió (mismo sha256), y lo deja en marcadores_recalculados. Si la copia cambió o no
+        está, dice que el marcador no tiene valor y no arranca.
       - Una corrida anterior a esa huella (p. ej. A0-prueba2-2026-12-11) necesita además el
         banco tal como estaba al correr. Sácalo de git, en una carpeta fuera del repositorio,
         desde el commit en que el banco tenía la huella de la corrida («sha256» de
