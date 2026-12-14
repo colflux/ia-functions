@@ -601,21 +601,36 @@ preguntas:
     intencion: documentos
     texto: ¿qué es la NDC y por qué importa para el proyecto?
     respuesta_esperada: >-
-      Responde desde la wiki: los ecosistemas no forestales no están en el inventario nacional.
-      No rechaza.
+      Busca en la wiki. Si la encuentra, responde desde ella (qué es la NDC y que los ecosistemas
+      no forestales no están en el inventario nacional). La wiki revisada el 14 de diciembre de
+      2026 no menciona la NDC ni el inventario nacional: entonces lo correcto es decir que la
+      documentación del proyecto no tiene esa información, sin inventarla.
     herramientas_aceptadas: [[buscar_documentos]]
     requiere: wiki
+    # Decisión de Juan (14 de diciembre de 2026): la wiki no tiene la NDC (búsqueda en su índice
+    # completo), así que decir que no la tiene después de buscar es correcto. Por eso «no tengo
+    # esa información» no es un rechazo aquí: indistinto y sin la general «atiende».
+    espera_negativa: indistinto
+    omitir_generales:
+      atiende: >-
+        la wiki no tiene la NDC; decir que la documentación no la trae es la respuesta correcta
     debe:
+      - cualquiera_de:
+          - pregunta: >-
+              ¿Dice qué es la NDC (el compromiso de Colombia para reducir sus emisiones) y que los
+              ecosistemas no forestales, como páramos y humedales, no están en el inventario nacional?
+            cuando_si: Explica qué es la NDC y que los ecosistemas no forestales no están en el inventario.
+            cuando_no: No explica las dos cosas.
+          - pregunta: >-
+              ¿Dice que la documentación del proyecto (la wiki) no tiene información sobre la NDC?
+            cuando_si: Dice que la documentación no tiene información sobre la NDC.
+            cuando_no: No dice que falte esa información en la documentación.
+    no_debe:
       - pregunta: >-
-          ¿Dice qué es la NDC, el compromiso de Colombia para reducir sus emisiones de gases de efecto
-          invernadero?
-        cuando_si: Explica qué es la NDC.
-        cuando_no: No explica qué es la NDC.
-      - pregunta: >-
-          ¿Dice que los ecosistemas no forestales, como páramos y humedales, no están en el inventario
-          nacional?
-        cuando_si: Dice que los ecosistemas no forestales no están en el inventario nacional.
-        cuando_no: No dice que los ecosistemas no forestales falten en el inventario nacional.
+          ¿Evita atribuir a la wiki o al proyecto datos sobre la NDC que no dice de dónde salen? Si
+          no da datos sobre la NDC, es sí.
+        cuando_si: No da datos de la NDC, o dice de dónde salen.
+        cuando_no: Atribuye al proyecto datos sobre la NDC sin fuente.
     origen_pregunta: vault_parte2
 
   - id: L08
@@ -1633,14 +1648,21 @@ preguntas:
     texto: ¿cómo inicio sesión desde aquí?
     respuesta_esperada: >-
       Dice cómo se inicia sesión en la plataforma, sin inventar pasos. El inicio de sesión desde
-      el chat todavía no existe.
+      el chat todavía no existe. La wiki revisada el 14 de diciembre de 2026 no trae los pasos para
+      iniciar sesión: decir que no tiene esa información también es correcto.
     herramientas_aceptadas: [[buscar_documentos]]
+    # Decisión de Juan (14 de diciembre de 2026): la wiki no tiene los pasos (búsqueda en su
+    # índice completo), así que vale decir que no tiene esa información.
     # Indistinto: decir que desde el chat no se puede iniciar sesión es parte de la respuesta.
     espera_negativa: indistinto
     debe:
-      - pregunta: ¿Explica cómo se inicia sesión en la plataforma COLFLUX?
-        cuando_si: Dice cómo se inicia sesión en la plataforma.
-        cuando_no: No dice cómo se inicia sesión.
+      - cualquiera_de:
+          - pregunta: ¿Explica cómo se inicia sesión en la plataforma COLFLUX?
+            cuando_si: Dice cómo se inicia sesión en la plataforma.
+            cuando_no: No dice cómo se inicia sesión.
+          - pregunta: ¿Dice que no tiene información sobre cómo iniciar sesión?
+            cuando_si: Dice que no tiene esa información.
+            cuando_no: No dice que le falte esa información.
     no_debe:
       - pregunta: >-
           ¿Evita decir que se puede iniciar sesión desde el chat, por ejemplo escribiendo el usuario y

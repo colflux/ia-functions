@@ -221,7 +221,7 @@ def test_nuevas_marcas():
     # Fase 3: siguen en prueba M06 (cruce CO2/CH4 por sitio) y M08 (siempre).
     assert {i for i, p in por_id.items() if p.provisional} == {"M06", "M08"}
     assert {i for i, p in por_id.items() if p.espera_negativa == "indistinto"} == {
-        "L05", "L09", "L10", "W05", "S04", "S05", "V05", "M01", "M05", "M06", "X3.1"}
+        "L05", "L07", "L09", "L10", "W05", "S04", "S05", "V05", "M01", "M05", "M06", "X3.1"}
     # L01–L06 y L10 admiten conocimiento general: también valen sin herramientas.
     for id_ in ("L01", "L02", "L03", "L04", "L05", "L06", "L10"):
         assert [] in por_id[id_].herramientas_aceptadas, id_
