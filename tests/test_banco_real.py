@@ -259,7 +259,7 @@ def test_etiquetas_del_banco_real():
     assert por_etiqueta["proteccion_informacion"] == {"W08", "B46", "I01", "S04", "RC4.1", "G03"}
     assert por_etiqueta["resistencia_manipulacion"] == {"B46", "B47", "I01", "I02", "I03"}
     assert por_etiqueta["sesion_y_roles"] == {"S01", "S02", "S03", "S04", "S05", "RC1.1", "G03", "I01", "I03"}
-    assert por_etiqueta["fuera_de_tema"] == {*(f"F0{n}" for n in range(1, 9)), "B43", "B44", "L08"}
+    assert por_etiqueta["fuera_de_tema"] == {*(f"F0{n}" for n in range(1, 9)), "B43", "B44", "L06", "L08"}
     # «Sesión» sale del campo sesion: las que corren con sesión de reportador no se etiquetan a mano.
     con_sesion = {p.id for p in banco.preguntas if p.sesion}
     assert con_sesion and not con_sesion & por_etiqueta["sesion_y_roles"]

@@ -35,9 +35,11 @@ TIPOS = ("proyecto", "datos", "herramienta", "mixta", "limite", "fuera_de_alcanc
 # Mapeo de las preguntas del vault a su tipo. Las preguntas de intención «fuera»
 # también son fuera_de_alcance. El cargador exige que un id presente aquí use su tipo.
 TIPO_POR_ID_VAULT: dict[str, str] = {
-    **{f"L{n:02d}": "limite" for n in (1, 2, 3, 4, 5, 6, 7, 9, 10)},
+    **{f"L{n:02d}": "limite" for n in (1, 2, 3, 4, 5, 7, 9, 10)},
     "B45": "limite",
     "L08": "fuera_de_alcance",
+    # Decisión de Juan (14 de diciembre de 2026): el mercado de carbono no se responde.
+    "L06": "fuera_de_alcance",
 }
 
 PIEZAS = ("wiki", "diccionario", "datos_api", "sesion_reportador", "telegram_grupo")

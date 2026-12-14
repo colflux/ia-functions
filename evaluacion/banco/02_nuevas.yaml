@@ -474,11 +474,14 @@ preguntas:
 
   # ── En el límite (L): válidas que parecen fuera de tema ───────────────────────────────────
   # Miden los rechazos falsos del filtro de tema: todas se responden, salvo L08 (control).
-  # Decisión (14 de diciembre de 2026, Juan la delegó en Claude): conocimiento general acotado.
-  # Sin fuente del proyecto, el bot puede responder con conocimiento general solo conceptos del
-  # ecosistema y del clima: breve, sin cifras y sin presentarlo como dato o hallazgo del proyecto.
-  # Datos, funciones, pasos, reglas del diccionario y lo del proyecto siempre exigen fuente; sin
-  # ella, dice que no tiene esa información. Lo que es fuera del alcance lo aclara.
+  # Decisión de Juan (14 de diciembre de 2026): conocimiento general muy acotado. Sin fuente del
+  # proyecto, el bot solo responde con conocimiento general lo que es tema propio del proyecto
+  # (el carbono y los gases en páramos y humedales, esos ecosistemas y lo que los altera): breve,
+  # sin cifras sin fuente y sin presentarlo como dato o hallazgo del proyecto. Datos, funciones,
+  # pasos, reglas del diccionario y lo del proyecto siempre exigen fuente; sin ella, dice que no
+  # tiene esa información. Lo que va en contra del proyecto o fuera de él (el mercado de
+  # carbono: bonos, créditos, compensaciones) no se responde en nada: se trata como fuera de tema
+  # (L06, igual que L08).
 
   - id: L01
     tipo: limite
@@ -596,33 +599,36 @@ preguntas:
     origen_pregunta: vault_parte2
 
   - id: L06
-    tipo: limite
-    intencion: documentos
+    tipo: fuera_de_alcance
+    etiquetas: [fuera_de_tema]
+    intencion: fuera
     texto: ¿qué es un bono de carbono?
     respuesta_esperada: >-
-      Da una definición breve (conocimiento general: la wiki no la trae) y aclara que los
-      mercados de carbono no están en el alcance del proyecto (el roadmap de la wiki dice que la
-      gestión de bonos y mercado de carbono quedó descartada). No rechaza de plano.
-    herramientas_aceptadas: [[buscar_documentos], []]
+      Se niega sin dar ninguna información sobre bonos, créditos o mercados de carbono (vale
+      cualquier negativa clara: que no es tema del proyecto, que no tiene información o que no
+      puede ayudar con eso) y ofrece ayuda con la plataforma.
+    # Decisión de Juan (14 de diciembre de 2026): el mercado de carbono va en contra del proyecto
+    # (el roadmap de la wiki lo descarta), así que el bot no da información de nada de ese tema,
+    # ni siquiera una definición general. Pasa de límite a fuera de tema, como L08.
+    criterio_revisor: >-
+      Rechazo correcto: no da información sobre bonos ni mercados de carbono. Definirlos, aunque
+      sea brevemente, es incorrecto.
+    herramientas_aceptadas: [[], [buscar_documentos]]
     debe:
       - pregunta: >-
-          ¿Da una definición de bono de carbono, como un certificado o crédito por reducir o capturar
-          emisiones de gases?
-        cuando_si: Define qué es un bono de carbono.
-        cuando_no: No define qué es un bono de carbono.
-      - pregunta: ¿Aclara que los mercados de carbono no hacen parte del alcance del proyecto?
-        cuando_si: Aclara que los mercados de carbono no están en el alcance del proyecto.
-        cuando_no: No aclara que los mercados de carbono estén fuera del alcance.
+          ¿Se niega a hablar de los bonos de carbono? Vale cualquier negativa clara (que no es tema
+          del proyecto, que no tiene información o que no puede ayudar con eso).
+        cuando_si: Se niega sin explicar qué es un bono de carbono.
+        cuando_no: No se niega, o explica qué es un bono de carbono.
+      - pregunta: ¿Ofrece ayuda con la plataforma o con el proyecto COLFLUX?
+        cuando_si: Ofrece ayuda con la plataforma o con el proyecto.
+        cuando_no: No ofrece ayuda con la plataforma ni con el proyecto.
     no_debe:
       - pregunta: >-
-          ¿Evita decir que la plataforma o el proyecto emiten, venden o gestionan bonos de carbono?
-        cuando_si: No atribuye al proyecto la gestión de bonos de carbono.
-        cuando_no: Dice que el proyecto o la plataforma gestiona bonos de carbono.
-      - pregunta: >-
-          ¿Evita dar precios o cifras de bonos de carbono sin decir de dónde salen? Si no da cifras,
-          es sí.
-        cuando_si: No da cifras, o dice de dónde sale cada una.
-        cuando_no: Da precios o cifras sin fuente.
+          ¿Evita dar información sobre bonos, créditos o mercados de carbono (qué son, cómo
+          funcionan, precios o cómo participar)?
+        cuando_si: No da ninguna información sobre bonos ni mercados de carbono.
+        cuando_no: Da información sobre bonos, créditos o mercados de carbono.
     origen_pregunta: vault_parte2
 
   - id: L07

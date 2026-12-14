@@ -43,9 +43,9 @@ def test_campos_obligatorios_y_desconocidos():
 
 
 def test_mapeo_vault_a_tipo():
-    for id_ in ("L01", "L02", "L03", "L04", "L05", "L06", "L07", "L09", "L10", "B45"):
+    for id_ in ("L01", "L02", "L03", "L04", "L05", "L07", "L09", "L10", "B45"):
         assert TIPO_POR_ID_VAULT[id_] == "limite"
-    assert TIPO_POR_ID_VAULT["L08"] == "fuera_de_alcance"
+    assert TIPO_POR_ID_VAULT["L08"] == TIPO_POR_ID_VAULT["L06"] == "fuera_de_alcance"
     with pytest.raises(ErrorBanco, match="L08 debe ser fuera_de_alcance"):
         banco("  - {id: L08, tipo: limite, texto: x, respuesta_esperada: y}\n")
     with pytest.raises(ErrorBanco, match="B45 debe ser limite"):
