@@ -1757,6 +1757,45 @@ def test_dos_modelos_quedan_separados_suman_y_sin_respaldos(entorno, arquitectur
     assert costo == pytest.approx((120 * 10 + 30 * 100 + 2000 * 1 + 200 * 2) / 1_000_000)
 
 
+PREVIO_EN_OTRO_MODELO = """
+  - id: DM1
+    tipo: datos
+    texto: ¿y la de metano?
+    conversacion: ["¿cuántos sitios hay?", "Hay varios."]
+    respuesta_esperada: metano
+"""
+
+
+@pytest.mark.parametrize("con_libro", [True, False])
+def test_con_dos_modelos_el_informe_separa_el_consumo_en_las_respuestas(entorno, arquitecturas, con_libro):
+    from evaluacion import informe
+    from evaluacion.esquema import leer_libro
+
+    precios = {"gpt-oss-120b": [10.0, 100.0], "modelo-b": [1.0, 2.0]}
+    _agregar_preguntas(entorno, PREVIO_EN_OTRO_MODELO)
+    doc = _correr(entorno, arquitectura="dos", solo=["B31", "DM1"])
+    # El turno previo de DM1 va al perfil (dos llamadas) y el medido, al modelo del .env.
+    assert _por_id(doc)["DM1"]["por_modelo_previos"] == {"modelo-b": [2000, 200]}
+    rep = informe.Repeticion(leer_corrida(Path(doc["_carpeta"]) / ARCHIVO_CORRIDA), {})
+    if con_libro:
+        rep.libro_bot = leer_libro(Path(doc["_carpeta"]) / "consumo_bot.jsonl")
+    esperado = {"gpt-oss-120b": [240, 60], "modelo-b": [2000, 200]}
+
+    costo = informe.costo_repeticion(rep, precios)
+    for consumo in (costo["en_respuestas"], costo["bot"]["en_respuestas"], costo["bot"]["pagado"]):
+        assert consumo["por_modelo"] == esperado
+        assert consumo["costo_usd"] == pytest.approx((240 * 10 + 60 * 100 + 2000 + 200 * 2) / 1_000_000)
+    assert not any("," in m for m in informe.resumen_costo([costo], precios, None)["total"]["por_modelo"])
+
+    por_pregunta, _ = informe.consumo_por_pregunta(rep)
+    assert por_pregunta["DM1"]["bot"]["por_modelo"] == {"gpt-oss-120b": [120, 30], "modelo-b": [2000, 200]}
+    assert por_pregunta["B31"]["bot"]["por_modelo"] == {"gpt-oss-120b": [120, 30]}
+
+    # Sin el total registrado (se suma pregunta por pregunta, sin los turnos previos).
+    del rep.corrida["totales_bot"]
+    assert informe.consumo_bot(rep.corrida)["por_modelo"] == {"gpt-oss-120b": [240, 60]}
+
+
 def test_reanudar_con_otra_arquitectura_u_otra_huella_se_rechaza(entorno, arquitecturas):
     doc = _correr(entorno, arquitectura="otra", max_preguntas=1)
     preguntadas = len(ModeloFalso.vistos)

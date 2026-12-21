@@ -213,6 +213,8 @@ class ResultadoPregunta:
     # (``clases_llamadas``).
     llamadas_rechazadas_previas: int = 0
     llamadas_consumo_desconocido_previas: int = 0
+    # Tokens ``[entrada, salida]`` de los turnos previos, por modelo (cada agente puede usar otro).
+    por_modelo_previos: dict[str, list[int]] = field(default_factory=dict)
     proveedores: list[str] = field(default_factory=list)
     modelos: list[str] = field(default_factory=list)
     llamadas: list[dict[str, Any]] = field(default_factory=list)

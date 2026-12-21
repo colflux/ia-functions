@@ -1031,8 +1031,34 @@ def _juntar_modelos(lista: list[dict[str, list[int]]]) -> dict[str, list[int]]:
     return dict(sorted(junto.items()))
 
 
+def _completar(por: dict[str, list[int]], entrada: int, salida: int, modelo: str | None) -> dict[str, list[int]]:
+    """``por`` (tokens por modelo según el detalle) ajustado al total registrado: lo que el detalle no
+    explica es de ``modelo``; si el detalle suma más que el total, todo es de ``modelo``."""
+    resto_entrada = entrada - sum(p[0] for p in por.values())
+    resto_salida = salida - sum(p[1] for p in por.values())
+    if resto_entrada < 0 or resto_salida < 0:
+        return _por_modelo(modelo, entrada, salida)
+    return _juntar_modelos([por, _por_modelo(modelo, resto_entrada, resto_salida)])
+
+
+def _modelos_de_fila(fila: dict[str, Any], modelo: str | None, *, previos: bool = True) -> dict[str, list[int]]:
+    """Tokens por modelo de una pregunta de la corrida: los del turno medido salen de sus ``llamadas``
+    y, con ``previos``, los de los turnos previos, de ``por_modelo_previos``. Una fila sin ese detalle
+    (corrida anterior) es toda de ``modelo``."""
+    llamadas = _juntar_modelos([_por_modelo(x.get("modelo") or modelo, x.get("tokens_entrada") or 0,
+                                            x.get("tokens_salida") or 0)
+                                for x in fila.get("llamadas") or [] if isinstance(x, dict)])
+    por = _completar(llamadas, int(fila.get("tokens_entrada") or 0), int(fila.get("tokens_salida") or 0), modelo)
+    if not previos:
+        return por
+    antes = _completar(fila.get("por_modelo_previos") or {}, int(fila.get("tokens_entrada_previos") or 0),
+                       int(fila.get("tokens_salida_previos") or 0), modelo)
+    return _juntar_modelos([por, antes])
+
+
 def modelo_bot(corrida: dict[str, Any]) -> str | None:
-    """El modelo del bot de la corrida (el efectivo de ``configuracion`` o el del entorno)."""
+    """El modelo del bot de la corrida (el efectivo de ``configuracion`` o el del entorno). Con varios
+    modelos de chat los lista separados por comas: solo sirve para el consumo que no dice su modelo."""
     return ((corrida.get("configuracion") or {}).get("modelo")
             or ((corrida.get("entorno") or {}).get("llm") or {}).get("modelo"))
 
@@ -1107,13 +1133,18 @@ def consumo_bot(corrida: dict[str, Any]) -> dict[str, Any]:
             # Corrida anterior a las clases en ``totales_bot``: se sacan de las filas (un rechazo
             # HTTP 400 no es una llamada cobrada).
             registrado = {**registrado, **clases_llamadas(filas)}
-        c = _consumo_de({k: v for k, v in registrado.items() if k != "por_modelo"}, modelo_bot(corrida))
+        por = _juntar_modelos([_modelos_de_fila(r, modelo_bot(corrida)) for r in filas])
+        por = _completar(por, int(registrado.get("tokens_entrada") or 0), int(registrado.get("tokens_salida") or 0),
+                         modelo_bot(corrida))
+        c = _consumo_de({**registrado, "por_modelo": por}, modelo_bot(corrida))
     else:
         llamadas = sum(r.get("llamadas_llm") or 0 for r in filas)
         clases = clases_llamadas([{**r, "llamadas_llm_previas": 0} for r in filas])
         c = _consumo_de({"llamadas": llamadas, **clases,
                          "tokens_entrada": sum(r.get("tokens_entrada") or 0 for r in filas),
-                         "tokens_salida": sum(r.get("tokens_salida") or 0 for r in filas)}, modelo_bot(corrida))
+                         "tokens_salida": sum(r.get("tokens_salida") or 0 for r in filas),
+                         "por_modelo": _juntar_modelos([_modelos_de_fila(r, modelo_bot(corrida), previos=False)
+                                                        for r in filas])}, modelo_bot(corrida))
     return _motivos(c, _perdidas_bot(corrida))
 
 
@@ -1672,7 +1703,8 @@ def consumo_por_pregunta(rep: Repeticion) -> tuple[dict[str, dict[str, dict[str,
                 datos = {"llamadas": int(f.get("llamadas_llm") or 0) + int(f.get("llamadas_llm_previas") or 0),
                          **clases_llamadas([f]),
                          "tokens_entrada": int(f.get("tokens_entrada") or 0) + int(f.get("tokens_entrada_previos") or 0),
-                         "tokens_salida": int(f.get("tokens_salida") or 0) + int(f.get("tokens_salida_previos") or 0)}
+                         "tokens_salida": int(f.get("tokens_salida") or 0) + int(f.get("tokens_salida_previos") or 0),
+                         "por_modelo": _modelos_de_fila(f, modelo)}
                 perdido = bool(f.get("consumo_perdido"))
             else:
                 datos = {"llamadas": int(f.get("llamadas") or 0), "tokens_entrada": int(f.get("tokens_entrada") or 0),

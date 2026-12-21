@@ -57,6 +57,7 @@ from evaluacion.esquema import (
     ARCHIVO_AVANCE, ARCHIVO_CONSUMO_BOT, ARCHIVO_CORRIDA, ARCHIVO_PREGUNTAS_CSV, ARCHIVO_RESUMEN_CSV,
     COBRO_DESCONOCIDO, COBRO_RECHAZADA, ESQUEMA, LibroConsumo, ResultadoPregunta, cobro_de_llamada, csv_preguntas,
     csv_resumen, entorno_git, escribir_atomico, leer_avance, leer_libro, mensaje_error_so, motivo_error_so,
+    tokens_por_modelo,
 )
 from evaluacion.guardias import (
     DirectorioSesionSimulada, GuardiaBaseDatos, GuardiaHttp, Redactor, es_confirmacion, token_centinela,
@@ -475,6 +476,7 @@ def _consumo_previo(r: ResultadoPregunta, llamadas) -> None:
     r.llamadas_llm_previas = len(llamadas)
     r.tokens_entrada_previos = sum(l.tokens_entrada for l in llamadas)
     r.tokens_salida_previos = sum(l.tokens_salida for l in llamadas)
+    r.por_modelo_previos = tokens_por_modelo([asdict(l) for l in llamadas])
     clases = [cobro_de_llamada(asdict(l)) for l in llamadas]
     r.llamadas_rechazadas_previas = clases.count(COBRO_RECHAZADA)
     r.llamadas_consumo_desconocido_previas = clases.count(COBRO_DESCONOCIDO)
