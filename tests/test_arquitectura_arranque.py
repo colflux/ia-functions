@@ -1,0 +1,269 @@
+"""La variable ARQUITECTURA, el modelo de cada agente y la validación al arrancar.
+
+Con dobles: proveedores falsos en PROVEEDORES_LLM, repositorios en memoria y una carpeta de
+arquitecturas temporal. Sin red, sin Postgres y sin proveedores reales.
+"""
+
+from __future__ import annotations
+
+import logging
+import shutil
+from functools import lru_cache, partial
+from unittest.mock import MagicMock
+
+import pytest
+
+pytest.importorskip("psycopg")
+pytest.importorskip("fastapi")
+pytest.importorskip("pydantic_settings")
+
+from app import main  # noqa: E402
+from app.adapters.arquitectura import cargador  # noqa: E402
+from app.bootstrap import container as c  # noqa: E402
+from app.config import Settings, settings  # noqa: E402
+from app.domain.models import Consumo, ModelReply  # noqa: E402
+from app.domain.services.piezas.turno import ElegirRuta  # noqa: E402
+from app.domain.services.tool_registry import ToolRegistry  # noqa: E402
+
+# Con aspecto de llave, para comprobar que no aparece en ningún lado. No son reales.
+LLAVES = {"cerebras_api_key": "csk-" + "falsa1234" * 3, "groq_api_key": "gsk_" + "falsa5678" * 3,
+          "gemini_api_key": "AIza" + "Falsa9012" * 3}
+_CACHES = ("_cargar", "get_llm_perfil", "get_llm_provider", "get_orchestrator")
+
+DOS_PERFILES = """\
+modelos:
+  principal: { proveedor: cerebras, modelo: modelo-a, respaldo: [groq] }
+  liviano:   { proveedor: gemini, modelo: modelo-b }
+"""
+
+
+@pytest.fixture(autouse=True)
+def entorno(monkeypatch):
+    for campo, valor in {**LLAVES, "anthropic_api_key": "", "arquitectura": "actual", "llm_provider": "groq",
+                         "llm_respaldo": "", "consumo_registro": True, "mcp_servers": ""}.items():
+        monkeypatch.setattr(settings, campo, valor)
+
+    def limpiar():
+        for nombre in _CACHES:
+            funcion = getattr(c, nombre)
+            if hasattr(funcion, "cache_clear"):
+                funcion.cache_clear()
+
+    limpiar()
+    yield
+    limpiar()
+
+
+@pytest.fixture
+def llamadas(monkeypatch):
+    """Sustituye los proveedores por dobles que anotan (proveedor, modelo)."""
+    anotadas: list[tuple[str, str]] = []
+
+    class Falso:
+        def __init__(self, nombre, modelo=None):
+            self.nombre, self.modelo = nombre, modelo or f"{nombre}-del-env"
+
+        def converse(self, messages, tools, system=None):
+            anotadas.append((self.nombre, self.modelo))
+            return ModelReply(text="listo", consumo=Consumo(self.nombre, self.modelo, 10, 2, 0.1, 0.0, False))
+
+    monkeypatch.setattr(c, "PROVEEDORES_LLM", {n: partial(Falso, n) for n in c.PROVEEDORES_LLM})
+    return anotadas
+
+
+@pytest.fixture
+def consumo(monkeypatch):
+    repo = MagicMock()
+    monkeypatch.setattr(c, "get_consumo_repository", lambda: repo)
+    return repo
+
+
+@pytest.fixture
+def carpeta(tmp_path, monkeypatch):
+    """Una copia de app/arquitecturas donde escribir variantes de actual.yaml."""
+    destino = tmp_path / "arquitecturas"
+    shutil.copytree(cargador.CARPETA, destino, ignore=shutil.ignore_patterns("__pycache__", "*.py"))
+    monkeypatch.setattr(c, "CARPETA", destino)
+    monkeypatch.setattr(c, "cargar_arquitectura", lambda nombre: cargador.cargar_arquitectura(nombre, destino))
+    monkeypatch.setattr(c, "arquitecturas_disponibles", lambda: cargador.arquitecturas_disponibles(destino))
+    return destino
+
+
+def variante(carpeta, nombre, *cambios, modelos=""):
+    texto = (carpeta / "actual.yaml").read_text(encoding="utf-8").replace("nombre: actual", f"nombre: {nombre}")
+    for antes, despues in cambios:
+        assert antes in texto
+        texto = texto.replace(antes, despues)
+    (carpeta / f"{nombre}.yaml").write_text(texto + modelos, encoding="utf-8")
+
+
+def dos_agentes(carpeta):
+    variante(carpeta, "dos",
+             ("    agente: general\n", "    rutas:\n      datos: { agente: general }\n"
+                                       "      por_defecto: { agente: proyecto }\n"),
+             ("  general:\n    modelo: env_texto", "  proyecto: { modelo: liviano, prompt: [general], max_vueltas: 3 }\n"
+                                                 "  general:\n    modelo: principal"),
+             modelos=DOS_PERFILES)
+
+
+@pytest.fixture
+def sin_base(monkeypatch):
+    base = MagicMock()
+    monkeypatch.setattr(main, "init_schema", base.init_schema)
+    monkeypatch.setattr(main, "get_rag_service", base.get_rag_service)
+    base.get_rag_service.return_value.reindexar_pendientes.return_value = 0
+    return base
+
+
+def test_sin_variable_es_actual(monkeypatch):
+    monkeypatch.delenv("ARQUITECTURA", raising=False)
+    assert Settings(_env_file=None).arquitectura == "actual"
+    monkeypatch.setattr(settings, "arquitectura", "")
+    assert c.get_arquitectura().nombre == "actual"
+
+
+def test_arranque_de_actual_sin_llaves_ni_llamadas(monkeypatch, llamadas, sin_base, caplog):
+    for campo in (*LLAVES, "anthropic_api_key"):
+        monkeypatch.setattr(settings, campo, "")
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        main.on_startup()
+    assert llamadas == [] and sin_base.init_schema.called
+    assert f"sha256={c.huella_arquitectura(c.get_arquitectura())}" in caplog.text
+    assert f"agente general | modelo env_texto: groq/{settings.groq_model}" in caplog.text
+    assert f"agente imagenes | modelo env_imagenes: gemini/{settings.image_model}" in caplog.text
+
+
+@pytest.mark.parametrize("nombre, cambio, esperado", [
+    ("no-existe", None, "no existe"),
+    ("rota", ("max_vueltas: 7", "max_vueltas: 70"), "agentes.general.max_vueltas"),
+])
+def test_arranque_invalido_no_toca_la_base(monkeypatch, carpeta, sin_base, nombre, cambio, esperado):
+    if cambio:
+        variante(carpeta, nombre, cambio)
+    monkeypatch.setattr(settings, "arquitectura", nombre)
+    with pytest.raises(RuntimeError) as error:
+        main.on_startup()
+    mensaje = str(error.value)
+    assert f"arquitecturas/{nombre}.yaml" in mensaje and esperado in mensaje
+    assert "arquitecturas disponibles: actual" in mensaje
+    assert sin_base.mock_calls == []
+
+
+def test_cada_agente_usa_su_perfil_y_anota_su_consumo(monkeypatch, carpeta, llamadas, consumo):
+    dos_agentes(carpeta)
+    repo_chat = MagicMock()
+    repo_chat.recent_messages.return_value = []
+    monkeypatch.setattr(c, "get_conversation_repository", lambda: repo_chat)
+    monkeypatch.setattr(c, "get_embedding_provider", MagicMock())
+    monkeypatch.setattr(c, "PgVectorStore", MagicMock())
+    monkeypatch.setattr(c, "get_descargas", MagicMock())
+    orquestador = c.armar_orquestador(ToolRegistry([]), arquitectura="dos")
+    orquestador._pasos = ()
+
+    orquestador.respond("cuéntame del proyecto", "u")
+    paso = MagicMock()
+    paso.decidir.return_value = ElegirRuta("datos")
+    orquestador._pasos = (paso,)
+    # diccionario_previo consulta una herramienta que este registro vacío no tiene.
+    orquestador.respond("cuéntame de los datos", "u")
+
+    assert llamadas == [("gemini", "modelo-b"), ("cerebras", "modelo-a")]
+    filas = [a.args[0] for a in consumo.registrar.call_args_list]
+    assert [(f.componente, f.modelo) for f in filas] == [("agente:proyecto", "modelo-b"),
+                                                         ("orquestador", "modelo-a")]
+
+
+def test_componentes_de_actual(llamadas, consumo):
+    definicion = c.get_arquitectura()
+    assert {n: c.llm_de_agente(definicion, n).componente for n, a in definicion.agentes.items() if a.prompt} == {
+        "general": "orquestador", "revisor_descripcion": "carga_documentos",
+        "revisor_documentos": "carga_documentos", "validador_datos": "validacion_datos",
+        "filtro_descripciones": "filtro_descripciones"}
+
+
+def test_la_evaluacion_puede_sustituir_los_perfiles(monkeypatch, carpeta, consumo):
+    dos_agentes(carpeta)
+    medidor = MagicMock()
+    monkeypatch.setattr(c, "get_llm_perfil", lambda perfil: medidor)
+    c.llm_de_agente(c.get_arquitectura("dos"), "proyecto").converse([], [])
+    medidor.converse.assert_called_once()
+
+
+def test_falta_la_llave_principal(monkeypatch, carpeta, llamadas, sin_base):
+    dos_agentes(carpeta)
+    monkeypatch.setattr(settings, "arquitectura", "dos")
+    monkeypatch.setattr(settings, "gemini_api_key", "  ")
+    with pytest.raises(RuntimeError) as error:
+        main.on_startup()
+    assert "GEMINI_API_KEY" in str(error.value) and "arquitecturas/dos.yaml" in str(error.value)
+    assert not any(llave in str(error.value) for llave in LLAVES.values())
+    assert sin_base.mock_calls == [] and llamadas == []
+
+
+def test_falta_la_llave_de_un_respaldo(monkeypatch, carpeta, llamadas, sin_base, caplog):
+    dos_agentes(carpeta)
+    monkeypatch.setattr(settings, "arquitectura", "dos")
+    monkeypatch.setattr(settings, "groq_api_key", "")
+    with caplog.at_level(logging.INFO, logger="uvicorn.error"):
+        main.on_startup()
+    assert "se omite el respaldo groq: falta GROQ_API_KEY" in caplog.text
+    perfil = c.get_arquitectura().modelos["principal"]
+    assert len(c.get_llm_perfil(perfil)._proveedores) == 1
+    assert llamadas == []
+
+
+def test_ninguna_llave_en_el_log(monkeypatch, carpeta, llamadas, sin_base, caplog):
+    dos_agentes(carpeta)
+    monkeypatch.setattr(settings, "arquitectura", "dos")
+    monkeypatch.setattr(settings, "image_model", LLAVES["gemini_api_key"])  # una llave mal puesta
+    with caplog.at_level(logging.DEBUG):
+        main.on_startup()
+    assert "agente proyecto | modelo liviano: gemini/modelo-b" in caplog.text
+    assert not any(llave in caplog.text for llave in LLAVES.values())
+
+
+def test_servidor_mcp_caido(monkeypatch, sin_base, caplog):
+    def caido(url):
+        raise ConnectionError(f"no se pudo conectar a {url}")
+
+    monkeypatch.setattr(c, "McpToolProvider", caido)
+    monkeypatch.setattr(settings, "mcp_servers", "datos=http://127.0.0.1:1/mcp")
+    with caplog.at_level(logging.WARNING, logger="uvicorn.error"):
+        main.on_startup()
+        c.avisar_mcp_caidos().join(10)
+    assert "MCP el servidor «datos» no responde (ConnectionError)" in caplog.text
+    assert sin_base.init_schema.called
+
+
+def test_la_huella_cambia_con_el_yaml_y_con_cada_fragmento(carpeta):
+    definicion = c.get_arquitectura("actual")
+    vistas = {c.huella_arquitectura(definicion)}
+    fragmentos = sorted((carpeta / "prompts").glob("*.txt"))
+    for archivo in (carpeta / "actual.yaml", *fragmentos):
+        archivo.write_text(archivo.read_text(encoding="utf-8") + "\n# cambio\n", encoding="utf-8")
+        vistas.add(c.huella_arquitectura(definicion))
+    assert len(vistas) == 2 + len(fragmentos)
+
+
+def test_arranque_por_el_ciclo_de_la_aplicacion(monkeypatch, sin_base, caplog):
+    """Como lo hace uvicorn: el arranque corre dentro de un bucle de eventos."""
+    from fastapi.testclient import TestClient
+
+    async def responde(self):
+        return []
+
+    monkeypatch.setattr(c.McpToolProvider, "_fetch_tools", responde)
+    monkeypatch.setattr(settings, "mcp_servers", "datos=http://127.0.0.1:1/mcp")
+    avisar, hilos = c.avisar_mcp_caidos, []
+    monkeypatch.setattr(main, "avisar_mcp_caidos", lambda: hilos.append(avisar()))
+    with caplog.at_level(logging.WARNING, logger="uvicorn.error"):
+        with TestClient(main.app):
+            hilos[0].join(10)
+    assert "no responde" not in caplog.text and sin_base.init_schema.called
+
+    sin_base.reset_mock()
+    monkeypatch.setattr(settings, "arquitectura", "no-existe")
+    with pytest.raises(RuntimeError, match="no-existe.yaml"):
+        with TestClient(main.app):
+            pass
+    assert sin_base.mock_calls == []

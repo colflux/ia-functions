@@ -30,9 +30,34 @@ catálogo cerrado** que vive en el código; no trae condiciones, fórmulas ni c�
 | `app/domain/services/agent_orchestrator.py` | El motor de la entrada `texto` |
 | `app/domain/services/piezas/` | Una pieza por archivo, y `CONSTRUCTORES`, que las arma por su nombre |
 
-El motor ya ejecuta la entrada `texto`. La variable que elige la arquitectura y las demás entradas
-se conectan en las tareas siguientes: mientras tanto el servicio arma el chat sin definición, que es
-el bot de hoy, y archivos, imágenes y grupos siguen usando sus constantes.
+El motor ya ejecuta la entrada `texto` con la arquitectura que elige `ARQUITECTURA`. Las demás
+entradas se conectan en las tareas siguientes: mientras tanto archivos, imágenes y grupos siguen
+usando sus constantes y el modelo del `.env`.
+
+## Elección y arranque
+
+`ARQUITECTURA` (`.env`) dice qué archivo se usa; sin ella o vacía, `actual`. Al arrancar,
+`container.verificar_arquitectura()` hace esto antes de tocar la base de datos:
+
+1. Carga y valida el archivo completo, con todas sus entradas.
+2. Comprueba las llaves de los perfiles que usa algún agente. Solo mira que la variable no esté
+   vacía: no llama a ningún proveedor. Si falta la del principal, el servicio no arranca y el
+   mensaje nombra la variable; si falta la de un respaldo, avisa y lo omite.
+3. Deja en el log la arquitectura activa, su huella sha256 (el YAML y los fragmentos de prompt que
+   usa) y el proveedor y modelo de cada agente.
+
+Si algo falla en 1 o 2, el mensaje trae el archivo, el error y las arquitecturas disponibles.
+`env_texto` y `env_imagenes` no tienen comprobaciones nuevas: sin `GEMINI_API_KEY` el servicio
+arranca y las imágenes no están disponibles.
+
+Un servidor MCP caído no impide arrancar: se avisa en el log (se prueba en un hilo aparte) y el
+chat sigue sin sus herramientas.
+
+La evaluación puede pedir otra arquitectura con `armar_orquestador(arquitectura=...)`.
+
+**Llaves.** Salen solo de las variables que ya existen, una por proveedor; no hay llaves por
+agente. Se recomienda usar llaves distintas en producción y en evaluación, para que una corrida
+no agote la cuota del bot y el gasto de cada una se vea por separado.
 
 ## Formato
 
@@ -136,6 +161,16 @@ ahorro; desde la segunda van todas las disponibles:
 
 Un agente que recibe imágenes solo acepta `env_imagenes` o un perfil de `gemini` sin respaldo,
 porque el código de imágenes solo habla con Gemini. Un agente de texto no acepta `env_imagenes`.
+
+`container.get_llm_perfil(perfil)` es el único lugar que arma el proveedor de un perfil (uno por
+perfil, compartido por sus agentes); la evaluación lo sustituye por su medidor, como a
+`get_llm_provider`.
+
+**Consumo.** Cada agente de texto registra sus llamadas con su propio componente
+(`container.llm_de_agente`): `general` → `orquestador`; `revisor_descripcion` y
+`revisor_documentos` → `carga_documentos`; `validador_datos` → `validacion_datos`;
+`filtro_descripciones` → `filtro_descripciones`; cualquier otro, `agente:<nombre>`. Los primeros son
+los de antes, para no cortar la serie. La tabla no cambia.
 
 **Las llaves nunca van en el YAML**: el repositorio es público. No hay clave donde ponerlas y todo
 valor con aspecto de llave se rechaza, también en comentarios y fragmentos, sin mostrarlo en el
@@ -308,7 +343,7 @@ Los nombres de claves son los acordados, sin cambios. Lo que el formato no decí
 
 ```bash
 python -m pytest tests/test_arquitectura_definicion.py tests/test_motor_arquitectura.py \
-  tests/test_orquestador_caracterizacion.py
+  tests/test_orquestador_caracterizacion.py tests/test_arquitectura_arranque.py
 ```
 
 Sin red, base de datos ni modelos. `test_motor_arquitectura.py` repite los escenarios de la

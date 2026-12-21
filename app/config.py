@@ -2,6 +2,8 @@ from pydantic_settings import BaseSettings
 
 
 class Settings(BaseSettings):
+    # Arquitectura del asistente: app/arquitecturas/<nombre>.yaml. Vacío = actual.
+    arquitectura: str = "actual"
     llm_provider: str = "groq"  # groq | cerebras | gemini | ollama | anthropic
     # Proveedores de respaldo, en orden y separados por comas (por ejemplo
     # "groq,gemini"): si el principal no puede atender una llamada, se pasa al
