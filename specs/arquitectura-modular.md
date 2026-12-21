@@ -32,10 +32,12 @@ catálogo cerrado** que vive en el código; no trae condiciones, fórmulas ni c�
 | `app/domain/services/carga_documentos.py` | Las entradas `descripcion_de_archivo` y `documento` |
 | `app/domain/services/validacion_datos.py` | La pieza `validar_datos` |
 | `app/domain/services/filtro_descripciones.py` | La entrada `texto_de_grupo` |
+| `app/domain/services/piezas/revisar_imagen.py` y `relacionar_imagen.py` | La entrada `imagen` y sus piezas de `despues` |
+| `app/domain/services/piezas/fotos_de_grupo.py` | La entrada `foto_de_grupo` y la pieza `detallar_foto` |
+| `app/domain/ports/image_model.py` | `ImageModel`: enviar una imagen y una instrucción a un modelo |
+| `app/adapters/vision/gemini_imagenes.py` | La única pieza que le envía imágenes a Gemini |
 
-Las entradas `texto`, `descripcion_de_archivo`, `documento` y `texto_de_grupo` ya usan la
-arquitectura que elige `ARQUITECTURA`. Las de imágenes (`imagen` y `foto_de_grupo`) se conectan en
-la tarea siguiente: mientras tanto siguen con sus constantes y el modelo del `.env`.
+Las seis entradas usan la arquitectura que elige `ARQUITECTURA`.
 
 ## Elección y arranque
 
@@ -50,8 +52,9 @@ la tarea siguiente: mientras tanto siguen con sus constantes y el modelo del `.e
    usa) y el proveedor y modelo de cada agente.
 
 Si algo falla en 1 o 2, el mensaje trae el archivo, el error y las arquitecturas disponibles.
-`env_texto` y `env_imagenes` no tienen comprobaciones nuevas: sin `GEMINI_API_KEY` el servicio
-arranca y las imágenes no están disponibles.
+`env_texto` y `env_imagenes` no tienen comprobaciones nuevas: con `env_imagenes` y sin
+`GEMINI_API_KEY` el servicio arranca y las imágenes no están disponibles. Si el agente de imágenes
+usa un perfil, la llave es obligatoria, como en los demás perfiles.
 
 Un servidor MCP caído no impide arrancar: se avisa en el log (se prueba en un hilo aparte) y el
 chat sigue sin sus herramientas.
@@ -165,15 +168,15 @@ ahorro; desde la segunda van todas las disponibles:
 Un agente que recibe imágenes solo acepta `env_imagenes` o un perfil de `gemini` sin respaldo,
 porque el código de imágenes solo habla con Gemini. Un agente de texto no acepta `env_imagenes`.
 
-`container.get_llm_perfil(perfil)` es el único lugar que arma el proveedor de un perfil (uno por
-perfil, compartido por sus agentes); la evaluación lo sustituye por su medidor, como a
-`get_llm_provider`.
+`container.get_llm_perfil(perfil)` es el único lugar que arma el proveedor de un perfil de texto (uno
+por perfil, compartido por sus agentes); la evaluación lo sustituye por su medidor, como a
+`get_llm_provider`. El modelo de un agente de imágenes lo arma `container.imagenes_de_agente`.
 
-**Consumo.** Cada agente de texto registra sus llamadas con su propio componente
-(`container.llm_de_agente`): `general` → `orquestador`; `revisor_descripcion` y
+**Consumo.** Cada agente registra sus llamadas con su propio componente (`container.llm_de_agente` e
+`imagenes_de_agente`): `general` → `orquestador`; `revisor_descripcion` y
 `revisor_documentos` → `carga_documentos`; `validador_datos` → `validacion_datos`;
-`filtro_descripciones` → `filtro_descripciones`; cualquier otro, `agente:<nombre>`. Los primeros son
-los de antes, para no cortar la serie. La tabla no cambia.
+`filtro_descripciones` → `filtro_descripciones`; `imagenes` → `imagenes`; cualquier otro,
+`agente:<nombre>`. Los de texto son los de antes, para no cortar la serie. La tabla no cambia.
 
 **Las llaves nunca van en el YAML**: el repositorio es público. No hay clave donde ponerlas y todo
 valor con aspecto de llave se rechaza, también en comentarios y fragmentos, sin mostrarlo en el
@@ -216,7 +219,8 @@ son todos obligatorios. Una pieza sin parámetros se escribe solo con su nombre.
 
 **Agregar una pieza** de `texto` es escribirla en `app/domain/services/piezas/`, sumarla a
 `CONSTRUCTORES` y declararla en `PIEZAS` de `catalogo.py`. Una prueba avisa si las dos listas se
-separan. Las piezas de las demás entradas las conecta `container.py`.
+separan. Las de `imagen.despues` se escriben en `relacionar_imagen.py` y se suman a
+`CONSTRUCTORES_IMAGEN`. Las demás (`validar_datos` y `detallar_foto`) las conecta `container.py`.
 **Agregar una herramienta** es sumarla a `HERRAMIENTAS`. Esa lista está en el código y no se lee de
 los servidores MCP porque uno puede estar caído al arrancar y el chat debe seguir con las demás.
 Una prueba avisa si la lista y el código se separan.
@@ -292,6 +296,30 @@ Excel o CSV de más de 300.000 caracteres se guarda con su revisión automática
 El proveedor es obligatorio; prompts y límites son opcionales y, sin ellos, valen los de hoy. Los
 textos salen de `app/arquitecturas` como constantes, igual que `PROMPT_GENERAL`, y una prueba exige
 que estos valores sean los de `actual.yaml`.
+
+## Imágenes
+
+Un solo agente mira las fotos de la web y de los grupos. `ImageModel.preguntar(imagen, tipo,
+instrucción)` hace una llamada y nada más: no sabe quién pregunta ni recuerda la foto anterior.
+Qué se pregunta y cómo se lee la respuesta es de cada parte, que recibe el modelo y su instrucción:
+
+| Entrada o pieza | Clase | La arma |
+|---|---|---|
+| `imagen` | `RevisarImagen` | `get_carga_documentos()` |
+| `relacionar_diccionario`, `relacionar_mediciones` | `RelacionarDiccionario`, `RelacionarMediciones` | `get_carga_documentos()`, en el orden del YAML |
+| `foto_de_grupo` | `ObservarFoto` | `get_observador_fotos()` |
+| `detallar_foto` | `DetallarFoto` | `get_detallador_fotos()` |
+
+- **Cambiar el modelo** de las tres instrucciones es cambiar `modelo` en el agente `imagenes`. Para
+  que la web y los grupos usen modelos distintos se definen dos agentes.
+- **`detallar_foto`** corre después de responder y también completa las fotos pendientes. Guarda en
+  `ia_detalle_modelo` el modelo que hizo la descripción. Sin ese paso no se detalla ninguna foto y
+  `POST /grupos/fotos/detallar` responde `ia_disponible: false`.
+- **Sin piezas en `despues`**, la foto se guarda sin el bloque «Relación con lo que ya hay en COLFLUX».
+- **Si Gemini falla**, la web avisa y no guarda; en los grupos la foto se guarda sin observación.
+- **Log.** Del error de Gemini quedan el código HTTP y su estado (`RESOURCE_EXHAUSTED`), nunca su
+  mensaje, que puede repetir la llave o la imagen. Con el log en DEBUG se omite la petición que
+  escribe la librería de OpenAI, porque lleva la foto completa.
 
 ## Qué queda fuera del YAML y por qué
 
@@ -369,7 +397,8 @@ Los nombres de claves son los acordados, sin cambios. Lo que el formato no decí
 ```bash
 python -m pytest tests/test_arquitectura_definicion.py tests/test_motor_arquitectura.py \
   tests/test_orquestador_caracterizacion.py tests/test_arquitectura_arranque.py \
-  tests/test_archivos_y_grupos_caracterizacion.py tests/test_arquitectura_archivos.py
+  tests/test_archivos_y_grupos_caracterizacion.py tests/test_arquitectura_archivos.py \
+  tests/test_arquitectura_imagenes.py
 ```
 
 Sin red, base de datos ni modelos. `test_motor_arquitectura.py` repite los escenarios de la
@@ -379,6 +408,8 @@ rutas, modelos por agente, herramientas no disponibles, «confirmo» y preguntas
 `test_archivos_y_grupos_caracterizacion.py` fija el comportamiento de archivos y grupos con
 `actual.yaml`. `test_arquitectura_archivos.py` activa otra arquitectura y comprueba, por las rutas
 HTTP, que cada agente usa su modelo, su prompt y su límite, y que lo fijo en el código no cambia.
+`test_arquitectura_imagenes.py` hace lo mismo con las fotos: modelo por agente, consumo, piezas de
+`despues`, y que ni la imagen ni la llave queden en el log.
 
 `test_arquitectura_definicion.py` comprueba que los ocho prompts son idénticos byte a byte a las
 constantes del código y que los valores de `actual.yaml` son los de hoy; hay un caso por cada

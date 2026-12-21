@@ -33,6 +33,7 @@ import re
 import time
 import unicodedata
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -42,14 +43,14 @@ from app.arquitecturas import PROMPT_REVISAR_DESCRIPCION, PROMPT_REVISAR_DOCUMEN
 from app.domain.models import Message
 from app.domain.ports.data_model import DataModelCatalog
 from app.domain.ports.file_storage import FileStorage
-from app.domain.ports.image_reviewer import ImageReviewer
 from app.domain.ports.llm_provider import LLMProvider
-from app.domain.ports.tool_provider import ToolProvider
 from app.domain.ports.user_directory import UserDirectory
 from app.domain.services.extraccion_texto import FormatoNoSoportado, extraer_texto
 from app.domain.services.gps_foto import coordenadas_de_foto
 from app.domain.services.lugar import Lugar, LugarInvalido, interpretar, sitio_mas_cercano
 from app.domain.services.perfil_datos import Perfil, es_tabular, perfilar
+from app.domain.services.piezas.relacionar_imagen import PasoImagen
+from app.domain.services.piezas.revisar_imagen import RevisarImagen
 from app.domain.services.rag_service import RagService
 from app.domain.services.validacion_datos import (
     ETIQUETAS_CATEGORIA, Requisito, ResultadoValidacion, ValidacionFallida, ValidadorDatos,
@@ -70,8 +71,6 @@ PREFIJO_INFO = "documentos/_info/"   # descripción y datos aportados de cada ar
 SEGUNDOS_ENLACE = 3600
 MIN_CARACTERES_DESCRIPCION = 15
 SEGUNDOS_CACHE_SITIOS = 600
-PARECIDO_DICCIONARIO_IMAGEN = 0.86  # mismo criterio que la consulta anticipada del chat
-MAX_TERMINOS_IMAGEN = 2
 REINTENTAR = ("Elige otro archivo con 📎, escribe «describir» para contarme de nuevo qué vas a subir, "
               "o «cancelar».")
 
@@ -129,10 +128,10 @@ class CargaDocumentos:
         llm: LLMProvider,
         rag: RagService,
         validador: ValidadorDatos,
-        revisor_imagenes: ImageReviewer | None,
+        revisor_imagenes: RevisarImagen | None,
         max_bytes: int,
         modelo: DataModelCatalog | None = None,
-        herramientas: ToolProvider | None = None,
+        relaciones: Sequence[PasoImagen] = (),
         llm_descripcion: LLMProvider | None = None,
         prompt_descripcion: str = PROMPT_REVISAR_DESCRIPCION,
         prompt_documento: str = PROMPT_REVISAR_DOCUMENTO,
@@ -140,7 +139,8 @@ class CargaDocumentos:
     ):
         """`llm` revisa el documento; `llm_descripcion`, lo que la persona dice que va a subir
         (None: el mismo). Los prompts y `muestra_documento`, los caracteres que lee el modelo,
-        los pone la arquitectura; sin ellos son los de hoy."""
+        los pone la arquitectura; sin ellos son los de hoy. `revisor_imagenes` None: no se reciben
+        imágenes. `relaciones` son las piezas que relacionan una foto aceptada con COLFLUX."""
         self._usuarios = usuarios
         self._almacen = almacen
         self._llm = llm
@@ -153,7 +153,7 @@ class CargaDocumentos:
         self._revisor_imagenes = revisor_imagenes
         self.max_bytes = max_bytes
         self._modelo = modelo
-        self._herramientas = herramientas
+        self._relaciones = tuple(relaciones)
         self._sitios_cache: tuple[float, list[dict[str, Any]]] | None = None
 
     def verificar_permiso(self, autorizacion: str | None) -> dict[str, Any]:
@@ -466,41 +466,9 @@ class CargaDocumentos:
         return veredicto, texto, observaciones
 
     def _relacionar_imagen(self, observaciones: list[str], punto: tuple[float, float] | None) -> str:
-        """Lo que la imagen permite relacionar con COLFLUX, sin afirmar nada que la
-        foto no pruebe: los términos del diccionario que describen lo que se ve,
-        y las mediciones que ya existen cerca del lugar."""
-        lineas: list[str] = []
-        vistos: set[str] = set()
-        for observacion in observaciones:
-            try:
-                encontrados = self._rag.retrieve(observacion, 1, PARECIDO_DICCIONARIO_IMAGEN, collection="dictionary")
-            except Exception:
-                logger.exception("CARGA no se pudo consultar el diccionario para %r", observacion)
-                continue
-            for f in encontrados:
-                termino = re.sub(r"^diccionario-\d+\s*", "", f.source)
-                if termino in vistos or len(vistos) >= MAX_TERMINOS_IMAGEN:
-                    continue
-                vistos.add(termino)
-                definicion = _campo(f.content, "Definición ecológica") or _campo(f.content, "Interpretación")
-                lineas.append(f"• Se ve «{observacion}». En el diccionario de campo, «{termino}»: {definicion}")
-        if punto and self._herramientas is not None:
-            partes, ambito = [], ""
-            for gas in ("CO2", "CH4"):
-                try:
-                    r = self._herramientas.call_tool("consultar_mediciones",
-                                                     {"gas": gas, "latitud": punto[0], "longitud": punto[1], "limite": 1})
-                except Exception:
-                    logger.exception("CARGA no se pudieron consultar mediciones de %s cerca de %s", gas, punto)
-                    continue
-                if r.get("total_mediciones"):
-                    partes.append(f"{gas}: {r['total_mediciones']} mediciones entre {r.get('desde')} y {r.get('hasta')}")
-                    ambito = ambito or r.get("ambito", "")
-                elif r.get("sin_datos") or r.get("ambito"):
-                    partes.append(f"{gas}: sin mediciones")
-                    ambito = ambito or r.get("ambito", "")
-            if partes:
-                lineas.append(f"• Mediciones que ya hay cerca de ese punto ({ambito or 'el punto indicado'}): " + "; ".join(partes) + ".")
+        """Lo que agregan las piezas de la arquitectura (relacionar_imagen.py), en su orden;
+        vacío si no hay piezas o ninguna encontró algo."""
+        lineas = [linea for pieza in self._relaciones for linea in pieza.relacionar(observaciones, punto)]
         if not lineas:
             return ""
         return ("Relación con lo que ya hay en COLFLUX:\n" + "\n".join(lineas)
@@ -556,12 +524,6 @@ def _ubicacion(lugar: Lugar, dispositivo: tuple[float, float, float | None] | No
         extra = f" (precisión ±{round(precision)} m)" if precision else ""
         lineas.append(f"Ubicación del dispositivo al subir el archivo: {lat:.6f}, {lon:.6f}{extra}")
     return lineas
-
-
-def _campo(contenido: str, nombre: str) -> str:
-    """Un campo de un término del diccionario: «Nombre: texto.» → texto."""
-    m = re.search(rf"{nombre}:\s*(.+?)(?:\.\s+[A-ZÁÉÍÓÚ][a-záéíóú ]+:|$)", contenido, re.DOTALL)
-    return (m.group(1).strip().rstrip(".") + ".") if m else ""
 
 
 def _info(descripcion: str, complementos: list[str], ubicacion: list[str] | None = None) -> str:

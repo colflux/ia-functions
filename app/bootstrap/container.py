@@ -18,7 +18,7 @@ from app.adapters.llm.failover import FailoverProvider
 from app.adapters.llm.gemini import GeminiProvider
 from app.adapters.llm.groq import GroqProvider
 from app.adapters.llm.ollama import OllamaProvider
-from app.adapters.llm.registro_consumo import LLMConConsumo
+from app.adapters.llm.registro_consumo import ImagenesConConsumo, LLMConConsumo
 from app.adapters.persistence.postgres_consumo_repo import PostgresConsumoRepository
 from app.adapters.persistence.postgres_conversation_repo import PostgresConversationRepository
 from app.adapters.storage.lightsail_bucket import LightsailBucket
@@ -30,11 +30,12 @@ from app.adapters.tools.mcp_tool_provider import McpToolProvider
 from app.adapters.tools.rag_tool_provider import RagToolProvider
 from app.adapters.vectorstore.pgvector_store import PgVectorStore
 from app.adapters.web.descarga_publica import descargar
-from app.adapters.vision.gemini_vision import GeminiVision
+from app.adapters.vision.gemini_imagenes import GeminiImagenes
 from app.config import parsed_mcp_servers, settings
-from app.domain.arquitectura.catalogo import ENV_IMAGENES, ENV_TEXTO
+from app.domain.arquitectura.catalogo import ENV_IMAGENES, ENV_TEXTO, PROVEEDOR_IMAGENES
 from app.domain.arquitectura.definicion import Agente, Arquitectura, ErrorArquitectura, PerfilModelo
 from app.domain.arquitectura.llaves import OCULTO, parece_llave
+from app.domain.ports.image_model import ImageModel
 from app.domain.ports.llm_provider import LLMProvider
 from app.domain.services.agent_orchestrator import AgentOrchestrator
 from app.domain.services.carga_documentos import CargaDocumentos
@@ -42,6 +43,9 @@ from app.domain.services.consumo import AsignadorConversaciones
 from app.domain.services.depuracion import DepuradorArchivos
 from app.domain.services.descargas import Descargas
 from app.domain.services.filtro_descripciones import FiltroDescripciones
+from app.domain.services.piezas.fotos_de_grupo import DetallarFoto, ObservarFoto
+from app.domain.services.piezas.relacionar_imagen import construir_relaciones
+from app.domain.services.piezas.revisar_imagen import RevisarImagen
 from app.domain.services.reglas_diccionario import ReglasDiccionario
 from app.domain.services.rag_service import RagService
 from app.domain.services.tool_registry import ToolRegistry
@@ -72,6 +76,7 @@ COMPONENTES = {
     "revisor_documentos": "carga_documentos",
     "validador_datos": "validacion_datos",
     "filtro_descripciones": "filtro_descripciones",
+    "imagenes": "imagenes",
 }
 
 logger = logging.getLogger("uvicorn.error")
@@ -108,14 +113,19 @@ def _falta_llave(proveedor: str) -> str | None:
     return campo.upper()
 
 
+def _exigir_llave(perfil: PerfilModelo) -> None:
+    falta = _falta_llave(perfil.proveedor)
+    if falta:
+        raise ValueError(f"Falta {falta} en el .env: la necesita el perfil «{perfil.nombre}»")
+
+
 @lru_cache
 def get_llm_perfil(perfil: PerfilModelo) -> LLMProvider:
     """El proveedor de un perfil de `modelos` y, detrás, sus respaldos (con el modelo que el
     .env define para cada uno). El respaldo sin llave se omite. Es el único lugar que arma
-    perfiles: la evaluación lo sustituye por su medidor, como get_llm_provider."""
-    falta = _falta_llave(perfil.proveedor)
-    if falta:
-        raise ValueError(f"Falta {falta} en el .env: la necesita el perfil «{perfil.nombre}»")
+    perfiles de texto (los de imágenes, imagenes_de_agente): la evaluación lo sustituye por su
+    medidor, como get_llm_provider."""
+    _exigir_llave(perfil)
     cadena = [PROVEEDORES_LLM[perfil.proveedor](perfil.modelo)]
     for nombre in perfil.respaldo:
         falta = _falta_llave(nombre)
@@ -139,11 +149,34 @@ def llm_para(componente: str, perfil: PerfilModelo | None = None) -> LLMProvider
     return LLMConConsumo(llm, componente, get_consumo_repository(), settings.consumo_origen)
 
 
+def _componente(agente: str) -> str:
+    return COMPONENTES.get(agente, f"agente:{agente}")
+
+
 def llm_de_agente(definicion: Arquitectura, nombre: str) -> LLMProvider:
     """El modelo de un agente de texto de la definición, con su consumo aparte."""
     modelo = definicion.agentes[nombre].modelo
     perfil = None if modelo == ENV_TEXTO else definicion.modelos[modelo]
-    return llm_para(COMPONENTES.get(nombre, f"agente:{nombre}"), perfil)
+    return llm_para(_componente(nombre), perfil)
+
+
+def imagenes_de_agente(definicion: Arquitectura, nombre: str) -> ImageModel | None:
+    """El modelo de un agente de imágenes de la definición, con su consumo aparte. Con
+    env_imagenes y sin GEMINI_API_KEY es None: las imágenes no están disponibles y lo demás
+    sigue. Con un perfil la llave es obligatoria, como en los de texto."""
+    modelo = definicion.agentes[nombre].modelo
+    if modelo == ENV_IMAGENES:
+        if _falta_llave(PROVEEDOR_IMAGENES):
+            return None
+        modelo = settings.image_model
+    else:
+        perfil = definicion.modelos[modelo]
+        _exigir_llave(perfil)
+        modelo = perfil.modelo
+    imagenes = GeminiImagenes(settings.gemini_api_key, modelo)
+    if not settings.consumo_registro:
+        return imagenes
+    return ImagenesConConsumo(imagenes, _componente(nombre), get_consumo_repository(), settings.consumo_origen)
 
 
 @lru_cache
@@ -353,15 +386,17 @@ def get_descargas() -> Descargas:
 @lru_cache
 def get_carga_documentos() -> CargaDocumentos:
     """La subida de archivos, con los agentes que la arquitectura activa pone en las entradas
-    `descripcion_de_archivo` y `documento`, y en su pieza `validar_datos`."""
+    `descripcion_de_archivo`, `documento` e `imagen`, y con las piezas de estas dos últimas."""
     definicion = get_arquitectura()
-    documento = definicion.entradas["documento"]
+    documento, imagen = definicion.entradas["documento"], definicion.entradas["imagen"]
+    instruccion_imagen = definicion.agentes[imagen.agente].instrucciones[imagen.instruccion]
     # Toda arquitectura válida trae esta pieza: es la que exige los datos obligatorios.
     validar_datos = next(p for p in documento.despues if p.nombre == "validar_datos")
     revisor_descripcion = definicion.agentes[definicion.entradas["descripcion_de_archivo"].agente]
     revisor_documento = definicion.agentes[documento.agente]
     validador = definicion.agentes[validar_datos.parametros["agente"]]
-    almacen = get_almacen()
+    almacen, rag = get_almacen(), get_rag_service()
+    modelo_imagenes = imagenes_de_agente(definicion, imagen.agente)
     return CargaDocumentos(
         usuarios=BackendUserDirectory(settings.backend_api_base_url),
         almacen=almacen,
@@ -370,16 +405,13 @@ def get_carga_documentos() -> CargaDocumentos:
         muestra_documento=revisor_documento.max_caracteres,
         llm_descripcion=llm_de_agente(definicion, revisor_descripcion.nombre),
         prompt_descripcion=revisor_descripcion.prompt,
-        rag=get_rag_service(),
+        rag=rag,
         validador=ValidadorDatos(llm_de_agente(definicion, validador.nombre),
                                  BackendDataModel(settings.backend_api_base_url),
                                  prompt=validador.prompt, max_lineas=validador.max_lineas),
         modelo=BackendDataModel(settings.backend_api_base_url),
-        herramientas=get_tool_registry(),
-        revisor_imagenes=(
-            GeminiVision(settings.gemini_api_key, settings.image_model)
-            if settings.gemini_api_key else None
-        ),
+        revisor_imagenes=RevisarImagen(modelo_imagenes, instruccion_imagen) if modelo_imagenes else None,
+        relaciones=construir_relaciones(imagen.despues, rag, get_tool_registry()),
         max_bytes=settings.max_upload_mb * 1024 * 1024,
     )
 
@@ -392,3 +424,29 @@ def get_filtro_descripciones() -> FiltroDescripciones:
     agente = definicion.agentes[definicion.entradas["texto_de_grupo"].agente]
     return FiltroDescripciones(llm_de_agente(definicion, agente.nombre), prompt=agente.prompt,
                                max_caracteres=agente.max_caracteres)
+
+
+@lru_cache
+def get_observador_fotos() -> ObservarFoto | None:
+    """Lo que la IA ve en una foto de un grupo, con el agente que la arquitectura activa pone en
+    `foto_de_grupo`. None: no hay llave de Gemini y las fotos se guardan sin observación."""
+    definicion = get_arquitectura()
+    entrada = definicion.entradas["foto_de_grupo"]
+    instruccion = definicion.agentes[entrada.agente].instrucciones[entrada.instruccion]
+    modelo = imagenes_de_agente(definicion, entrada.agente)
+    return ObservarFoto(modelo, instruccion) if modelo else None
+
+
+@lru_cache
+def get_detallador_fotos() -> DetallarFoto | None:
+    """La descripción detallada de una foto de un grupo, con el agente de la pieza
+    `detallar_foto`. None: la arquitectura activa no trae esa pieza o no hay llave de Gemini."""
+    definicion = get_arquitectura()
+    piezas = definicion.entradas["foto_de_grupo"].en_segundo_plano
+    pieza = next((p for p in piezas if p.nombre == "detallar_foto"), None)
+    if pieza is None:
+        return None
+    agente = pieza.parametros["agente"]
+    instruccion = definicion.agentes[agente].instrucciones[pieza.parametros["instruccion"]]
+    modelo = imagenes_de_agente(definicion, agente)
+    return DetallarFoto(modelo, instruccion) if modelo else None

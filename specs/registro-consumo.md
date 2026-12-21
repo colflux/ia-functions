@@ -16,13 +16,17 @@ quien usa el chat no ve el consumo.
 - **Servicio** (`app/domain/services/consumo.py`): `AsignadorConversaciones`, `en_conversacion`,
   `es_anonimo` y `revisar_consumo_diario`. El contexto de la petición (`ContextoConsumo`,
   contextvar `consumo_actual`) vive en `app/domain/services/contexto.py`.
-- **Decorador** (`app/adapters/llm/registro_consumo.py`): `LLMConConsumo` envuelve el `LLMProvider`.
+- **Decoradores** (`app/adapters/llm/registro_consumo.py`): `LLMConConsumo` envuelve el `LLMProvider`
+  e `ImagenesConConsumo`, el `ImageModel`. Comparten las mismas reglas.
 - **Repositorio** (`app/adapters/persistence/postgres_consumo_repo.py`): SQL directo con psycopg.
 - **Armado** (`app/bootstrap/container.py`): `llm_para(componente)` pone el decorador sobre
   `get_llm_provider()`. Usan su propio decorador `get_orchestrator` (orquestador),
   `get_carga_documentos` (carga_documentos y, en su validador, validacion_datos) y
   `get_filtro_descripciones` (filtro_descripciones), que antes se armaba en `app/api/grupos.py`.
-  La revisión de imágenes con Gemini visión no pasa por el registro.
+  Las llamadas con imágenes (revisar la foto que se sube en la web, observar la de un grupo y
+  describirla en detalle) también dejan su fila: `imagenes_de_agente` las registra con el componente
+  `imagenes`. Con otra arquitectura, un agente que no es de los de hoy usa `agente:<nombre>`
+  (ver `specs/arquitectura-modular.md`).
 - **Tabla** (`app/db/session.py::crear_consumo_llm`, dentro de `init_schema`): idempotente, con
   índices por `creado_en`, por `conversacion_id` y por `(usuario, creado_en)`.
 
@@ -52,6 +56,11 @@ quien usa el chat no ve el consumo.
   (estrictamente mayor) deja un WARNING con las conversaciones que más gastaron y sale con código 2.
   El costo solo suma filas con precio en `PRECIOS_LLM`; las demás se cuentan como «sin precio».
   Quién lo programa (cron, el bot, a mano) lo decide quien opera el servicio.
+- **Las imágenes suman en la alerta.** Antes Gemini visión no pasaba por el registro; desde que hay un
+  solo agente de imágenes, sus llamadas cuentan en el total del día. Al desplegarlo, el total sube
+  aunque el uso sea el mismo: conviene revisar los umbrales y agregar el modelo de `IMAGE_MODEL` a
+  `PRECIOS_LLM`, o sus filas quedarán «sin precio». Si Gemini no informa los tokens, la estimación
+  cuenta solo los textos, no la imagen, y la fila queda como `estimado`.
 - **Apagado y reversión.** `CONSUMO_REGISTRO=false` deja de registrar sin tocar código.
   `python -m app.scripts.revertir_consumo_llm --aplicar` hace `DROP TABLE IF EXISTS consumo_llm` y
   nada más; `init_schema` la recrea vacía al arrancar, así que para retirarla del todo primero se

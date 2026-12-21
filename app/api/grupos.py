@@ -17,10 +17,9 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, BackgroundTasks, File, Form, Header, HTTPException, Response, UploadFile
 from pydantic import BaseModel
 
-from functools import lru_cache
-
-from app.adapters.vision.gemini_observador import GeminiObservador
-from app.bootstrap.container import get_almacen, get_filtro_descripciones, get_observaciones_grupo
+from app.bootstrap.container import (
+    get_almacen, get_detallador_fotos, get_filtro_descripciones, get_observaciones_grupo, get_observador_fotos,
+)
 from app.config import settings
 from app.domain.services import preguntas_foto
 from app.domain.services.filtro_descripciones import sin_contenido
@@ -34,16 +33,11 @@ EXTENSIONES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "a
                "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/wav": "wav"}
 
 
-@lru_cache
-def _observador() -> GeminiObservador | None:
-    return GeminiObservador(settings.gemini_api_key, settings.image_model) if settings.gemini_api_key else None
-
-
 def observar_foto(contenido: bytes, tipo: str) -> tuple[bool, dict | None]:
     """(sirve para COLFLUX, lo que ve la IA). Una foto que no muestra un
     ecosistema, plantas, agua, suelo o trabajo de campo (una mascota, comida, un
     meme) no se guarda. Si no se puede revisar, se guarda sin observación."""
-    observador = _observador()
+    observador = get_observador_fotos()
     if observador is None:
         return True, None
     try:
@@ -83,8 +77,8 @@ _detallando = threading.Lock()
 def detallar_foto(id_: int, contenido: bytes | None = None, tipo: str | None = None) -> bool:
     """Guarda la descripción detallada que hace la IA de una foto ya guardada
     (hoja «Descripción IA» del Excel). Sin contenido, la lee del bucket."""
-    observador = _observador()
-    if observador is None:
+    detallador = get_detallador_fotos()
+    if detallador is None:
         return False
     servicio = get_observaciones_grupo()
     if contenido is None:
@@ -96,13 +90,14 @@ def detallar_foto(id_: int, contenido: bytes | None = None, tipo: str | None = N
         return False
     tipo = tipo if (tipo or "").startswith("image/") else "image/jpeg"
     try:
-        detalle = observador.detallar(contenido, tipo)
+        descrita = detallador.detallar(contenido, tipo)
     except Exception:
         logger.warning("GRUPO no se pudo describir en detalle la foto %s", id_, exc_info=True)
         return False
-    if not detalle:
+    if not descrita:
         return False
-    servicio.guardar_detalle(id_, detalle, settings.image_model)
+    detalle, modelo = descrita
+    servicio.guardar_detalle(id_, detalle, modelo)
     logger.info("GRUPO foto %s descrita en detalle (%d caracteres)", id_, sum(len(v) for v in detalle.values()))
     return True
 
@@ -560,10 +555,11 @@ def transcripcion(datos: Transcripcion, x_grupos_token: str | None = Header(defa
 @router.post("/fotos/detallar")
 def detallar_fotos(tareas: BackgroundTasks, x_grupos_token: str | None = Header(default=None)) -> dict:
     """Completa, en segundo plano, la descripción detallada de las fotos que no
-    la tienen. El bot lo pide al arrancar y una vez al día."""
+    la tienen. El bot lo pide al arrancar y una vez al día. No está disponible sin
+    llave de Gemini o si la arquitectura no trae el paso `detallar_foto`."""
     _verificar(x_grupos_token)
     pendientes = len(get_observaciones_grupo().fotos_sin_detalle(MAX_DETALLES))
-    disponible = _observador() is not None
+    disponible = get_detallador_fotos() is not None
     if pendientes and disponible:
         tareas.add_task(detallar_pendientes)
     return {"pendientes": pendientes, "ia_disponible": disponible}

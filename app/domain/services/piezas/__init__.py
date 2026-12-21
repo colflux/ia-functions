@@ -2,6 +2,8 @@
 
 Cada nombre es el del catálogo (app/domain/arquitectura/catalogo.py). Agregar una pieza es
 escribirla en su archivo, declararla allá y sumarla aquí a CONSTRUCTORES.
+
+Las de fotos están en revisar_imagen.py, relacionar_imagen.py y fotos_de_grupo.py, y las arma el container.
 """
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass

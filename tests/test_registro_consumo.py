@@ -21,7 +21,7 @@ pytest.importorskip("psycopg")
 pytest.importorskip("fastapi")
 pytest.importorskip("pydantic_settings")
 
-from app.adapters.llm.registro_consumo import LLMConConsumo  # noqa: E402
+from app.adapters.llm.registro_consumo import ImagenesConConsumo, LLMConConsumo  # noqa: E402
 # Las rutas se importan antes de sustituir nada en el container: así toman sus funciones reales.
 from app.api import grupos, routes  # noqa: E402,F401
 from app.bootstrap import container as c  # noqa: E402
@@ -175,7 +175,7 @@ def test_las_llamadas_de_los_cuatro_componentes_generan_fila_con_su_componente(c
         assert r.origen == "produccion" and r.costo_usd == pytest.approx(0.0012)
 
 
-def test_gemini_vision_queda_fuera_y_filtro_se_arma_en_el_container(contenedor):
+def test_gemini_vision_se_registra_y_filtro_se_arma_en_el_container(contenedor, monkeypatch):
     from app.api import grupos
     filtro = c.get_filtro_descripciones()
     assert isinstance(filtro._llm, LLMConConsumo) and filtro._llm.componente == "filtro_descripciones"
@@ -183,8 +183,11 @@ def test_gemini_vision_queda_fuera_y_filtro_se_arma_en_el_container(contenedor):
     fuente = (RAIZ / "app/api/grupos.py").read_text(encoding="utf-8")
     assert "FiltroDescripciones(" not in fuente and "get_llm_provider" not in fuente
     assert grupos.get_filtro_descripciones is c.get_filtro_descripciones
-    revisor = c.get_carga_documentos()._revisor_imagenes
-    assert revisor is None or not isinstance(revisor, LLMConConsumo)
+    assert c.get_carga_documentos()._revisor_imagenes is None  # sin llave no se reciben imágenes
+    monkeypatch.setattr(settings, "gemini_api_key", "clave-inventada")
+    c.get_carga_documentos.cache_clear()
+    modelo = c.get_carga_documentos()._revisor_imagenes._modelo
+    assert isinstance(modelo, ImagenesConConsumo) and modelo.componente == "imagenes"
 
 
 def test_sin_registro_el_container_entrega_el_proveedor_tal_cual(contenedor, monkeypatch):

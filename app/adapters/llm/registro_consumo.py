@@ -1,8 +1,9 @@
-"""Decorador del LLMProvider que deja una fila en el registro de consumo por cada
-llamada al modelo, con el componente que la hizo.
+"""Decoradores que dejan una fila en el registro de consumo por cada llamada al
+modelo, con el componente que la hizo: ``LLMConConsumo`` para los de texto y
+``ImagenesConConsumo`` para el de imágenes.
 
 Se arma en ``bootstrap/container.py``: una instancia por componente (orquestador,
-carga_documentos, filtro_descripciones, validacion_datos) sobre el mismo proveedor.
+carga_documentos, filtro_descripciones, validacion_datos, imagenes…) sobre su proveedor.
 La conversación y el origen llegan por ``consumo_actual`` (contextvar), así que ni
 /chat ni los servicios cambian. Registrar nunca hace fallar la respuesta: si el
 registro lanza una excepción, se deja en el log y la respuesta sigue igual.
@@ -10,25 +11,28 @@ registro lanza una excepción, se deja en el log y la respuesta sigue igual.
 
 import logging
 import time
+from collections.abc import Callable
+from typing import Any
 
 from app.domain.models import Message, ModelReply, RegistroConsumo, ToolSpec
 from app.domain.ports.consumo_repository import ConsumoRepository
+from app.domain.ports.image_model import ImageModel
 from app.domain.ports.llm_provider import LLMProvider
 from app.domain.services.contexto import consumo_actual
 
 logger = logging.getLogger("uvicorn.error")
 
 
-class LLMConConsumo(LLMProvider):
-    def __init__(self, interno: LLMProvider, componente: str, repo: ConsumoRepository, origen: str) -> None:
+class _ConConsumo:
+    def __init__(self, interno: Any, componente: str, repo: ConsumoRepository, origen: str) -> None:
         self._interno = interno
         self.componente = componente
         self._repo = repo
         self._origen = origen
 
-    def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None) -> ModelReply:
+    def _anotar(self, llamar: Callable[[], ModelReply]) -> ModelReply:
         inicio = time.monotonic()
-        reply = self._interno.converse(messages, tools, system)
+        reply = llamar()
         try:
             self._repo.registrar(self._registro(reply, round(time.monotonic() - inicio, 3)))
         except Exception:
@@ -59,3 +63,13 @@ class LLMConConsumo(LLMProvider):
         else:
             registro.estimado = True  # el proveedor no informó nada: tokens desconocidos
         return registro
+
+
+class LLMConConsumo(_ConConsumo, LLMProvider):
+    def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None) -> ModelReply:
+        return self._anotar(lambda: self._interno.converse(messages, tools, system))
+
+
+class ImagenesConConsumo(_ConConsumo, ImageModel):
+    def preguntar(self, contenido: bytes, mime: str, instruccion: str) -> ModelReply:
+        return self._anotar(lambda: self._interno.preguntar(contenido, mime, instruccion))

@@ -133,7 +133,7 @@ Variables nuevas en el `.env` (documentadas en `.env.example`):
 |---|---|
 | `BUCKET_NAME`, `BUCKET_REGION`, `BUCKET_ACCESS_KEY_ID`, `BUCKET_SECRET_ACCESS_KEY` | bucket de Lightsail. Sin `BUCKET_NAME`, la subida responde que no está disponible |
 | `MAX_UPLOAD_MB` | tamaño máximo por archivo (25) |
-| `GEMINI_API_KEY`, `IMAGE_MODEL` | revisión de imágenes (`gemini-3.5-flash-lite`). Sin clave, las imágenes no se aceptan |
+| `GEMINI_API_KEY`, `IMAGE_MODEL` | revisión de imágenes (`gemini-3.5-flash-lite`). Sin clave, las imágenes no se aceptan. El modelo, la instrucción y cómo se relaciona la foto con el diccionario y las mediciones los define la arquitectura activa (`specs/arquitectura-modular.md`); `actual` usa `IMAGE_MODEL` |
 | `BACKEND_API_BASE_URL` | ahora también la usa el servicio `api`, no solo el MCP |
 
 Para desplegar:
