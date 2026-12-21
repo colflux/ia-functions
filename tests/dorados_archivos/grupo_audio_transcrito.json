@@ -1,0 +1,55 @@
+{
+  "modelo": [
+    {
+      "mensajes": [
+        {
+          "rol": "user",
+          "texto": "Pregunta que se le hizo sobre la foto: ¿Cómo ves el nivel del agua?\nMensaje (su respuesta): el agua está alta"
+        }
+      ],
+      "herramientas": [],
+      "prompt_sha256": "f06115f4a2fdec2a7f6f0de9d79573735b6d87bc420afc34e0bc2e6723b86ac8"
+    }
+  ],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /grupos/transcripcion",
+      "codigo": 200,
+      "cuerpo": {
+        "ok": true,
+        "es_descripcion": true,
+        "borrado": false,
+        "etapa": null,
+        "correccion": false,
+        "pregunta_codigo": "C1-AGUA",
+        "estado_respuesta": "respondida",
+        "pregunta_alcance": "foto"
+      }
+    }
+  ],
+  "bucket": [],
+  "base": [
+    {
+      "operacion": "guardar_transcripcion",
+      "id": 5,
+      "texto": "el agua está alta",
+      "estado": "lista"
+    },
+    {
+      "operacion": "guardar_atributos",
+      "id": 5,
+      "atributos": {
+        "agua": "inundado",
+        "certeza": "percibe"
+      },
+      "es_descripcion": true
+    },
+    {
+      "operacion": "audio_listo",
+      "id": 5
+    }
+  ],
+  "indice": [],
+  "consultas": []
+}

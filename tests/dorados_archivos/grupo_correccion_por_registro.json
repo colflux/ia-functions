@@ -1,0 +1,44 @@
+{
+  "modelo": [
+    {
+      "mensajes": [
+        {
+          "rol": "user",
+          "texto": "Pregunta que se le hizo sobre la foto: ¿Cómo ves el nivel del agua?\nMensaje (su respuesta): El agua está alta, con juncos"
+        }
+      ],
+      "herramientas": [],
+      "prompt_sha256": "f06115f4a2fdec2a7f6f0de9d79573735b6d87bc420afc34e0bc2e6723b86ac8"
+    }
+  ],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /grupos/registros/5/correccion",
+      "codigo": 200,
+      "cuerpo": {
+        "ok": true
+      }
+    }
+  ],
+  "bucket": [],
+  "base": [
+    {
+      "operacion": "corregir_registro",
+      "id": 5,
+      "texto": "El agua está alta, con juncos",
+      "por": "Equipo"
+    },
+    {
+      "operacion": "guardar_atributos",
+      "id": 5,
+      "atributos": {
+        "agua": "inundado",
+        "certeza": "percibe"
+      },
+      "es_descripcion": true
+    }
+  ],
+  "indice": [],
+  "consultas": []
+}

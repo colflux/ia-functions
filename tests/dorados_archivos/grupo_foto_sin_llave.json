@@ -1,0 +1,66 @@
+{
+  "modelo": [],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /grupos/mensajes",
+      "codigo": 200,
+      "cuerpo": {
+        "guardado": true,
+        "id": 1,
+        "duplicado": false,
+        "foto_message_id": 10,
+        "es_descripcion": null
+      }
+    }
+  ],
+  "bucket": [
+    {
+      "operacion": "subir",
+      "clave": "telegram/laguna-verde/fotos/2026-03-10-37d5464a-laguna-verde-foto-10.jpg",
+      "tipo_contenido": "image/jpeg",
+      "metadatos": {
+        "chat": "-100200",
+        "mensaje": "10"
+      },
+      "sha256": "42360e2cff2bd0224a2aaa486ded579ffac28f4c9af3219422865361f1fac08f",
+      "bytes": 36
+    }
+  ],
+  "base": [
+    {
+      "operacion": "guardar",
+      "mensaje": {
+        "chat_id": -100200,
+        "message_id": 10,
+        "fecha": "2026-03-10T14:30:00+00:00",
+        "tipo": "foto",
+        "autor_id": 42,
+        "autor_nombre": "Persona de prueba",
+        "texto": "Desde la orilla",
+        "respuesta_a": null,
+        "duracion_s": null,
+        "tipo_archivo": "image/jpeg",
+        "atributos": null,
+        "ia_descripcion": null,
+        "ia_atributos": null,
+        "es_descripcion": null,
+        "latitud": null,
+        "longitud": null,
+        "precision_m": null,
+        "origen_ubicacion": null,
+        "canal": "grupo",
+        "chat_origen": null,
+        "foto_message_id": null,
+        "pregunta_codigo": null,
+        "pregunta_texto": null,
+        "estado_respuesta": null,
+        "pregunta_alcance": null,
+        "es_correccion": null
+      },
+      "archivo": "telegram/laguna-verde/fotos/2026-03-10-37d5464a-laguna-verde-foto-10.jpg"
+    }
+  ],
+  "indice": [],
+  "consultas": []
+}

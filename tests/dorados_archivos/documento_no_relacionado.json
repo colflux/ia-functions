@@ -1,0 +1,36 @@
+{
+  "modelo": [
+    {
+      "mensajes": [
+        {
+          "rol": "user",
+          "texto": "Lo que la persona dijo que iba a subir: un informe sobre el carbono del páramo\n\nNombre del archivo: receta.txt\n\n--- CONTENIDO ---\nDos huevos y harina.\n--- FIN ---"
+        }
+      ],
+      "herramientas": [],
+      "prompt_sha256": "0aef1cde0bca0cf1f0de6d184c80731aacca8d4edcbf43f17048ae4d52eeaaef"
+    }
+  ],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /documentos",
+      "codigo": 200,
+      "cuerpo": {
+        "aceptado": false,
+        "mensaje": "No se guardó «receta.txt»: Es una receta. Elige otro archivo con 📎, escribe «describir» para contarme de nuevo qué vas a subir, o «cancelar».",
+        "tipo": null,
+        "fragmentos": 0,
+        "archivo": null,
+        "pendiente": false,
+        "faltantes": [],
+        "reintentar": true,
+        "lugar": null
+      }
+    }
+  ],
+  "bucket": [],
+  "base": [],
+  "indice": [],
+  "consultas": []
+}

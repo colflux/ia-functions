@@ -1,0 +1,77 @@
+{
+  "modelo": [
+    {
+      "mensajes": [
+        {
+          "rol": "user",
+          "texto": "Lo que la persona dijo que iba a subir: mediciones de flujos de CO2 en el humedal de la vereda\n\nNombre del archivo: grande.csv\n\n--- CONTENIDO ---\nRevisión automática del archivo de datos «grande.csv»: 1 hojas, 8000 filas. Son datos subidos para revisión: todavía no son mediciones de la plataforma (deben pasar por el ETL).\n\nHoja «grande»: 8000 filas, 8 columnas.\n- «sitio»: 8000 con dato; valores: Laguna Verde (8000)\n- «latitud»: 8000 con dato; valores: 4.91 (8000)\n- «longitud»: 8000 con dato; valores: -73.80 (8000)\n- «fecha»: 8000 con dato; fechas del 01/03/2025 al 28/03/2025\n- «gas»: 8000 con dato; valores: CO2 (8000)\n- «valor»: 8000 con dato; números de 0.5 a 96.5, mediana 48.5\n- «unidad»: 8000 con dato; valores: umol_m2_s (8000)\n- «condicion_luz»: 8000 con dato; valores: dia (8000)\nHallazgos de la hoja «grande»:\n- 5284 filas repetidas exactamente\n--- FIN ---"
+        }
+      ],
+      "herramientas": [],
+      "prompt_sha256": "0aef1cde0bca0cf1f0de6d184c80731aacca8d4edcbf43f17048ae4d52eeaaef"
+    }
+  ],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /documentos",
+      "codigo": 200,
+      "cuerpo": {
+        "aceptado": true,
+        "mensaje": "«grande.csv» se guardó como datos para revisión (pendientes de pasar por el ETL), con el lugar: varios sitios (según la ubicación de cada fila del archivo).\n\nEs un archivo grande (8000 filas en 1 hojas: grande (8000)), así que guardé el original y una revisión de cada hoja.\nConviene revisar antes de cargarlo a la plataforma:\n• grande: 5284 filas repetidas exactamente\nTodavía no son mediciones de la plataforma: deben pasar por el ETL. Puedes preguntarme por el contenido y la revisión de cada hoja.",
+        "tipo": "datos",
+        "fragmentos": 3,
+        "archivo": "documentos/datos/<fecha>-<uuid>-grande.csv",
+        "pendiente": false,
+        "faltantes": [],
+        "reintentar": false,
+        "lugar": "varios sitios (según la ubicación de cada fila del archivo)"
+      }
+    }
+  ],
+  "bucket": [
+    {
+      "operacion": "subir",
+      "clave": "documentos/datos/<fecha>-<uuid>-grande.csv",
+      "tipo_contenido": "text/csv",
+      "metadatos": {
+        "usuario": "7",
+        "tipo": "datos",
+        "sha256": "16674b83ed72cc5e87c3995e98349f62facd227f094cafa85d43a8368b0ff6bf"
+      },
+      "sha256": "16674b83ed72cc5e87c3995e98349f62facd227f094cafa85d43a8368b0ff6bf",
+      "bytes": 471230
+    },
+    {
+      "operacion": "subir",
+      "clave": "documentos/_info/datos/<fecha>-<uuid>-grande.csv.txt",
+      "tipo_contenido": "text/plain; charset=utf-8",
+      "metadatos": {
+        "usuario": "7",
+        "tipo": "datos",
+        "sha256": "16674b83ed72cc5e87c3995e98349f62facd227f094cafa85d43a8368b0ff6bf"
+      },
+      "texto": "Descripción de quien subió el archivo: mediciones de flujos de CO2 en el humedal de la vereda\nLugar indicado por quien subió el archivo: varios sitios\nLugar interpretado: varios sitios (según la ubicación de cada fila del archivo)"
+    },
+    {
+      "operacion": "subir",
+      "clave": "documentos/_huellas/16674b83ed72cc5e87c3995e98349f62facd227f094cafa85d43a8368b0ff6bf",
+      "tipo_contenido": "text/plain; charset=utf-8",
+      "metadatos": {
+        "usuario": "7",
+        "tipo": "datos",
+        "sha256": "16674b83ed72cc5e87c3995e98349f62facd227f094cafa85d43a8368b0ff6bf"
+      },
+      "texto": "documentos/datos/<fecha>-<uuid>-grande.csv\ndatos para revisión (pendientes de pasar por el ETL), el <hoy>"
+    }
+  ],
+  "base": [],
+  "indice": [
+    {
+      "fuente": "documentos/datos/<fecha>-<uuid>-grande.csv",
+      "coleccion": "documents",
+      "texto": "Archivo: grande.csv\nDescripción de quien subió el archivo: mediciones de flujos de CO2 en el humedal de la vereda\nLugar indicado por quien subió el archivo: varios sitios\nLugar interpretado: varios sitios (según la ubicación de cada fila del archivo)\n\nRevisión automática del archivo de datos «grande.csv»: 1 hojas, 8000 filas. Son datos subidos para revisión: todavía no son mediciones de la plataforma (deben pasar por el ETL).\n\nHoja «grande»: 8000 filas, 8 columnas.\n- «sitio»: 8000 con dato; valores: Laguna Verde (8000)\n- «latitud»: 8000 con dato; valores: 4.91 (8000)\n- «longitud»: 8000 con dato; valores: -73.80 (8000)\n- «fecha»: 8000 con dato; fechas del 01/03/2025 al 28/03/2025\n- «gas»: 8000 con dato; valores: CO2 (8000)\n- «valor»: 8000 con dato; números de 0.5 a 96.5, mediana 48.5\n- «unidad»: 8000 con dato; valores: umol_m2_s (8000)\n- «condicion_luz»: 8000 con dato; valores: dia (8000)\nHallazgos de la hoja «grande»:\n- 5284 filas repetidas exactamente"
+    }
+  ],
+  "consultas": []
+}

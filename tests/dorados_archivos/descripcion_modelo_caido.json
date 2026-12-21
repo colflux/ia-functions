@@ -1,0 +1,36 @@
+{
+  "modelo": [
+    {
+      "mensajes": [
+        {
+          "rol": "user",
+          "texto": "Descripción: mediciones de flujos de CO2 en el humedal de la vereda"
+        }
+      ],
+      "herramientas": [],
+      "prompt_sha256": "ddd293014f03d9e8ce5bdb9777b39c2acda620fdb4c77afdff23a34b5cb9a347"
+    }
+  ],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /documentos/descripcion",
+      "codigo": 200,
+      "cuerpo": {
+        "aceptado": true,
+        "mensaje": "",
+        "tipo": null,
+        "fragmentos": 0,
+        "archivo": null,
+        "pendiente": false,
+        "faltantes": [],
+        "reintentar": false,
+        "lugar": null
+      }
+    }
+  ],
+  "bucket": [],
+  "base": [],
+  "indice": [],
+  "consultas": []
+}

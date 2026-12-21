@@ -1,0 +1,19 @@
+{
+  "modelo": [],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /grupos/mensajes",
+      "codigo": 200,
+      "cuerpo": {
+        "guardado": false,
+        "motivo": "sin contenido (emojis, risas)",
+        "pregunta": null
+      }
+    }
+  ],
+  "bucket": [],
+  "base": [],
+  "indice": [],
+  "consultas": []
+}

@@ -1,0 +1,25 @@
+{
+  "modelo": [],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /documentos/descripcion",
+      "codigo": 200,
+      "cuerpo": {
+        "aceptado": false,
+        "mensaje": "Cuéntame un poco más: qué tipo de archivo es y de qué trata.",
+        "tipo": null,
+        "fragmentos": 0,
+        "archivo": null,
+        "pendiente": false,
+        "faltantes": [],
+        "reintentar": false,
+        "lugar": null
+      }
+    }
+  ],
+  "bucket": [],
+  "base": [],
+  "indice": [],
+  "consultas": []
+}

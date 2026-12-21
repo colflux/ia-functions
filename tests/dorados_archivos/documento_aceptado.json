@@ -1,0 +1,76 @@
+{
+  "modelo": [
+    {
+      "mensajes": [
+        {
+          "rol": "user",
+          "texto": "Lo que la persona dijo que iba a subir: un informe sobre el carbono del páramo\n\nNombre del archivo: Informe Páramo.txt\n\n--- CONTENIDO ---\nInforme de campo del páramo: el suelo de la turbera guarda carbono.\n--- FIN ---"
+        }
+      ],
+      "herramientas": [],
+      "prompt_sha256": "0aef1cde0bca0cf1f0de6d184c80731aacca8d4edcbf43f17048ae4d52eeaaef"
+    }
+  ],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /documentos",
+      "codigo": 200,
+      "cuerpo": {
+        "aceptado": true,
+        "mensaje": "«Informe Páramo.txt» se guardó como documento de consulta, con el lugar: Páramo de Guerrero - vereda Monquetiva - Guatavita - Cundinamarca.\n\nYa puedes hacerme preguntas sobre su contenido.",
+        "tipo": "documento",
+        "fragmentos": 3,
+        "archivo": "documentos/documento/<fecha>-<uuid>-Informe-Paramo.txt",
+        "pendiente": false,
+        "faltantes": [],
+        "reintentar": false,
+        "lugar": "Páramo de Guerrero - vereda Monquetiva - Guatavita - Cundinamarca"
+      }
+    }
+  ],
+  "bucket": [
+    {
+      "operacion": "subir",
+      "clave": "documentos/documento/<fecha>-<uuid>-Informe-Paramo.txt",
+      "tipo_contenido": "text/plain",
+      "metadatos": {
+        "usuario": "7",
+        "tipo": "documento",
+        "sha256": "6a6668265731c394fb661738d6b028ab59bfeb8de3b3e3d0fa0c912b63214499"
+      },
+      "texto": "Informe de campo del páramo: el suelo de la turbera guarda carbono."
+    },
+    {
+      "operacion": "subir",
+      "clave": "documentos/_info/documento/<fecha>-<uuid>-Informe-Paramo.txt.txt",
+      "tipo_contenido": "text/plain; charset=utf-8",
+      "metadatos": {
+        "usuario": "7",
+        "tipo": "documento",
+        "sha256": "6a6668265731c394fb661738d6b028ab59bfeb8de3b3e3d0fa0c912b63214499"
+      },
+      "texto": "Descripción de quien subió el archivo: un informe sobre el carbono del páramo\nLugar indicado por quien subió el archivo: Páramo de Guerrero - vereda Monquetiva - Guatavita - Cundinamarca\nUbicación del dispositivo al subir el archivo: 4.900000, -73.790000 (precisión ±12 m)"
+    },
+    {
+      "operacion": "subir",
+      "clave": "documentos/_huellas/6a6668265731c394fb661738d6b028ab59bfeb8de3b3e3d0fa0c912b63214499",
+      "tipo_contenido": "text/plain; charset=utf-8",
+      "metadatos": {
+        "usuario": "7",
+        "tipo": "documento",
+        "sha256": "6a6668265731c394fb661738d6b028ab59bfeb8de3b3e3d0fa0c912b63214499"
+      },
+      "texto": "documentos/documento/<fecha>-<uuid>-Informe-Paramo.txt\ndocumento de consulta, el <hoy>"
+    }
+  ],
+  "base": [],
+  "indice": [
+    {
+      "fuente": "documentos/documento/<fecha>-<uuid>-Informe-Paramo.txt",
+      "coleccion": "documents",
+      "texto": "Archivo: Informe Páramo.txt\nDescripción de quien subió el archivo: un informe sobre el carbono del páramo\nLugar indicado por quien subió el archivo: Páramo de Guerrero - vereda Monquetiva - Guatavita - Cundinamarca\nUbicación del dispositivo al subir el archivo: 4.900000, -73.790000 (precisión ±12 m)\n\nInforme de campo del páramo: el suelo de la turbera guarda carbono."
+    }
+  ],
+  "consultas": []
+}

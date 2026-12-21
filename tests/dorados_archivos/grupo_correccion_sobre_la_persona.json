@@ -1,0 +1,24 @@
+{
+  "modelo": [],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /grupos/registros/5/correccion",
+      "codigo": 200,
+      "cuerpo": {
+        "ok": true
+      }
+    }
+  ],
+  "bucket": [],
+  "base": [
+    {
+      "operacion": "corregir_registro",
+      "id": 5,
+      "texto": "El agua está alta, con juncos",
+      "por": "Equipo"
+    }
+  ],
+  "indice": [],
+  "consultas": []
+}

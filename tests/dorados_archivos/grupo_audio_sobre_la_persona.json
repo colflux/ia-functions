@@ -1,0 +1,41 @@
+{
+  "modelo": [],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /grupos/transcripcion",
+      "codigo": 200,
+      "cuerpo": {
+        "ok": true,
+        "es_descripcion": true,
+        "borrado": false,
+        "etapa": null,
+        "correccion": false,
+        "pregunta_codigo": "C0-NOMBRE",
+        "estado_respuesta": "respondida",
+        "pregunta_alcance": "persona"
+      }
+    }
+  ],
+  "bucket": [],
+  "base": [
+    {
+      "operacion": "guardar_transcripcion",
+      "id": 5,
+      "texto": "me llamo Rosa",
+      "estado": "lista"
+    },
+    {
+      "operacion": "guardar_atributos",
+      "id": 5,
+      "atributos": null,
+      "es_descripcion": true
+    },
+    {
+      "operacion": "audio_listo",
+      "id": 5
+    }
+  ],
+  "indice": [],
+  "consultas": []
+}

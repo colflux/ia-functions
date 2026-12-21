@@ -1,0 +1,49 @@
+{
+  "modelo": [
+    {
+      "mensajes": [
+        {
+          "rol": "user",
+          "texto": "Lo que la persona dijo que iba a subir: mediciones de flujos de CO2 en el humedal de la vereda\n\nNombre del archivo: flujos.csv\n\n--- CONTENIDO ---\nsitio\tlatitud\tlongitud\tfecha\tgas\tvalor\tunidad\tcondicion_luz\nLaguna Verde\t4.91\t-73.80\t2025-03-01\tCO2\t1.2\tumol_m2_s\tdia\nLaguna Verde\t4.91\t-73.80\t2025-03-01\tCH4\t0.4\tumol_m2_s\tnoche\n--- FIN ---"
+        }
+      ],
+      "herramientas": [],
+      "prompt_sha256": "0aef1cde0bca0cf1f0de6d184c80731aacca8d4edcbf43f17048ae4d52eeaaef"
+    },
+    {
+      "mensajes": [
+        {
+          "rol": "user",
+          "texto": "--- ARCHIVO (encabezado y primeras filas) ---\nsitio\tlatitud\tlongitud\tfecha\tgas\tvalor\tunidad\tcondicion_luz\nLaguna Verde\t4.91\t-73.80\t2025-03-01\tCO2\t1.2\tumol_m2_s\tdia\nLaguna Verde\t4.91\t-73.80\t2025-03-01\tCH4\t0.4\tumol_m2_s\tnoche\n--- FIN ---\n\nInformación adicional que dio la persona: ninguna"
+        }
+      ],
+      "herramientas": [],
+      "prompt_sha256": "97a472f7be03d17dd7652f6945b47abc2008231775952cebcf5268d5b17fb35e"
+    }
+  ],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /documentos",
+      "codigo": 200,
+      "cuerpo": {
+        "aceptado": false,
+        "mensaje": "A «flujos.csv» (flujos de gases) le faltan datos obligatorios para poder guardarlo:\n• unidad: ¿En qué unidad están los valores del flujo (por ejemplo µmol/m²/s, g/m²/h o nmol/m²/s)?\n• condición de luz: ¿Las tomas son de día o de noche? Si hay de ambas, indica cómo distinguirlas.\nRespóndelos aquí en el chat, o escribe «cancelar» para no subirlo.",
+        "tipo": "datos",
+        "fragmentos": 0,
+        "archivo": null,
+        "pendiente": true,
+        "faltantes": [
+          "unidad",
+          "condición de luz"
+        ],
+        "reintentar": false,
+        "lugar": null
+      }
+    }
+  ],
+  "bucket": [],
+  "base": [],
+  "indice": [],
+  "consultas": []
+}

@@ -1,0 +1,65 @@
+{
+  "modelo": [
+    {
+      "mensajes": [
+        {
+          "rol": "user",
+          "texto": "Mensaje: El agua está muy alta y turbia, hay juncos"
+        }
+      ],
+      "herramientas": [],
+      "prompt_sha256": "f06115f4a2fdec2a7f6f0de9d79573735b6d87bc420afc34e0bc2e6723b86ac8"
+    }
+  ],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /grupos/mensajes",
+      "codigo": 200,
+      "cuerpo": {
+        "guardado": true,
+        "id": 1,
+        "duplicado": false,
+        "foto_message_id": 10,
+        "es_descripcion": true
+      }
+    }
+  ],
+  "bucket": [],
+  "base": [
+    {
+      "operacion": "guardar",
+      "mensaje": {
+        "chat_id": -100200,
+        "message_id": 11,
+        "fecha": "2026-03-10T14:30:00+00:00",
+        "tipo": "texto",
+        "autor_id": 42,
+        "autor_nombre": "Persona de prueba",
+        "texto": "El agua está muy alta y turbia, hay juncos",
+        "respuesta_a": null,
+        "duracion_s": null,
+        "tipo_archivo": null,
+        "atributos": null,
+        "ia_descripcion": null,
+        "ia_atributos": null,
+        "es_descripcion": true,
+        "latitud": null,
+        "longitud": null,
+        "precision_m": null,
+        "origen_ubicacion": null,
+        "canal": "grupo",
+        "chat_origen": null,
+        "foto_message_id": null,
+        "pregunta_codigo": null,
+        "pregunta_texto": null,
+        "estado_respuesta": null,
+        "pregunta_alcance": null,
+        "es_correccion": null
+      },
+      "archivo": null
+    }
+  ],
+  "indice": [],
+  "consultas": []
+}

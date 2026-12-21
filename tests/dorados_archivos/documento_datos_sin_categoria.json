@@ -1,0 +1,46 @@
+{
+  "modelo": [
+    {
+      "mensajes": [
+        {
+          "rol": "user",
+          "texto": "Lo que la persona dijo que iba a subir: mediciones de flujos de CO2 en el humedal de la vereda\n\nNombre del archivo: ventas.csv\n\n--- CONTENIDO ---\nproducto\tprecio\nqueso\t1000\n--- FIN ---"
+        }
+      ],
+      "herramientas": [],
+      "prompt_sha256": "0aef1cde0bca0cf1f0de6d184c80731aacca8d4edcbf43f17048ae4d52eeaaef"
+    },
+    {
+      "mensajes": [
+        {
+          "rol": "user",
+          "texto": "--- ARCHIVO (encabezado y primeras filas) ---\nproducto\tprecio\nqueso\t1000\n--- FIN ---\n\nInformación adicional que dio la persona: ninguna"
+        }
+      ],
+      "herramientas": [],
+      "prompt_sha256": "97a472f7be03d17dd7652f6945b47abc2008231775952cebcf5268d5b17fb35e"
+    }
+  ],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /documentos",
+      "codigo": 200,
+      "cuerpo": {
+        "aceptado": false,
+        "mensaje": "No se guardó «ventas.csv»: los datos no corresponden al modelo de datos de COLFLUX (flujos de gases, clima, suelo, biomasa o materia orgánica muerta).",
+        "tipo": null,
+        "fragmentos": 0,
+        "archivo": null,
+        "pendiente": false,
+        "faltantes": [],
+        "reintentar": false,
+        "lugar": null
+      }
+    }
+  ],
+  "bucket": [],
+  "base": [],
+  "indice": [],
+  "consultas": []
+}

@@ -1,0 +1,75 @@
+{
+  "modelo": [],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /grupos/mensajes",
+      "codigo": 200,
+      "cuerpo": {
+        "guardado": true,
+        "id": 1,
+        "duplicado": false,
+        "foto_message_id": 10,
+        "es_descripcion": null,
+        "respondio": "C0-NOMBRE",
+        "estado_respuesta": "respondida",
+        "esperando_transcripcion": false,
+        "correccion": false,
+        "etapa": null,
+        "pregunta": {
+          "paso": 0,
+          "total": 3,
+          "codigo": "C0-NOMBRE",
+          "categoria": "Caracterización individual",
+          "pregunta": "¿Cuál es su nombre?",
+          "cierre": false,
+          "alcance": "persona",
+          "numero_en": 1,
+          "de": 1,
+          "etapa": null,
+          "total_foto": 2,
+          "respondidas": 0,
+          "persona_pendientes": 1,
+          "persona_total": 1
+        }
+      }
+    }
+  ],
+  "bucket": [],
+  "base": [
+    {
+      "operacion": "guardar",
+      "mensaje": {
+        "chat_id": -100200,
+        "message_id": 11,
+        "fecha": "2026-03-10T14:30:00+00:00",
+        "tipo": "texto",
+        "autor_id": 42,
+        "autor_nombre": "Persona de prueba",
+        "texto": "Rosa 45",
+        "respuesta_a": null,
+        "duracion_s": null,
+        "tipo_archivo": null,
+        "atributos": null,
+        "ia_descripcion": null,
+        "ia_atributos": null,
+        "es_descripcion": null,
+        "latitud": null,
+        "longitud": null,
+        "precision_m": null,
+        "origen_ubicacion": null,
+        "canal": "privado",
+        "chat_origen": 555,
+        "foto_message_id": 10,
+        "pregunta_codigo": "C0-NOMBRE",
+        "pregunta_texto": "¿Cuál es su nombre?",
+        "estado_respuesta": "respondida",
+        "pregunta_alcance": "persona",
+        "es_correccion": null
+      },
+      "archivo": null
+    }
+  ],
+  "indice": [],
+  "consultas": []
+}

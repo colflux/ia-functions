@@ -1,0 +1,45 @@
+{
+  "modelo": [],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /grupos/transcripcion",
+      "codigo": 200,
+      "cuerpo": {
+        "ok": true,
+        "es_descripcion": false,
+        "borrado": true,
+        "etapa": null,
+        "correccion": false,
+        "pregunta_codigo": "C1-AGUA",
+        "estado_respuesta": "respondida",
+        "pregunta_alcance": "foto"
+      }
+    }
+  ],
+  "bucket": [],
+  "base": [
+    {
+      "operacion": "guardar_transcripcion",
+      "id": 5,
+      "texto": null,
+      "estado": "vacia"
+    },
+    {
+      "operacion": "guardar_atributos",
+      "id": 5,
+      "atributos": null,
+      "es_descripcion": false
+    },
+    {
+      "operacion": "borrar_privado",
+      "id": 5
+    },
+    {
+      "operacion": "audio_listo",
+      "id": 5
+    }
+  ],
+  "indice": [],
+  "consultas": []
+}

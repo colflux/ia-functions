@@ -1,0 +1,17 @@
+{
+  "modelo": [],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /documentos",
+      "codigo": 503,
+      "cuerpo": {
+        "detail": "La revisión de imágenes no está disponible en este momento."
+      }
+    }
+  ],
+  "bucket": [],
+  "base": [],
+  "indice": [],
+  "consultas": []
+}

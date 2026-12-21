@@ -1,0 +1,28 @@
+{
+  "modelo": [
+    {
+      "mensajes": [
+        {
+          "rol": "user",
+          "texto": "Lo que la persona dijo que iba a subir: un informe sobre el carbono del páramo\n\nNombre del archivo: informe.txt\n\n--- CONTENIDO ---\nInforme de campo del páramo: el suelo de la turbera guarda carbono.\n--- FIN ---"
+        }
+      ],
+      "herramientas": [],
+      "prompt_sha256": "0aef1cde0bca0cf1f0de6d184c80731aacca8d4edcbf43f17048ae4d52eeaaef"
+    }
+  ],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /documentos",
+      "codigo": 502,
+      "cuerpo": {
+        "detail": "No se pudo revisar el archivo en este momento. Intenta de nuevo más tarde."
+      }
+    }
+  ],
+  "bucket": [],
+  "base": [],
+  "indice": [],
+  "consultas": []
+}

@@ -1,0 +1,18 @@
+{
+  "modelo": [],
+  "gemini": [],
+  "respuestas": [
+    {
+      "ruta": "POST /grupos/fotos/detallar",
+      "codigo": 200,
+      "cuerpo": {
+        "pendientes": 3,
+        "ia_disponible": false
+      }
+    }
+  ],
+  "bucket": [],
+  "base": [],
+  "indice": [],
+  "consultas": []
+}
