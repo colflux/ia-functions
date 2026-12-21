@@ -6,9 +6,16 @@ arquitecturas temporal. Sin red, sin Postgres y sin proveedores reales.
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import os
 import shutil
+import socket
+import subprocess
+import sys
+import threading
 from functools import lru_cache, partial
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -267,3 +274,67 @@ def test_arranque_por_el_ciclo_de_la_aplicacion(monkeypatch, sin_base, caplog):
         with TestClient(main.app):
             pass
     assert sin_base.mock_calls == []
+
+
+# Un proceso aparte: lo que se mide es cuánto tarda Python en cerrarse.
+_AVISO_EN_PROCESO = """\
+import logging, sys, time, types
+from unittest.mock import MagicMock
+
+falso = types.ModuleType("sentence_transformers")
+falso.SentenceTransformer = MagicMock()
+sys.modules["sentence_transformers"] = falso
+
+from app.bootstrap import container as c
+
+logging.basicConfig(level=logging.WARNING, format="%(name)s|%(message)s")
+c.settings.mcp_servers = sys.argv[1]
+c.ESPERA_AVISO_MCP_S = 2
+hilo = c.avisar_mcp_caidos()
+if sys.argv[2] == "esperar":
+    hilo.join(20)
+else:
+    time.sleep(1)  # que alcance a conectarse antes de cerrar
+"""
+
+
+@pytest.fixture
+def servidor_mudo():
+    """Acepta las conexiones y no contesta nunca."""
+    escucha = socket.create_server(("127.0.0.1", 0))
+    abiertas = []
+
+    def aceptar():
+        with contextlib.suppress(OSError):
+            while True:
+                abiertas.append(escucha.accept()[0])
+
+    threading.Thread(target=aceptar, daemon=True).start()
+    yield f"http://127.0.0.1:{escucha.getsockname()[1]}/mcp", abiertas
+    for conexion in (escucha, *abiertas):
+        conexion.close()
+
+
+def avisar_en_proceso(tmp_path, servidores, modo):
+    """Desde una carpeta vacía, para no leer ningún .env."""
+    entorno = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    return subprocess.run([sys.executable, "-c", _AVISO_EN_PROCESO, servidores, modo], cwd=tmp_path,
+                          env=entorno, capture_output=True, text=True, timeout=30)
+
+
+def test_un_servidor_mcp_mudo_no_demora_el_cierre(tmp_path, servidor_mudo):
+    url, abiertas = servidor_mudo
+    proceso = avisar_en_proceso(tmp_path, f"mudo={url}", "cerrar")
+    assert proceso.returncode == 0, proceso.stderr
+    assert abiertas
+
+
+def test_se_avisa_del_servidor_mudo_y_del_apagado(tmp_path, servidor_mudo):
+    with socket.create_server(("127.0.0.1", 0)) as libre:
+        apagado = f"http://127.0.0.1:{libre.getsockname()[1]}/mcp"
+    proceso = avisar_en_proceso(tmp_path, f"mudo={servidor_mudo[0]},apagado={apagado}", "esperar")
+    assert proceso.returncode == 0, proceso.stderr
+    avisos = [linea for linea in proceso.stderr.splitlines() if linea.startswith("uvicorn.error|MCP ")]
+    assert any("«mudo» no responde (TimeoutError)" in linea for linea in avisos), proceso.stderr
+    assert any("«apagado» no responde" in linea for linea in avisos), proceso.stderr
+    assert not any("127.0.0.1" in linea for linea in avisos)

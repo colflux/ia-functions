@@ -155,7 +155,7 @@ def es_rechazo_falso(pregunta: Pregunta, respuesta: str) -> bool:
 
 # Herramientas que el orquestador añade a ``tools_used`` sin que el modelo las pida:
 # - buscar_diccionario: el diccionario previo, cuando la pregunta se parece a un término
-#   (``AgentOrchestrator._consultar_diccionario``). Se tolera siempre.
+#   (pieza ``DiccionarioPrevio``, app/domain/services/piezas/diccionario_previo.py). Se tolera siempre.
 # - consultar_archivos_subidos: la encadena el orquestador (``_encadenar``) cuando otra
 #   herramienta la pide con «consultar_tambien»: buscar_documentos (búsquedas cortas,
 #   ``RagToolProvider``) y consultar_mediciones cuando no encuentra datos en la plataforma

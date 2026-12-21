@@ -49,7 +49,8 @@ class RegistroConsumo:
     """Una fila del registro de consumo: una llamada al modelo hecha por un componente.
     Solo números y etiquetas: nunca el prompt, los mensajes ni la respuesta.
     ``conversacion_id`` y ``usuario`` son None para los anónimos y fuera del chat."""
-    componente: str  # orquestador | carga_documentos | filtro_descripciones | validacion_datos
+    # orquestador | carga_documentos | filtro_descripciones | validacion_datos | imagenes | agente:<nombre>
+    componente: str
     origen: str      # produccion | evaluacion | ...: la alerta diaria solo mira «produccion»
     proveedor: str = ""
     modelo: str = ""

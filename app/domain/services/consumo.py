@@ -28,7 +28,6 @@ logger = logging.getLogger("uvicorn.error")
 
 ORIGEN_PRODUCCION = "produccion"
 ORIGEN_EVALUACION = "evaluacion"  # las corridas de evaluacion/: la alerta diaria no las suma
-COMPONENTES = ("orquestador", "carga_documentos", "filtro_descripciones", "validacion_datos")
 USUARIO_ANONIMO = "anonimo"
 
 

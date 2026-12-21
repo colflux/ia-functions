@@ -118,6 +118,9 @@ flowchart TB
 
 ### Estructura de carpetas
 
+`app/arquitecturas`, `app/domain/arquitectura` y `app/domain/services/piezas`
+se explican en [specs/arquitectura-modular.md](specs/arquitectura-modular.md).
+
 ```
 app/
   domain/                        # núcleo — sin dependencias de frameworks

@@ -5,7 +5,7 @@ import hashlib
 import logging
 import sys
 import threading
-from concurrent.futures import ThreadPoolExecutor
+import time
 from functools import lru_cache
 
 from app.adapters.arquitectura.cargador import CARPETA, PROMPTS, arquitecturas_disponibles, cargar_arquitectura
@@ -78,6 +78,9 @@ COMPONENTES = {
     "filtro_descripciones": "filtro_descripciones",
     "imagenes": "imagenes",
 }
+
+# Plazo del aviso de servidores MCP al arrancar; no afecta a las herramientas del chat.
+ESPERA_AVISO_MCP_S = 10
 
 logger = logging.getLogger("uvicorn.error")
 
@@ -261,18 +264,32 @@ def verificar_arquitectura() -> None:
 
 def avisar_mcp_caidos() -> threading.Thread:
     """Prueba cada servidor MCP al arrancar y avisa en el log si no responde. No guarda nada:
-    las herramientas se arman con la primera pregunta, como siempre. Va en un hilo para no
-    demorar el arranque, y porque el cliente MCP no puede correr dentro de su bucle de eventos."""
-    def probar() -> None:
-        for nombre, url in parsed_mcp_servers().items():
-            try:
-                with ThreadPoolExecutor(1) as hilo:
-                    hilo.submit(McpToolProvider, url).result()
-            except Exception as exc:
-                logger.warning("MCP el servidor «%s» no responde (%s): el chat sigue sin sus herramientas",
-                               _visible(nombre), type(exc).__name__)
+    las herramientas se arman con la primera pregunta, como siempre. Va en hilos daemon: no
+    demoran el arranque ni el cierre, y el cliente MCP no puede correr dentro del bucle de
+    eventos del arranque."""
+    def probar(url: str, fallos: list[str]) -> None:
+        try:
+            McpToolProvider(url)
+        except Exception as exc:
+            fallos.append(type(exc).__name__)
 
-    hilo = threading.Thread(target=probar, name="aviso-mcp", daemon=True)
+    def avisar() -> None:
+        # Un hilo por servidor y un plazo común: uno mudo no retrasa el aviso de los demás.
+        pruebas = []
+        for nombre, url in parsed_mcp_servers().items():
+            fallos: list[str] = []
+            prueba = threading.Thread(target=probar, args=(url, fallos), name="prueba-mcp", daemon=True)
+            prueba.start()
+            pruebas.append((nombre, prueba, fallos))
+        limite = time.monotonic() + ESPERA_AVISO_MCP_S
+        for nombre, prueba, fallos in pruebas:
+            prueba.join(max(0.0, limite - time.monotonic()))
+            fallo = "TimeoutError" if prueba.is_alive() else next(iter(fallos), None)
+            if fallo:
+                logger.warning("MCP el servidor «%s» no responde (%s): el chat sigue sin sus herramientas",
+                               _visible(nombre), fallo)
+
+    hilo = threading.Thread(target=avisar, name="aviso-mcp", daemon=True)
     hilo.start()
     return hilo
 
