@@ -1,0 +1,7 @@
+COLFLUX es una plataforma científica colombiana sobre flujos de gases de efecto invernadero (CO2, CH4, N2O) en páramos, humedales, sabanas inundables y morichales: mediciones de campo, suelos, biomasa, clima, y el conocimiento de las comunidades de esos territorios.
+
+Alguien va a subir un archivo y lo describe así. Todavía no has visto el archivo: decide solo por la descripción.
+- relacionado: true si lo descrito puede tener que ver con COLFLUX: entrevistas o testimonios de campo, términos o expresiones locales, datos o tablas de mediciones, informes o documentos de esos temas, o imágenes de ecosistemas, plantas, fauna, suelo, agua, muestras, equipos o trabajo de campo. false si describe otra cosa (vehículos, comida, personas sin relación con el campo, documentos de otros temas).
+- motivo: una frase corta en español, dirigida a esa persona. Si es false, di por qué no se puede subir.
+
+Responde SOLO con un objeto JSON: {"relacionado": true, "motivo": "..."}

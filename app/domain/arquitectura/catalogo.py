@@ -1,0 +1,126 @@
+"""El catálogo cerrado con el que se arma una arquitectura.
+
+Un YAML solo combina lo que está aquí: no trae condiciones, fórmulas ni código.
+Agregar una pieza es escribirla en el motor y declararla en PIEZAS. Los límites de
+cada parámetro evitan que un cero de más dispare el gasto o deje al agente sin nada.
+"""
+from dataclasses import dataclass
+
+# ── Modelos ────────────────────────────────────────────────────────────────
+ENV_TEXTO = "env_texto"        # LLM_PROVIDER y LLM_RESPALDO del .env
+ENV_IMAGENES = "env_imagenes"  # Gemini con IMAGE_MODEL del .env
+MODELOS_RESERVADOS = (ENV_TEXTO, ENV_IMAGENES)
+PROVEEDORES = ("cerebras", "groq", "gemini", "ollama", "anthropic")
+PROVEEDOR_IMAGENES = "gemini"  # el código de imágenes solo habla con Gemini
+
+# ── Herramientas ───────────────────────────────────────────────────────────
+# Lista escrita a mano y no leída de los servidores: uno puede estar caído al
+# arrancar y el chat debe seguir funcionando con las demás.
+HERRAMIENTAS = (
+    "buscar_documentos", "buscar_diccionario", "consultar_archivos_subidos",
+    "registrar_medicion", "consultar_mediciones_chat", "consultar_observaciones_grupo",
+    "listar_sitios", "consultar_mediciones", "consultar_datos_campo",
+    "consultar_promedio", "consultar_ultima_medicion",
+)
+# Solo las ejecuta el orquestador tras «confirmo»: ningún agente las puede tener.
+HERRAMIENTAS_OCULTAS = ("guardar_medicion",)
+TODAS = "todas"
+
+# ── Usos: dónde trabaja un agente y qué exige ese lugar ────────────────────
+CHAT = "chat"        # conversa: prompt, herramientas, pasos previos y vueltas
+TEXTO = "texto"      # una sola llamada con texto
+IMAGEN = "imagenes"  # una sola llamada con una imagen y una instrucción
+
+# Cómo se rellenan los huecos de un prompt. Con FORMAT las llaves literales van
+# dobles ({{ }}); con REEMPLAZO van sencillas. Se conserva el de cada prompt de hoy.
+FORMAT = "format"
+REEMPLAZO = "replace"
+
+
+@dataclass(frozen=True)
+class Uso:
+    clase: str
+    huecos: tuple[str, ...] = ()
+    relleno: str = REEMPLAZO
+    limites: tuple[str, ...] = ()  # claves de tope que ese uso exige en el agente
+
+
+USOS = {
+    # entradas
+    "texto": Uso(CHAT, limites=("max_vueltas",)),
+    "descripcion_de_archivo": Uso(TEXTO),
+    "imagen": Uso(IMAGEN, ("descripcion",), FORMAT),
+    "documento": Uso(TEXTO, limites=("max_caracteres",)),
+    "foto_de_grupo": Uso(IMAGEN, ("esquema",), FORMAT),
+    "texto_de_grupo": Uso(TEXTO, ("esquema",), FORMAT, ("max_caracteres",)),
+    # piezas que llaman a un agente
+    "validar_datos": Uso(TEXTO, ("categorias",), REEMPLAZO, ("max_lineas",)),
+    "detallar_foto": Uso(IMAGEN),
+}
+
+# ── Parámetros ─────────────────────────────────────────────────────────────
+ENTERO, DECIMAL, LISTA, AGENTE, INSTRUCCION = "entero", "decimal", "lista", "agente", "instruccion"
+
+
+@dataclass(frozen=True)
+class Parametro:
+    """Todos son obligatorios: un valor por defecto escondido en el código es justo
+    lo que el YAML quiere evitar."""
+    tipo: str
+    minimo: float | None = None
+    maximo: float | None = None
+    opciones: tuple[str, ...] = ()
+
+
+LIMITES = {
+    "max_vueltas": Parametro(ENTERO, 1, 20),
+    "max_caracteres": Parametro(ENTERO, 100, 100_000),
+    "max_lineas": Parametro(ENTERO, 2, 500),  # el encabezado y al menos una fila
+}
+MAS_PARECIDAS = Parametro(ENTERO, 1, 30)
+
+# ── Piezas ─────────────────────────────────────────────────────────────────
+_PARECIDO = {"parecido_minimo": Parametro(DECIMAL, 0, 1), "max_terminos": Parametro(ENTERO, 1, 10)}
+
+
+@dataclass(frozen=True)
+class DefPieza:
+    entrada: str
+    parte: str  # «antes» va en el agente; las demás, en la entrada
+    parametros: dict[str, Parametro]
+    herramienta: str | None = None  # la que el agente debe tener para que la pieza sirva
+
+
+PIEZAS = {
+    "respuestas_fijas": DefPieza("texto", "pasos", {}),
+    "diccionario_previo": DefPieza("texto", "antes", _PARECIDO, "buscar_diccionario"),
+    "texto_plano": DefPieza("texto", "salida", {}),
+    "sin_tablas_ni_citas": DefPieza("texto", "salida", {}),
+    "frase_diccionario": DefPieza("texto", "salida", {}),
+    "oferta_excel": DefPieza("texto", "salida", {}),
+    "relacionar_diccionario": DefPieza("imagen", "despues", _PARECIDO),
+    "relacionar_mediciones": DefPieza("imagen", "despues",
+                                      {"gases": Parametro(LISTA, opciones=("CO2", "CH4", "N2O"))}),
+    "validar_datos": DefPieza("documento", "despues", {"agente": Parametro(AGENTE)}),
+    "detallar_foto": DefPieza("foto_de_grupo", "en_segundo_plano",
+                              {"agente": Parametro(AGENTE), "instruccion": Parametro(INSTRUCCION)}),
+}
+
+
+# ── Entradas ───────────────────────────────────────────────────────────────
+@dataclass(frozen=True)
+class DefEntrada:
+    partes: tuple[str, ...] = ()
+    piezas_obligatorias: tuple[str, ...] = ()
+
+
+# Las seis son obligatorias: ninguna parte del bot puede quedar sin atender.
+ENTRADAS = {
+    "texto": DefEntrada(("pasos", "salida")),
+    "descripcion_de_archivo": DefEntrada(),
+    "imagen": DefEntrada(("despues",)),
+    "documento": DefEntrada(("despues",), ("validar_datos",)),
+    "foto_de_grupo": DefEntrada(("en_segundo_plano",)),
+    "texto_de_grupo": DefEntrada(),
+}
+RUTA_POR_DEFECTO = "por_defecto"

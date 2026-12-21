@@ -1,0 +1,549 @@
+"""Comprueba los datos de un YAML de arquitectura y arma la definición.
+
+Recibe datos ya leídos (dict, listas y textos) y los fragmentos de prompt: no sabe
+de archivos ni de YAML. Junta todos los errores antes de rechazar, para que quien
+edita el archivo no los descubra de uno en uno. Cada error dice el lugar y el valor;
+los valores pasan siempre por `visible`, que oculta los que parecen llaves.
+"""
+import re
+from collections.abc import Iterable, Mapping
+from types import MappingProxyType
+from typing import Any
+
+from app.domain.arquitectura import catalogo as cat
+from app.domain.arquitectura.definicion import (
+    Agente, Arquitectura, Entrada, ErrorArquitectura, Herramientas, PerfilModelo, Pieza, PrimeraVuelta, Ruta,
+)
+from app.domain.arquitectura.llaves import parece_llave, visible
+from app.domain.arquitectura.prompts import huecos, unir
+
+NOMBRE_ARQUITECTURA = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+IDENTIFICADOR = re.compile(r"[a-z][a-z0-9_]{0,63}")  # agentes, perfiles, rutas, respuestas y fragmentos
+_MODELO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}")
+
+_CLAVES_RAIZ = ("nombre", "descripcion", "modelos", "entradas", "respuestas", "agentes")
+_CLAVES_AGENTE = {
+    cat.CHAT: ("modelo", "prompt", "herramientas", "antes"),
+    cat.TEXTO: ("modelo", "prompt"),
+    cat.IMAGEN: ("modelo", "instrucciones"),
+}
+_LISTAS_PRIMERA_VUELTA = ("siempre", "con_sesion", "si_pide_excel")
+_QUE_ES = {cat.CHAT: "el chat", cat.TEXTO: "texto", cat.IMAGEN: "imágenes"}
+
+
+def validar(datos: Any, archivo: str, fragmentos: Mapping[str, str], nombre: str | None = None,
+            previos: Iterable[str] = ()) -> Arquitectura:
+    """La arquitectura lista para usar, o ErrorArquitectura con todos los problemas.
+    `nombre` es el que debe declarar el archivo; `previos`, errores que quien lo leyó ya
+    encontró (claves repetidas, por ejemplo) y que se informan junto con los demás."""
+    validador = _Validador(fragmentos)
+    validador.errores.extend(previos)
+    arquitectura = validador.arquitectura(datos, nombre)
+    if validador.errores:
+        raise ErrorArquitectura(archivo, list(dict.fromkeys(validador.errores)))
+    return arquitectura
+
+
+def lugares_con_llaves(datos: Any, lugar: str = "") -> list[str]:
+    """Dónde hay valores (o claves) con aspecto de llave de proveedor."""
+    if isinstance(datos, Mapping):
+        lugares = []
+        for clave, valor in datos.items():
+            if parece_llave(str(clave)):
+                lugares.append(f"{lugar or 'el archivo'} (en el nombre de una clave)")
+            lugares += lugares_con_llaves(valor, _dentro(lugar, clave))
+        return lugares
+    if isinstance(datos, (list, tuple, set)):
+        return [encontrado for valor in datos for encontrado in lugares_con_llaves(valor, lugar)]
+    return [lugar or "el archivo"] if parece_llave(str(datos)) else []
+
+
+def _dentro(lugar: str, clave: Any) -> str:
+    texto = _seguros([clave])[0]
+    return f"{lugar}.{texto}" if lugar else texto
+
+
+def _lista(nombres: Iterable[str]) -> str:
+    return ", ".join(nombres) or "ninguna"
+
+
+class _Validador:
+    def __init__(self, fragmentos: Mapping[str, str]) -> None:
+        self.errores: list[str] = []
+        self._fragmentos = fragmentos
+        self._agentes: Mapping[str, Any] = {}
+        self._modelos: dict[str, PerfilModelo | None] = {}
+        self._respuestas: Mapping[str, Any] = {}
+        # agente → [(uso, lugar que lo pide, instrucción)]: lo que se le exige a un
+        # agente depende de dónde trabaja, así que primero se recorren las entradas.
+        self._usos: dict[str, list[tuple[str, str, str | None]]] = {}
+
+    def error(self, lugar: str, mensaje: str) -> None:
+        self.errores.append(f"{lugar}: {mensaje}")
+
+    # ── raíz ───────────────────────────────────────────────────────────────
+    def arquitectura(self, datos: Any, nombre: str | None) -> Arquitectura | None:
+        if datos is None or datos == {}:
+            self.error("archivo", "está vacío")
+            return None
+        if not isinstance(datos, Mapping):
+            self.error("archivo", f"debe ser un mapa con las claves {_lista(_CLAVES_RAIZ)}, "
+                                  f"y es {_tipo(datos)}: {visible(datos)}")
+            return None
+        for lugar in lugares_con_llaves(datos):
+            self.error(lugar, "hay un valor con aspecto de llave de proveedor. Las llaves van solo en el "
+                              ".env; si es una llave real, cámbiala, porque ya quedó escrita en el archivo")
+        self._claves(datos, "archivo", _CLAVES_RAIZ, ("nombre", "descripcion", "entradas", "agentes"))
+
+        declarado = self._texto(datos, "nombre", "")
+        if declarado and not NOMBRE_ARQUITECTURA.fullmatch(declarado):
+            self.error("nombre", f"solo admite minúsculas, números y guiones, y es {visible(declarado)}")
+        elif declarado and nombre and declarado != nombre:
+            self.error("nombre", f"es {visible(declarado)} y el archivo se llama {visible(nombre)}: deben ser iguales")
+        descripcion = self._texto(datos, "descripcion", "")
+
+        self._modelos = self._perfiles(datos)
+        self._respuestas = self._nombrados(datos, "respuestas")
+        for clave in self._respuestas:
+            self._texto(self._respuestas, clave, "respuestas")
+        self._agentes = self._nombrados(datos, "agentes")
+        entradas = self._entradas(datos)
+        agentes = {clave: self._agente(clave, crudo) for clave, crudo in self._agentes.items()}
+        if self.errores:
+            return None
+        return Arquitectura(declarado, descripcion.strip(), MappingProxyType(entradas), MappingProxyType(agentes),
+                            MappingProxyType(self._modelos),
+                            MappingProxyType({c: t.strip() for c, t in self._respuestas.items()}))
+
+    # ── modelos ────────────────────────────────────────────────────────────
+    def _perfiles(self, datos: Mapping) -> dict[str, PerfilModelo | None]:
+        perfiles: dict[str, PerfilModelo | None] = {}
+        for nombre, crudo in self._nombrados(datos, "modelos").items():
+            lugar = _dentro("modelos", nombre)
+            perfiles[nombre] = None
+            if nombre in cat.MODELOS_RESERVADOS:
+                self.error(lugar, f"{visible(nombre)} es un nombre reservado para el modelo del .env; usa otro")
+            if not self._mapa(crudo, lugar):
+                continue
+            self._claves(crudo, lugar, ("proveedor", "modelo", "respaldo"), ("proveedor", "modelo"))
+            proveedor = self._texto(crudo, "proveedor", lugar)
+            if proveedor and proveedor not in cat.PROVEEDORES:
+                self.error(f"{lugar}.proveedor", f"proveedor desconocido {visible(proveedor)}; "
+                                                 f"opciones: {_lista(cat.PROVEEDORES)}")
+            modelo = self._texto(crudo, "modelo", lugar)
+            if modelo and not _MODELO.fullmatch(modelo):
+                self.error(f"{lugar}.modelo", f"no es un nombre de modelo válido: {visible(modelo)}")
+            respaldo = self._textos(crudo, "respaldo", lugar, vacia=True, que="proveedor", opciones=cat.PROVEEDORES)
+            if proveedor and proveedor in respaldo:
+                self.error(f"{lugar}.respaldo", f"{visible(proveedor)} ya es el proveedor principal del perfil")
+            perfiles[nombre] = PerfilModelo(nombre, proveedor, modelo, respaldo)
+        return perfiles
+
+    # ── entradas ───────────────────────────────────────────────────────────
+    def _entradas(self, datos: Mapping) -> dict[str, Entrada]:
+        crudas = datos.get("entradas")
+        if "entradas" not in datos or not self._mapa(crudas, "entradas"):
+            return {}
+        for clave in crudas:
+            if clave not in cat.ENTRADAS:
+                self.error("entradas", f"entrada desconocida {visible(clave)}; opciones: {_lista(cat.ENTRADAS)}")
+        entradas = {}
+        for nombre, definida in cat.ENTRADAS.items():
+            if nombre not in crudas:
+                self.error("entradas", f"falta la entrada «{nombre}»; las seis son obligatorias para que "
+                                       "ninguna parte del asistente quede sin atender")
+            elif self._mapa(crudas[nombre], f"entradas.{nombre}"):
+                entradas[nombre] = self._entrada(nombre, definida, crudas[nombre])
+        return entradas
+
+    def _entrada(self, nombre: str, definida: cat.DefEntrada, cruda: Mapping) -> Entrada:
+        lugar = f"entradas.{nombre}"
+        es_imagen = cat.USOS[nombre].clase == cat.IMAGEN
+        con_rutas = nombre == "texto"
+        propias = ("agente", *(("rutas",) if con_rutas else ()), *(("instruccion",) if es_imagen else ()))
+        self._claves(cruda, lugar, (*propias, *definida.partes),
+                     () if con_rutas else propias)
+
+        agente, instruccion, rutas = None, None, {}
+        if con_rutas and "agente" in cruda and "rutas" in cruda:
+            de_mas = cruda["rutas"] if isinstance(cruda["rutas"], Mapping) else ()
+            self.error(lugar, "lleva «agente» o «rutas», no los dos: "
+                              f"agente {visible(cruda['agente'])} y rutas {_lista(_seguros(de_mas))}")
+        elif con_rutas and "agente" not in cruda and "rutas" not in cruda:
+            self.error(lugar, "falta decir quién responde: lleva «agente» o «rutas»")
+        if es_imagen:
+            instruccion = self._texto(cruda, "instruccion", lugar) or None
+        if "agente" in cruda:
+            agente = self._usar_agente(cruda, lugar, nombre, instruccion)
+        if con_rutas and "rutas" in cruda:
+            rutas = self._rutas(cruda["rutas"], f"{lugar}.rutas")
+
+        partes = {parte: self._piezas(cruda, parte, lugar, nombre) for parte in definida.partes}
+        for pieza in definida.piezas_obligatorias:
+            if not any(pieza == p.nombre for piezas in partes.values() for p in piezas):
+                donde = cat.PIEZAS[pieza].parte
+                self.error(f"{lugar}.{donde}", f"falta la pieza «{pieza}», obligatoria en esta entrada")
+        return Entrada(nombre, agente, instruccion, MappingProxyType(rutas), **partes)
+
+    def _rutas(self, crudas: Any, lugar: str) -> dict[str, Ruta]:
+        if not self._mapa(crudas, lugar):
+            return {}
+        rutas = {}
+        if cat.RUTA_POR_DEFECTO not in crudas:
+            self.error(lugar, f"falta la ruta «{cat.RUTA_POR_DEFECTO}», la que se usa cuando ninguna otra aplica; "
+                              f"rutas: {_lista(_seguros(crudas))}")
+        for nombre, cruda in crudas.items():
+            suyo = _dentro(lugar, nombre)
+            self._identificador(nombre, lugar)
+            if not self._mapa(cruda, suyo):
+                continue
+            self._claves(cruda, suyo, ("agente", "respuesta"), ())
+            if ("agente" in cruda) == ("respuesta" in cruda):
+                self.error(suyo, f"lleva «agente» o «respuesta», uno de los dos: {visible(dict(cruda))}")
+                continue
+            if "agente" in cruda:
+                rutas[nombre] = Ruta(nombre, agente=self._usar_agente(cruda, suyo, "texto"))
+                continue
+            respuesta = self._texto(cruda, "respuesta", suyo)
+            if respuesta and respuesta not in self._respuestas:
+                self.error(f"{suyo}.respuesta", f"la respuesta {visible(respuesta)} no existe; "
+                                                f"respuestas: {_lista(_seguros(self._respuestas))}")
+            rutas[nombre] = Ruta(nombre, respuesta=respuesta)
+        return rutas
+
+    def _usar_agente(self, crudo: Mapping, lugar: str, uso: str, instruccion: str | None = None) -> str:
+        """Lee la clave «agente» y anota que ese agente trabaja en `uso`."""
+        agente = self._texto(crudo, "agente", lugar)
+        if not agente:
+            return ""
+        if agente not in self._agentes:
+            self.error(f"{lugar}.agente", f"el agente {visible(agente)} no existe; "
+                                          f"agentes: {_lista(_seguros(self._agentes))}")
+            return agente
+        self._usos.setdefault(agente, []).append((uso, lugar, instruccion))
+        return agente
+
+    # ── piezas ─────────────────────────────────────────────────────────────
+    def _piezas(self, crudo: Mapping, parte: str, lugar: str, entrada: str) -> tuple[Pieza, ...]:
+        if parte not in crudo:
+            return ()
+        lugar, lista = f"{lugar}.{parte}", crudo[parte]
+        if not isinstance(lista, list):
+            self.error(lugar, f"debe ser una lista de piezas, y es {_tipo(lista)}: {visible(lista)}")
+            return ()
+        piezas: list[Pieza] = []
+        for elemento in lista:
+            if isinstance(elemento, Mapping) and len(elemento) == 1:
+                nombre, parametros = next(iter(elemento.items()))
+            else:
+                nombre, parametros = elemento, None
+            if not isinstance(nombre, str):
+                self.error(lugar, "cada pieza se escribe «nombre» o «nombre: { parámetros }», "
+                                  f"y hay {visible(elemento)}")
+                continue
+            definida = cat.PIEZAS.get(nombre)
+            if definida is None:
+                self.error(lugar, f"pieza desconocida {visible(nombre)}; aquí pueden ir: "
+                                  f"{_lista(_piezas_de(entrada, parte))}")
+                continue
+            if (definida.entrada, definida.parte) != (entrada, parte):
+                self.error(lugar, f"la pieza «{nombre}» no va aquí, va en {_sitio(definida)}")
+                continue
+            if any(p.nombre == nombre for p in piezas):
+                self.error(lugar, f"la pieza «{nombre}» está repetida")
+                continue
+            valores = self._parametros(nombre, definida, parametros, f"{lugar}.{nombre}")
+            piezas.append(Pieza(nombre, MappingProxyType(valores)))
+        return tuple(piezas)
+
+    def _parametros(self, pieza: str, definida: cat.DefPieza, crudos: Any, lugar: str) -> dict[str, Any]:
+        crudos = {} if crudos is None else crudos
+        if not self._mapa(crudos, lugar):
+            return {}
+        self._claves(crudos, lugar, tuple(definida.parametros), tuple(definida.parametros), que="parámetro")
+        valores: dict[str, Any] = {}
+        for nombre, parametro in definida.parametros.items():
+            if nombre not in crudos:
+                continue
+            if parametro.tipo in (cat.ENTERO, cat.DECIMAL):
+                valores[nombre] = self._numero(crudos, nombre, lugar, parametro)
+            elif parametro.tipo == cat.LISTA:
+                valores[nombre] = self._textos(crudos, nombre, lugar, que="valor", opciones=parametro.opciones)
+            elif parametro.tipo == cat.INSTRUCCION:
+                valores[nombre] = self._texto(crudos, nombre, lugar)
+        if "agente" in definida.parametros and "agente" in crudos:
+            valores["agente"] = self._usar_agente(crudos, lugar, pieza, valores.get("instruccion"))
+        return valores
+
+    # ── agentes ────────────────────────────────────────────────────────────
+    def _agente(self, nombre: str, crudo: Any) -> Agente | None:
+        lugar = _dentro("agentes", nombre)
+        if not self._mapa(crudo, lugar):
+            return None
+        usos = self._usos.get(nombre, [])
+        clases = list(dict.fromkeys(cat.USOS[uso].clase for uso, _, _ in usos))
+        if len(clases) != 1:
+            if usos:
+                self.error(lugar, "un mismo agente no puede atender " + " y ".join(_QUE_ES[c] for c in clases)
+                           + "; lo piden " + _lista(donde for _, donde, _ in usos))
+            else:
+                self.error(lugar, "ninguna entrada, ruta ni pieza usa este agente: conéctalo o quítalo")
+            self._claves(crudo, lugar, (*dict.fromkeys(c for cs in _CLAVES_AGENTE.values() for c in cs),
+                                        *cat.LIMITES), ("modelo",))
+            self._modelo(crudo, lugar, None)
+            self._que_dice(crudo, lugar)
+            return None
+        clase = clases[0]
+        limites = tuple(dict.fromkeys(limite for uso, _, _ in usos for limite in cat.USOS[uso].limites))
+        self._claves(crudo, lugar, (*_CLAVES_AGENTE[clase], *limites), ("modelo", *limites),
+                     ajenas=("prompt", "instrucciones"))
+        modelo = self._modelo(crudo, lugar, clase)
+        self._que_dice(crudo, lugar, clase)
+
+        fragmentos, prompt, instrucciones = (), "", {}
+        if clase == cat.IMAGEN:
+            if "instrucciones" in crudo:
+                instrucciones = self._instrucciones(crudo, lugar, usos)
+        elif "prompt" in crudo:
+            fragmentos = self._leer_fragmentos(crudo, "prompt", lugar)
+            prompt = unir([self._fragmentos[f] for f in fragmentos if f in self._fragmentos])
+            for uso in dict.fromkeys(uso for uso, _, _ in usos):
+                self._huecos(fragmentos, uso, f"{lugar}.prompt")
+
+        herramientas, antes = None, ()
+        if clase == cat.CHAT:
+            if "herramientas" in crudo:
+                herramientas = self._herramientas(crudo["herramientas"], f"{lugar}.herramientas")
+            antes = self._piezas(crudo, "antes", lugar, "texto")
+            for pieza in antes:
+                necesaria = cat.PIEZAS[pieza.nombre].herramienta
+                tiene = herramientas and (herramientas.disponibles is None or necesaria in herramientas.disponibles)
+                if necesaria and not tiene:
+                    self.error(f"{lugar}.antes", f"la pieza «{pieza.nombre}» necesita la herramienta "
+                                                 f"«{necesaria}», y el agente no la tiene en herramientas.disponibles")
+        topes = {limite: self._numero(crudo, limite, lugar, cat.LIMITES[limite]) for limite in limites
+                 if limite in crudo}
+        return Agente(nombre, modelo, fragmentos, prompt, MappingProxyType(instrucciones), herramientas, antes, **topes)
+
+    def _que_dice(self, crudo: Mapping, lugar: str, clase: str | None = None) -> None:
+        """Un agente trae «prompt» (texto) o «instrucciones» (imágenes), según dónde trabaja."""
+        tiene = [clave for clave in ("prompt", "instrucciones") if clave in crudo]
+        if not tiene:
+            self.error(lugar, "falta «prompt» (o «instrucciones», si recibe imágenes): el agente no sabría qué hacer")
+        elif len(tiene) == 2:
+            self.error(lugar, "lleva «prompt» o «instrucciones», no los dos")
+        elif clase and (clase == cat.IMAGEN) != (tiene[0] == "instrucciones"):
+            correcta = "instrucciones" if clase == cat.IMAGEN else "prompt"
+            self.error(lugar, f"atiende {_QUE_ES[clase]}, así que lleva «{correcta}» y no «{tiene[0]}»")
+
+    def _modelo(self, crudo: Mapping, lugar: str, clase: str | None) -> str:
+        modelo = self._texto(crudo, "modelo", lugar)
+        lugar = f"{lugar}.modelo"
+        if not modelo:
+            return modelo
+        if modelo not in cat.MODELOS_RESERVADOS and modelo not in self._modelos:
+            self.error(lugar, f"el perfil de modelo {visible(modelo)} no existe; opciones: "
+                              f"{_lista((*cat.MODELOS_RESERVADOS, *_seguros(self._modelos)))}")
+            return modelo
+        perfil = self._modelos.get(modelo) if modelo not in cat.MODELOS_RESERVADOS else None
+        if clase == cat.IMAGEN:
+            regla = f"el agente recibe imágenes y solo acepta {cat.ENV_IMAGENES} o un perfil de gemini sin respaldo"
+            if modelo == cat.ENV_TEXTO:
+                self.error(lugar, f"{regla}, y tiene {visible(modelo)}")
+            elif perfil and perfil.proveedor != cat.PROVEEDOR_IMAGENES:
+                self.error(lugar, f"{regla}, y el perfil {visible(modelo)} es de {visible(perfil.proveedor)}")
+            if perfil and perfil.respaldo:
+                self.error(lugar, f"{regla}, y el perfil {visible(modelo)} tiene respaldo "
+                                  f"{visible(', '.join(perfil.respaldo))}")
+        elif clase and modelo == cat.ENV_IMAGENES:
+            self.error(lugar, f"{visible(modelo)} es solo para agentes que reciben imágenes; "
+                              f"usa {cat.ENV_TEXTO} o un perfil de «modelos»")
+        return modelo
+
+    # ── prompts ────────────────────────────────────────────────────────────
+    def _leer_fragmentos(self, crudo: Mapping, clave: str, lugar: str) -> tuple[str, ...]:
+        """Los nombres de la lista, después de comprobar que cada fragmento existe."""
+        nombres = self._textos(crudo, clave, lugar, que="fragmento")
+        for nombre in nombres:
+            if nombre not in self._fragmentos:
+                self.error(f"{lugar}.{clave}", f"el fragmento {visible(nombre)} no existe en prompts/; "
+                                               f"fragmentos: {_lista(sorted(self._fragmentos))}")
+            elif not self._fragmentos[nombre].strip():
+                self.error(f"{lugar}.{clave}", f"el fragmento {visible(nombre)} está vacío")
+            elif parece_llave(self._fragmentos[nombre]):
+                self.error(f"{lugar}.{clave}", f"el fragmento {visible(nombre)} trae un valor con aspecto de llave")
+        return nombres
+
+    def _huecos(self, fragmentos: Iterable[str], uso: str, lugar: str) -> None:
+        """Los huecos los fija el catálogo por uso: uno de más llegaría tal cual al
+        modelo (o haría fallar el relleno) y uno de menos le quitaría un dato."""
+        definido = cat.USOS[uso]
+        presentes: set[str] = set()
+        existentes = [f for f in fragmentos if f in self._fragmentos]
+        for nombre in existentes:
+            try:
+                suyos = huecos(self._fragmentos[nombre], definido.relleno)
+            except ValueError:
+                self.error(lugar, f"en el fragmento {visible(nombre)} hay llaves «{{ }}» que no son un hueco; "
+                                  f"para «{uso}» las literales van dobles: «{{{{ }}}}»")
+                return
+            for hueco in sorted(suyos - set(definido.huecos)):
+                self.error(lugar, f"hueco desconocido {visible('{' + hueco + '}')} en el fragmento {visible(nombre)}; "
+                                  f"«{uso}» rellena: {_lista(definido.huecos)}")
+            presentes |= suyos
+        for hueco in definido.huecos:
+            if existentes and hueco not in presentes:
+                self.error(lugar, f"falta el hueco «{{{hueco}}}», que «{uso}» necesita, en {_lista(existentes)}")
+
+    def _instrucciones(self, crudo: Mapping, lugar: str, usos: list[tuple[str, str, str | None]]) -> dict[str, str]:
+        nombres = self._leer_fragmentos(crudo, "instrucciones", lugar)
+        for uso, donde, instruccion in usos:
+            if not instruccion:
+                continue  # ya se informó que falta
+            if instruccion not in nombres:
+                self.error(f"{donde}.instruccion", f"{lugar} no tiene la instrucción {visible(instruccion)}; "
+                                                   f"tiene: {_lista(_seguros(nombres))}")
+            else:
+                self._huecos([instruccion], uso, f"{lugar}.instrucciones")
+        return {nombre: self._fragmentos[nombre] for nombre in nombres if nombre in self._fragmentos}
+
+    # ── herramientas ───────────────────────────────────────────────────────
+    def _herramientas(self, crudas: Any, lugar: str) -> Herramientas | None:
+        if not self._mapa(crudas, lugar):
+            return None
+        self._claves(crudas, lugar, ("disponibles", "primera_vuelta"), ("disponibles",))
+        disponibles = None
+        if crudas.get("disponibles") != cat.TODAS:
+            disponibles = self._nombres_herramientas(crudas, "disponibles", lugar)
+        primera = None
+        if "primera_vuelta" in crudas and self._mapa(crudas["primera_vuelta"], f"{lugar}.primera_vuelta"):
+            cruda, suyo = crudas["primera_vuelta"], f"{lugar}.primera_vuelta"
+            self._claves(cruda, suyo, ("mas_parecidas", *_LISTAS_PRIMERA_VUELTA), ("mas_parecidas",))
+            listas = {}
+            for clave in _LISTAS_PRIMERA_VUELTA:
+                listas[clave] = self._nombres_herramientas(cruda, clave, suyo, vacia=True)
+                for herramienta in listas[clave]:
+                    if disponibles and herramienta in cat.HERRAMIENTAS and herramienta not in disponibles:
+                        self.error(f"{suyo}.{clave}", f"{visible(herramienta)} no está en las disponibles del agente")
+            mas_parecidas = self._numero(cruda, "mas_parecidas", suyo, cat.MAS_PARECIDAS) \
+                if "mas_parecidas" in cruda else 0
+            primera = PrimeraVuelta(mas_parecidas, **listas)
+        return Herramientas(disponibles, primera)
+
+    def _nombres_herramientas(self, crudo: Mapping, clave: str, lugar: str, vacia: bool = False) -> tuple[str, ...]:
+        nombres = self._textos(crudo, clave, lugar, vacia=vacia, que="herramienta",
+                               opciones=(*cat.HERRAMIENTAS, *cat.HERRAMIENTAS_OCULTAS), mostrar=cat.HERRAMIENTAS)
+        for nombre in nombres:
+            if nombre in cat.HERRAMIENTAS_OCULTAS:
+                self.error(f"{lugar}.{clave}", f"{visible(nombre)} solo se ejecuta cuando la persona escribe "
+                                               "«confirmo»: ningún agente la puede tener")
+        return nombres
+
+    # ── lectura de valores ─────────────────────────────────────────────────
+    def _mapa(self, valor: Any, lugar: str) -> bool:
+        if isinstance(valor, Mapping):
+            return True
+        self.error(lugar, f"debe ser un mapa «clave: valor», y es {_tipo(valor)}: {visible(valor)}")
+        return False
+
+    def _claves(self, crudo: Mapping, lugar: str, permitidas: tuple[str, ...], obligatorias: tuple[str, ...],
+                que: str = "clave", ajenas: tuple[str, ...] = ()) -> None:
+        """Ni una clave de más (sería un error de escritura que nadie notaría) ni una de
+        menos. `ajenas`: las que otra regla ya informa con un mensaje mejor."""
+        a = "o" if que == "parámetro" else "a"
+        for clave in crudo:
+            if clave not in permitidas and clave not in ajenas:
+                self.error(lugar, f"{que} desconocid{a} {visible(clave)}; opciones: {_lista(permitidas)}")
+        for clave in obligatorias:
+            if clave not in crudo:
+                self.error(lugar, f"falta {'el' if a == 'o' else 'la'} {que} «{clave}»")
+
+    def _texto(self, crudo: Mapping, clave: Any, lugar: str) -> str:
+        """El texto de una clave; vacío si no está (lo informa _claves) o no sirve."""
+        if clave not in crudo:
+            return ""
+        valor = crudo[clave]
+        if isinstance(valor, str) and valor.strip():
+            return valor
+        self.error(_dentro(lugar, clave), f"debe ser un texto, y es {_tipo(valor)}: {visible(valor)}")
+        return ""
+
+    def _textos(self, crudo: Mapping, clave: str, lugar: str, vacia: bool = False, que: str = "valor",
+                opciones: tuple[str, ...] | None = None, mostrar: tuple[str, ...] | None = None) -> tuple[str, ...]:
+        if clave not in crudo:
+            return ()
+        lista, lugar = crudo[clave], f"{lugar}.{clave}"
+        if not isinstance(lista, list):
+            self.error(lugar, f"debe ser una lista «[a, b]», y es {_tipo(lista)}: {visible(lista)}")
+            return ()
+        if not lista and not vacia:
+            self.error(lugar, "la lista está vacía")
+        textos: list[str] = []
+        for valor in lista:
+            if not isinstance(valor, str) or not valor.strip():
+                self.error(lugar, f"cada {que} debe ser un texto, y hay {_tipo(valor)}: {visible(valor)}")
+            elif valor in textos:
+                self.error(lugar, f"{que} repetid{'a' if que == 'herramienta' else 'o'}: {visible(valor)}")
+            elif opciones is not None and valor not in opciones:
+                self.error(lugar, f"{que} desconocid{'a' if que == 'herramienta' else 'o'} {visible(valor)}; "
+                                  f"opciones: {_lista(mostrar or opciones)}")
+            else:
+                textos.append(valor)
+        return tuple(textos)
+
+    def _numero(self, crudo: Mapping, clave: str, lugar: str, parametro: cat.Parametro) -> int | float:
+        valor, lugar = crudo[clave], f"{lugar}.{clave}"
+        entero = parametro.tipo == cat.ENTERO
+        # En Python True es un entero: sin esto «max_vueltas: true» valdría 1.
+        if isinstance(valor, bool) or not isinstance(valor, int if entero else (int, float)):
+            self.error(lugar, f"debe ser un número {'entero' if entero else 'decimal'}, "
+                              f"y es {_tipo(valor)}: {visible(valor)}")
+            return 0
+        if not parametro.minimo <= valor <= parametro.maximo:  # NaN tampoco pasa
+            self.error(lugar, f"debe estar entre {parametro.minimo} y {parametro.maximo}, y es {visible(valor)}")
+            return 0
+        return valor if entero else float(valor)
+
+    def _nombrados(self, datos: Mapping, clave: str) -> Mapping[str, Any]:
+        """Una sección opcional cuyas claves son nombres que pone quien escribe el archivo."""
+        if clave not in datos or not self._mapa(datos[clave], clave):
+            return {}
+        for nombre in datos[clave]:
+            self._identificador(nombre, clave)
+        return {nombre: valor for nombre, valor in datos[clave].items() if isinstance(nombre, str)}
+
+    def _identificador(self, nombre: Any, lugar: str) -> None:
+        if not isinstance(nombre, str) or not IDENTIFICADOR.fullmatch(nombre):
+            self.error(lugar, "los nombres van en minúsculas, sin tildes ni espacios (letras, números y «_», "
+                              f"empezando por letra), y hay {visible(nombre)}")
+
+
+def _tipo(valor: Any) -> str:
+    if valor is None:
+        return "nada"
+    if isinstance(valor, bool):
+        return "un sí/no"
+    if isinstance(valor, str):
+        return "un texto"
+    if isinstance(valor, int):
+        return "un número entero"
+    if isinstance(valor, float):
+        return "un número decimal"
+    if isinstance(valor, Mapping):
+        return "un mapa"
+    return "una lista" if isinstance(valor, (list, tuple)) else "otro tipo de valor"
+
+
+def _seguros(nombres: Iterable[Any]) -> list[str]:
+    """Nombres que se pueden poner en un mensaje: en una línea, cortos y sin los que parecen llaves."""
+    return ["(oculto)" if parece_llave(str(n)) else " ".join(str(n).split())[:60] for n in nombres]
+
+
+def _piezas_de(entrada: str, parte: str) -> list[str]:
+    return [n for n, p in cat.PIEZAS.items() if (p.entrada, p.parte) == (entrada, parte)]
+
+
+def _sitio(pieza: cat.DefPieza) -> str:
+    if pieza.parte == "antes":
+        return "«antes» de un agente de chat"
+    return f"entradas.{pieza.entrada}.{pieza.parte}"

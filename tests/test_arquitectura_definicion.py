@@ -1,0 +1,643 @@
+"""El formato de las arquitecturas (specs/arquitectura-modular.md): actual.yaml describe el
+bot de hoy, y un archivo mal escrito se rechaza diciendo dónde está cada error.
+
+Sin red, sin base de datos y sin modelos. Las constantes de hoy se leen del código fuente
+con `ast`, sin importarlo. Cuando la subtarea que conecta una parte quite su constante, la
+comparación con ella se omite y queda la huella o el valor escrito aquí."""
+
+import ast
+import copy
+import dataclasses
+import hashlib
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from app.adapters.arquitectura.cargador import CARPETA, arquitecturas_disponibles, cargar_arquitectura
+from app.domain.arquitectura import catalogo
+from app.domain.arquitectura.definicion import ErrorArquitectura
+from app.domain.arquitectura.llaves import parece_llave
+from app.domain.arquitectura.prompts import rellenar
+from app.domain.arquitectura.validacion import validar
+from app.domain.services.atributos_sitio import esquema_para_prompt
+
+RAIZ = Path(__file__).resolve().parents[1]
+ORQUESTADOR = "app/domain/services/agent_orchestrator.py"
+CARGA = "app/domain/services/carga_documentos.py"
+VALIDACION = "app/domain/services/validacion_datos.py"
+FILTRO = "app/domain/services/filtro_descripciones.py"
+VISION = "app/adapters/vision/gemini_vision.py"
+OBSERVADOR = "app/adapters/vision/gemini_observador.py"
+
+FRAGMENTOS = {r.stem: r.read_text(encoding="utf-8") for r in (CARPETA / "prompts").glob("*.txt")}
+
+
+def constante(archivo: str, nombre: str):
+    """El valor de una constante del código, o skip si ya se quitó."""
+    ruta = RAIZ / archivo
+    for nodo in ast.parse(ruta.read_text(encoding="utf-8")).body if ruta.exists() else []:
+        if isinstance(nodo, ast.Assign) and getattr(nodo.targets[0], "id", None) == nombre:
+            return ast.literal_eval(nodo.value)
+    pytest.skip(f"{nombre} ya no está en {archivo}: lo cuida el valor fijado en esta prueba")
+
+
+# ── actual.yaml es el bot de hoy ───────────────────────────────────────────
+
+# agente, instrucción (None: su prompt), archivo, constante y sha256 del texto
+PROMPTS = [
+    ("general", None, ORQUESTADOR, "SYSTEM_PROMPT",
+     "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"),
+    ("revisor_descripcion", None, CARGA, "PROMPT_DESCRIPCION",
+     "ddd293014f03d9e8ce5bdb9777b39c2acda620fdb4c77afdff23a34b5cb9a347"),
+    ("revisor_documentos", None, CARGA, "PROMPT_REVISION",
+     "0aef1cde0bca0cf1f0de6d184c80731aacca8d4edcbf43f17048ae4d52eeaaef"),
+    ("validador_datos", None, VALIDACION, "PROMPT_VALIDACION",
+     "7d2d1681fc77f40c74a1e103cb37de2d7dbbce04d71395cd521f88d29afe3184"),
+    ("filtro_descripciones", None, FILTRO, "PROMPT",
+     "624b158a1e7e8aaa0b9e7c30aee156e65fbefede7035c6c0aedffc1c73d4193b"),
+    ("imagenes", "revisar_imagen", VISION, "PROMPT_IMAGEN",
+     "cb4c951da74f5797536e8818ae051bbf6154678237e30ab58486bac47e27fb22"),
+    ("imagenes", "observar_foto", OBSERVADOR, "PROMPT",
+     "737df83fcd93380618f32817e5851d1763bb471466c3e8dc33ded3e2d45b2e13"),
+    ("imagenes", "detallar_foto", OBSERVADOR, "PROMPT_DETALLE",
+     "16a08bf6cb32994d3d97fc1744c5bf3991877e555442ca74169adc41f39a8b3e"),
+]
+IDS = [p[3] + ":" + (p[1] or p[0]) for p in PROMPTS]
+
+
+def prompt_de(agente: str, instruccion: str | None) -> str:
+    definido = cargar_arquitectura("actual").agentes[agente]
+    return definido.instrucciones[instruccion] if instruccion else definido.prompt
+
+
+@pytest.mark.parametrize("agente,instruccion,archivo,nombre,huella", PROMPTS, ids=IDS)
+def test_prompt_identico_a_la_constante(agente, instruccion, archivo, nombre, huella):
+    assert prompt_de(agente, instruccion).encode() == constante(archivo, nombre).encode()
+
+
+@pytest.mark.parametrize("agente,instruccion,archivo,nombre,huella", PROMPTS, ids=IDS)
+def test_prompt_conserva_su_huella(agente, instruccion, archivo, nombre, huella):
+    assert hashlib.sha256(prompt_de(agente, instruccion).encode()).hexdigest() == huella
+
+
+def test_huecos_se_rellenan_como_hoy():
+    esquema = esquema_para_prompt()
+    # Un valor con llaves no se vuelve a interpretar.
+    dicho = "una foto {rara} de {esquema}"
+    casos = [
+        ("imagen", "imagenes", "revisar_imagen", {"descripcion": dicho}, str.format),
+        ("foto_de_grupo", "imagenes", "observar_foto", {"esquema": esquema}, str.format),
+        ("texto_de_grupo", "filtro_descripciones", None, {"esquema": esquema}, str.format),
+        ("validar_datos", "validador_datos", None, {"categorias": dicho},
+         lambda texto, categorias: texto.replace("{categorias}", categorias)),
+        ("detallar_foto", "imagenes", "detallar_foto", {}, lambda texto: texto),
+        ("documento", "revisor_documentos", None, {}, lambda texto: texto),
+    ]
+    for uso, agente, instruccion, valores, como_hoy in casos:
+        texto = prompt_de(agente, instruccion)
+        assert rellenar(uso, texto, **valores) == como_hoy(texto, **valores), uso
+    with pytest.raises(ValueError):
+        rellenar("imagen", prompt_de("imagenes", "revisar_imagen"), otro="x")
+
+
+def _pieza(piezas, nombre):
+    return next(p for p in piezas if p.nombre == nombre).parametros
+
+
+def test_actual_trae_los_valores_de_hoy():
+    a = cargar_arquitectura("actual")
+    general = a.agentes["general"]
+    primera = general.herramientas.primera_vuelta
+    assert general.herramientas.disponibles is None  # todas
+    assert general.max_vueltas == 7
+    assert primera.mas_parecidas == 3
+    assert primera.siempre == ("listar_sitios",)
+    assert primera.con_sesion == ("consultar_observaciones_grupo",)
+    assert set(primera.si_pide_excel) == {"consultar_mediciones", "consultar_datos_campo",
+                                          "consultar_mediciones_chat", "consultar_observaciones_grupo"}
+    assert _pieza(general.antes, "diccionario_previo") == {"parecido_minimo": 0.86, "max_terminos": 2}
+    assert [p.nombre for p in a.entradas["texto"].pasos] == ["respuestas_fijas"]
+    assert [p.nombre for p in a.entradas["texto"].salida] == [
+        "texto_plano", "sin_tablas_ni_citas", "frase_diccionario", "oferta_excel"]
+    despues = a.entradas["imagen"].despues
+    assert _pieza(despues, "relacionar_diccionario") == {"parecido_minimo": 0.86, "max_terminos": 2}
+    assert _pieza(despues, "relacionar_mediciones") == {"gases": ("CO2", "CH4")}
+    assert a.agentes["revisor_documentos"].max_caracteres == 6000
+    assert a.agentes["revisor_descripcion"].max_caracteres is None  # hoy no se recorta
+    assert a.agentes["validador_datos"].max_lineas == 15
+    assert a.agentes["filtro_descripciones"].max_caracteres == 1500
+    assert _pieza(a.entradas["documento"].despues, "validar_datos") == {"agente": "validador_datos"}
+    assert _pieza(a.entradas["foto_de_grupo"].en_segundo_plano, "detallar_foto") == {
+        "agente": "imagenes", "instruccion": "detallar_foto"}
+    assert (a.entradas["imagen"].instruccion, a.entradas["foto_de_grupo"].instruccion) == (
+        "revisar_imagen", "observar_foto")
+
+
+@pytest.mark.parametrize("archivo,nombre,valor", [
+    (ORQUESTADOR, "MAX_TURNS", lambda a: a.agentes["general"].max_vueltas),
+    (ORQUESTADOR, "SIEMPRE_VISIBLES", lambda a: set(a.agentes["general"].herramientas.primera_vuelta.siempre)),
+    (ORQUESTADOR, "VISIBLES_CON_SESION",
+     lambda a: set(a.agentes["general"].herramientas.primera_vuelta.con_sesion)),
+    (ORQUESTADOR, "HERRAMIENTAS_EXPORTABLES",
+     lambda a: set(a.agentes["general"].herramientas.primera_vuelta.si_pide_excel)),
+    (ORQUESTADOR, "PARECIDO_DICCIONARIO_PREVIO",
+     lambda a: _pieza(a.agentes["general"].antes, "diccionario_previo")["parecido_minimo"]),
+    (ORQUESTADOR, "MAX_TERMINOS_PREVIOS",
+     lambda a: _pieza(a.agentes["general"].antes, "diccionario_previo")["max_terminos"]),
+    (CARGA, "MUESTRA_REVISION", lambda a: a.agentes["revisor_documentos"].max_caracteres),
+    (CARGA, "PARECIDO_DICCIONARIO_IMAGEN",
+     lambda a: _pieza(a.entradas["imagen"].despues, "relacionar_diccionario")["parecido_minimo"]),
+    (CARGA, "MAX_TERMINOS_IMAGEN",
+     lambda a: _pieza(a.entradas["imagen"].despues, "relacionar_diccionario")["max_terminos"]),
+    (VALIDACION, "LINEAS_MUESTRA", lambda a: a.agentes["validador_datos"].max_lineas),
+], ids=lambda x: x if isinstance(x, str) and x.isupper() else "")
+def test_valor_igual_a_la_constante(archivo, nombre, valor):
+    assert valor(cargar_arquitectura("actual")) == constante(archivo, nombre)
+
+
+def test_actual_no_define_perfiles():
+    a = cargar_arquitectura("actual")
+    assert not a.modelos
+    assert {n: g.modelo for n, g in a.agentes.items()} == {
+        "general": "env_texto", "revisor_descripcion": "env_texto", "revisor_documentos": "env_texto",
+        "validador_datos": "env_texto", "filtro_descripciones": "env_texto", "imagenes": "env_imagenes"}
+
+
+@pytest.mark.parametrize("ruta", sorted(CARPETA.glob("*.yaml")), ids=lambda r: r.name)
+def test_todas_las_arquitecturas_del_repositorio_son_validas(ruta):
+    assert cargar_arquitectura(ruta.stem).nombre == ruta.stem
+
+
+def test_actual_esta_disponible():
+    assert "actual" in arquitecturas_disponibles()
+
+
+def test_la_definicion_no_se_puede_cambiar():
+    a = cargar_arquitectura("actual")
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        a.agentes["general"].max_vueltas = 9
+    with pytest.raises(TypeError):
+        a.agentes["otro"] = None
+    with pytest.raises(TypeError):
+        a.agentes["general"].antes[0].parametros["max_terminos"] = 9
+
+
+# ── el catálogo coincide con el código ─────────────────────────────────────
+
+def test_herramientas_conocidas_son_las_del_codigo():
+    """Las locales (ToolSpec en app/adapters/tools) y las del servidor MCP. Si se agrega
+    una herramienta, hay que sumarla al catálogo."""
+    nombres, ocultas = set(), set()
+    for ruta in (RAIZ / "app/adapters/tools").glob("*.py"):
+        for nodo in ast.walk(ast.parse(ruta.read_text(encoding="utf-8"))):
+            if isinstance(nodo, ast.Call) and getattr(nodo.func, "id", "") == "ToolSpec":
+                nombres |= {k.value.value for k in nodo.keywords
+                            if k.arg == "name" and isinstance(k.value, ast.Constant)}
+            if isinstance(nodo, ast.Assign) and getattr(nodo.targets[0], "id", "") == "ocultas":
+                ocultas |= set(ast.literal_eval(nodo.value))
+    for nodo in ast.walk(ast.parse((RAIZ / "mcp_server/__main__.py").read_text(encoding="utf-8"))):
+        if isinstance(nodo, ast.Call) and getattr(nodo.func, "attr", "") == "add_tool":
+            nombres.add(nodo.args[0].id)
+    assert nombres == set(catalogo.HERRAMIENTAS)
+    assert ocultas == set(catalogo.HERRAMIENTAS_OCULTAS)
+
+
+def test_proveedores_conocidos_son_los_del_container():
+    arbol = ast.parse((RAIZ / "app/bootstrap/container.py").read_text(encoding="utf-8"))
+    claves = [{k.value for k in n.value.keys} for n in arbol.body
+              if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "PROVEEDORES_LLM"]
+    assert claves == [set(catalogo.PROVEEDORES)]
+
+
+def test_el_dominio_no_importa_yaml_adaptadores_ni_fastapi():
+    permitidos = {"app.domain.arquitectura"}
+    archivos = sorted((RAIZ / "app/domain/arquitectura").glob("**/*.py"))
+    assert archivos
+    for ruta in archivos:
+        for nodo in ast.walk(ast.parse(ruta.read_text(encoding="utf-8"))):
+            if isinstance(nodo, ast.Import):
+                modulos = [alias.name for alias in nodo.names]
+            elif isinstance(nodo, ast.ImportFrom):
+                assert nodo.level == 0, f"import relativo en {ruta.name}"
+                modulos = [nodo.module]
+            else:
+                continue
+            for modulo in modulos:
+                propio = any(modulo == p or modulo.startswith(p + ".") for p in permitidos)
+                assert propio or modulo.split(".")[0] in sys.stdlib_module_names, f"{ruta.name} importa {modulo}"
+                assert modulo.split(".")[0] not in {"pathlib", "os", "io"}, f"{ruta.name} usa archivos"
+
+
+# ── un archivo mal escrito se rechaza ──────────────────────────────────────
+
+@pytest.fixture
+def carpeta(tmp_path):
+    """Una carpeta de arquitecturas aparte, con los fragmentos de verdad y algunos malos."""
+    (tmp_path / "prompts").mkdir()
+    propios = {
+        "base": "Eres el asistente.", "datos": "Consulta las mediciones.",
+        "hueco_raro": "Hola {persona}", "sin_doblar": '{esquema} y {"json": true}',
+        "con_atributo": "{esquema.__class__}", "en_blanco": "  \n",
+    }
+    for nombre, texto in {**FRAGMENTOS, **propios}.items():
+        (tmp_path / "prompts" / f"{nombre}.txt").write_text(texto, encoding="utf-8")
+    return tmp_path
+
+
+@pytest.fixture
+def datos():
+    return copy.deepcopy(yaml.safe_load((CARPETA / "actual.yaml").read_text(encoding="utf-8")))
+
+
+def errores_de(carpeta, contenido) -> str:
+    """El mensaje completo con el que se rechaza `contenido` (datos o texto YAML)."""
+    texto = contenido if isinstance(contenido, str) else yaml.safe_dump(contenido, allow_unicode=True)
+    (carpeta / "actual.yaml").write_text(texto, encoding="utf-8")
+    with pytest.raises(ErrorArquitectura) as excepcion:
+        cargar_arquitectura("actual", carpeta)
+    assert "actual.yaml" in str(excepcion.value)
+    return str(excepcion.value)
+
+
+def _poner(*camino_y_valor):
+    *camino, clave, valor = camino_y_valor
+
+    def cambio(d):
+        for paso in camino:
+            d = d[paso]
+        d[clave] = valor
+    return cambio
+
+
+def _quitar(*camino):
+    def cambio(d):
+        for paso in camino[:-1]:
+            d = d[paso]
+        del d[camino[-1]]
+    return cambio
+
+
+def _rutas(rutas, **mas):
+    def cambio(d):
+        d["entradas"]["texto"] = {"rutas": rutas}
+        d.update(mas)
+    return cambio
+
+
+TEXTO, GENERAL = ("entradas", "texto"), ("agentes", "general")
+PRIMERA = (*GENERAL, "herramientas", "primera_vuelta")
+AGENTE = {"agente": "general"}
+
+# caso: (cambio sobre actual.yaml, lo que el mensaje debe nombrar: lugar, regla y valor)
+CASOS = {
+    "pieza desconocida": (_poner(*TEXTO, "salida", ["resumir"]),
+                          ["entradas.texto.salida", "pieza desconocida", "resumir"]),
+    "pieza en una entrada que no le toca": (
+        _poner("entradas", "documento", "despues",
+               [{"validar_datos": {"agente": "validador_datos"}}, {"relacionar_mediciones": {"gases": ["CO2"]}}]),
+        ["entradas.documento.despues", "relacionar_mediciones", "va en entradas.imagen.despues"]),
+    "pieza en una parte que no le toca": (_poner(*TEXTO, "pasos", ["texto_plano"]),
+                                          ["entradas.texto.pasos", "texto_plano", "va en entradas.texto.salida"]),
+    "pieza de agente en la entrada": (
+        _poner(*TEXTO, "pasos", [{"diccionario_previo": {"parecido_minimo": 0.8, "max_terminos": 2}}]),
+        ["entradas.texto.pasos", "diccionario_previo", "«antes» de un agente"]),
+    "pieza repetida": (_poner(*TEXTO, "salida", ["texto_plano", "texto_plano"]), ["texto_plano", "repetida"]),
+    "pieza mal escrita": (_poner(*TEXTO, "salida", [["texto_plano"]]), ["entradas.texto.salida", "texto_plano"]),
+    "parte que no es de la entrada": (_poner("entradas", "imagen", "salida", ["texto_plano"]),
+                                      ["entradas.imagen", "clave desconocida", "salida"]),
+    "parámetro desconocido": (
+        _poner(*GENERAL, "antes", [{"diccionario_previo": {"parecido_minimo": 0.8, "max_terminos": 2, "top": 4}}]),
+        ["agentes.general.antes.diccionario_previo", "parámetro desconocido", "top"]),
+    "parámetro que falta": (_poner(*GENERAL, "antes", [{"diccionario_previo": {"parecido_minimo": 0.8}}]),
+                            ["agentes.general.antes.diccionario_previo", "max_terminos"]),
+    "parámetro fuera de rango": (
+        _poner(*GENERAL, "antes", [{"diccionario_previo": {"parecido_minimo": 1.5, "max_terminos": 2}}]),
+        ["agentes.general.antes.diccionario_previo.parecido_minimo", "entre 0 y 1", "1.5"]),
+    "parámetro que no es un número": (
+        _poner(*GENERAL, "antes", [{"diccionario_previo": {"parecido_minimo": float("nan"), "max_terminos": True}}]),
+        ["parecido_minimo", "nan", "max_terminos", "número entero", "True"]),
+    "gas desconocido": (_poner("entradas", "imagen", "despues", [{"relacionar_mediciones": {"gases": ["SO2"]}}]),
+                        ["entradas.imagen.despues.relacionar_mediciones.gases", "SO2"]),
+    "límite fuera de rango": (_poner(*GENERAL, "max_vueltas", 700), ["agentes.general.max_vueltas", "700"]),
+    "límite que falta": (_quitar("agentes", "revisor_documentos", "max_caracteres"),
+                         ["agentes.revisor_documentos", "max_caracteres"]),
+    "límite que no aplica": (_poner(*GENERAL, "max_lineas", 5), ["agentes.general", "max_lineas"]),
+    "entrada que falta": (_quitar("entradas", "imagen"), ["entradas", "falta la entrada «imagen»"]),
+    "entrada desconocida": (_poner("entradas", "correo", AGENTE), ["entrada desconocida", "correo"]),
+    "documento sin validar_datos": (_quitar("entradas", "documento", "despues"),
+                                    ["entradas.documento.despues", "validar_datos", "obligatoria"]),
+    "texto con agente y rutas": (_poner(*TEXTO, "rutas", {"por_defecto": AGENTE}),
+                                 ["entradas.texto", "no los dos", "general", "por_defecto"]),
+    "texto sin agente ni rutas": (_quitar(*TEXTO, "agente"), ["entradas.texto", "«agente» o «rutas»"]),
+    "otra entrada con rutas": (_poner("entradas", "documento", "rutas", {"por_defecto": AGENTE}),
+                               ["entradas.documento", "rutas"]),
+    "agente inexistente en una entrada": (_poner("entradas", "documento", "agente", "nadie"),
+                                          ["entradas.documento.agente", "nadie", "no existe"]),
+    "agente inexistente en una pieza": (
+        _poner("entradas", "documento", "despues", [{"validar_datos": {"agente": "nadie"}}]),
+        ["entradas.documento.despues.validar_datos.agente", "nadie", "no existe"]),
+    "ruta a un agente inexistente": (_rutas({"datos": {"agente": "nadie"}, "por_defecto": AGENTE}),
+                                     ["entradas.texto.rutas.datos.agente", "nadie", "no existe"]),
+    "ruta a una respuesta inexistente": (_rutas({"fuera": {"respuesta": "nada"}, "por_defecto": AGENTE}),
+                                         ["entradas.texto.rutas.fuera.respuesta", "nada", "no existe"]),
+    "rutas sin por_defecto": (_rutas({"datos": AGENTE}), ["entradas.texto.rutas", "por_defecto", "datos"]),
+    "ruta con agente y respuesta": (
+        _rutas({"por_defecto": {"agente": "general", "respuesta": "fija"}}, respuestas={"fija": "Hola"}),
+        ["entradas.texto.rutas.por_defecto", "uno de los dos"]),
+    "respuesta sin texto": (_poner("respuestas", {"fuera": " "}), ["respuestas.fuera", "debe ser un texto"]),
+    "agente sin prompt ni instrucciones": (_quitar(*GENERAL, "prompt"), ["agentes.general", "falta «prompt»"]),
+    "agente con prompt e instrucciones": (_poner(*GENERAL, "instrucciones", ["detallar_foto"]),
+                                          ["agentes.general", "no los dos"]),
+    "agente de imágenes con prompt": (_poner("agentes", "imagenes", {"modelo": "env_imagenes", "prompt": ["base"]}),
+                                      ["agentes.imagenes", "imágenes", "«instrucciones»"]),
+    "agente que nadie usa": (_poner("agentes", "suelto", {"modelo": "env_texto", "prompt": ["base"]}),
+                             ["agentes.suelto", "ninguna entrada"]),
+    "agente para texto y para imágenes": (_poner("entradas", "descripcion_de_archivo", {"agente": "imagenes"}),
+                                          ["agentes.imagenes", "no puede atender"]),
+    "instrucción que el agente no tiene": (_poner("entradas", "imagen", "instruccion", "contar_vacas"),
+                                           ["entradas.imagen.instruccion", "contar_vacas", "agentes.imagenes"]),
+    "instrucción de una pieza que el agente no tiene": (
+        _poner("entradas", "foto_de_grupo", "en_segundo_plano",
+               [{"detallar_foto": {"agente": "imagenes", "instruccion": "contar_vacas"}}]),
+        ["entradas.foto_de_grupo.en_segundo_plano.detallar_foto.instruccion", "contar_vacas"]),
+    "fragmento que no existe": (_poner(*GENERAL, "prompt", ["base", "perdido"]),
+                                ["agentes.general.prompt", "perdido", "no existe"]),
+    "fragmento con ruta": (_poner(*GENERAL, "prompt", ["../../config"]),
+                           ["agentes.general.prompt", "../../config", "no existe"]),
+    "fragmento vacío": (_poner(*GENERAL, "prompt", ["en_blanco"]), ["agentes.general.prompt", "en_blanco", "vacío"]),
+    "prompt que no es una lista": (_poner(*GENERAL, "prompt", "general"),
+                                   ["agentes.general.prompt", "debe ser una lista"]),
+    "hueco desconocido": (_poner(*GENERAL, "prompt", ["hueco_raro"]),
+                          ["agentes.general.prompt", "hueco desconocido", "{persona}", "hueco_raro"]),
+    "hueco que falta": (_poner("agentes", "filtro_descripciones", "prompt", ["base"]),
+                        ["agentes.filtro_descripciones.prompt", "falta el hueco «{esquema}»", "base"]),
+    "hueco de otra instrucción": (_poner("entradas", "imagen", "instruccion", "observar_foto"),
+                                  ["agentes.imagenes.instrucciones", "{esquema}", "falta el hueco «{descripcion}»"]),
+    "llaves sin doblar": (_poner("agentes", "filtro_descripciones", "prompt", ["sin_doblar"]),
+                          ["agentes.filtro_descripciones.prompt", "sin_doblar", "van dobles"]),
+    "hueco con atributo": (_poner("agentes", "filtro_descripciones", "prompt", ["con_atributo"]),
+                           ["agentes.filtro_descripciones.prompt", "con_atributo"]),
+    "herramienta desconocida": (_poner(*PRIMERA, "siempre", ["borrar_todo"]),
+                                [".".join(PRIMERA) + ".siempre", "herramienta desconocida", "borrar_todo"]),
+    "herramienta oculta": (_poner(*GENERAL, "herramientas", {"disponibles": ["buscar_diccionario", "guardar_medicion"]}),
+                           ["agentes.general.herramientas.disponibles", "guardar_medicion", "confirmo"]),
+    "primera vuelta con una que no está disponible": (
+        _poner(*GENERAL, "herramientas", {"disponibles": ["buscar_diccionario"],
+                                          "primera_vuelta": {"mas_parecidas": 1, "siempre": ["listar_sitios"]}}),
+        ["primera_vuelta.siempre", "listar_sitios", "no está en las disponibles"]),
+    "diccionario previo sin su herramienta": (_quitar(*GENERAL, "herramientas"),
+                                              ["agentes.general.antes", "diccionario_previo", "buscar_diccionario"]),
+    "agente sin modelo": (_quitar(*GENERAL, "modelo"), ["agentes.general", "falta la clave «modelo»"]),
+    "perfil inexistente": (_poner(*GENERAL, "modelo", "rapido"), ["agentes.general.modelo", "rapido", "no existe"]),
+    "perfil con nombre reservado": (_poner("modelos", {"env_texto": {"proveedor": "groq", "modelo": "m"}}),
+                                    ["modelos.env_texto", "reservado"]),
+    "proveedor desconocido": (_poner("modelos", {"p": {"proveedor": "openai", "modelo": "m"}}),
+                              ["modelos.p.proveedor", "proveedor desconocido", "openai"]),
+    "proveedor de respaldo desconocido": (
+        _poner("modelos", {"p": {"proveedor": "groq", "modelo": "m", "respaldo": ["openai"]}}),
+        ["modelos.p.respaldo", "proveedor desconocido", "openai"]),
+    "respaldo igual al principal": (
+        _poner("modelos", {"p": {"proveedor": "groq", "modelo": "m", "respaldo": ["groq"]}}),
+        ["modelos.p.respaldo", "groq", "principal"]),
+    "perfil con llave": (_poner("modelos", {"p": {"proveedor": "groq", "modelo": "m", "api_key": "abc"}}),
+                         ["modelos.p", "clave desconocida", "api_key"]),
+    "clave desconocida en la raíz": (_poner("version", 2), ["clave desconocida", "version"]),
+    "clave desconocida en un agente": (_poner(*GENERAL, "temperatura", 1),
+                                       ["agentes.general", "clave desconocida", "temperatura"]),
+    "nombre distinto al del archivo": (_poner("nombre", "otra"), ["nombre", "otra", "actual"]),
+    "nombre de agente con tilde": (_poner("agentes", "añadido", {"modelo": "env_texto", "prompt": ["base"]}),
+                                   ["agentes", "añadido", "sin tildes"]),
+    "entradas que no son un mapa": (_poner("entradas", ["texto"]), ["entradas", "debe ser un mapa"]),
+    "agente que no es un mapa": (_poner("agentes", "general", None), ["agentes.general", "debe ser un mapa"]),
+    # Criterio 4: qué modelo acepta cada clase de agente
+    "imágenes con env_texto": (_poner("agentes", "imagenes", "modelo", "env_texto"),
+                               ["agentes.imagenes.modelo", "imágenes", "env_texto"]),
+    "imágenes con un perfil de otro proveedor": (
+        lambda d: (d.update(modelos={"p": {"proveedor": "groq", "modelo": "m"}}),
+                   d["agentes"]["imagenes"].update(modelo="p")),
+        ["agentes.imagenes.modelo", "imágenes", "groq"]),
+    "imágenes con un perfil con respaldo": (
+        lambda d: (d.update(modelos={"p": {"proveedor": "gemini", "modelo": "m", "respaldo": ["groq"]}}),
+                   d["agentes"]["imagenes"].update(modelo="p")),
+        ["agentes.imagenes.modelo", "imágenes", "respaldo", "groq"]),
+    "texto con env_imagenes": (_poner(*GENERAL, "modelo", "env_imagenes"),
+                               ["agentes.general.modelo", "env_imagenes", "solo para agentes que reciben imágenes"]),
+}
+
+
+@pytest.mark.parametrize("caso", CASOS)
+def test_se_rechaza(caso, carpeta, datos):
+    cambio, esperado = CASOS[caso]
+    cambio(datos)
+    mensaje = errores_de(carpeta, datos)
+    # Lugar, regla y valor en una misma línea, salvo los casos que juntan dos errores.
+    lineas = mensaje.splitlines()[1:]
+    if not any(all(e in linea for e in esperado) for linea in lineas):
+        assert caso in {"parámetro que no es un número", "hueco de otra instrucción"}, mensaje
+        assert all(e in mensaje for e in esperado), mensaje
+
+
+def test_una_sola_falla_da_un_solo_error(carpeta, datos):
+    """Los casos de un solo cambio no arrastran errores falsos que confundan."""
+    for caso in ("pieza desconocida", "límite fuera de rango", "herramienta desconocida", "perfil inexistente",
+                 "imágenes con env_texto", "hueco que falta", "agente sin prompt ni instrucciones"):
+        propios = copy.deepcopy(datos)
+        CASOS[caso][0](propios)
+        assert len(errores_de(carpeta, propios).splitlines()) == 2, caso
+
+
+def test_perfil_de_gemini_sin_respaldo_sirve_para_imagenes(carpeta, datos):
+    datos["modelos"] = {"fotos": {"proveedor": "gemini", "modelo": "gemini-3.5-flash-lite"}}
+    datos["agentes"]["imagenes"]["modelo"] = "fotos"
+    (carpeta / "actual.yaml").write_text(yaml.safe_dump(datos), encoding="utf-8")
+    assert cargar_arquitectura("actual", carpeta).agentes["imagenes"].modelo == "fotos"
+
+
+def test_se_informan_todos_los_errores(carpeta, datos):
+    for caso in ("pieza desconocida", "límite fuera de rango", "proveedor desconocido", "entrada que falta"):
+        CASOS[caso][0](datos)
+    texto = yaml.safe_dump(datos) + "nombre: actual\n"  # y además una clave repetida
+    mensaje = errores_de(carpeta, texto)
+    for parte in ("resumir", "700", "openai", "falta la entrada «imagen»", "«nombre» está repetida"):
+        assert parte in mensaje
+    assert "(5 errores)" in mensaje
+
+
+def test_un_validador_no_falla_con_tipos_raros(carpeta, datos):
+    """Cualquier valor en cualquier lugar da ErrorArquitectura o una definición, nunca otra excepción."""
+    raros = (None, [], {}, 3, "x", True, [None], [{}], {"a": None}, {1: 2}, [[1]], float("nan"))
+
+    def caminos(nodo, previo=()):
+        for clave in (nodo if isinstance(nodo, dict) else range(len(nodo)) if isinstance(nodo, list) else ()):
+            yield (*previo, clave)
+            yield from caminos(nodo[clave], (*previo, clave))
+
+    # Lo que actual.yaml no trae, para recorrerlo también.
+    datos["modelos"] = {"p": {"proveedor": "groq", "modelo": "m", "respaldo": ["gemini"]}}
+    datos["respuestas"] = {"fuera": "Hola"}
+    datos["entradas"]["texto"]["rutas"] = {"por_defecto": {"agente": "general"}, "fuera": {"respuesta": "fuera"}}
+    todos = list(caminos(datos))
+    assert len(todos) > 80
+    for camino in todos:
+        for raro in raros:
+            propios = copy.deepcopy(datos)
+            _poner(*camino, raro)(propios)
+            try:
+                validar(propios, "actual.yaml", FRAGMENTOS)
+            except ErrorArquitectura as exc:
+                assert exc.errores
+
+
+# ── lectura del archivo ────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("texto", ["", "# solo un comentario\n", "{}"])
+def test_archivo_vacio(carpeta, texto):
+    assert "está vacío" in errores_de(carpeta, texto)
+
+
+def test_clave_repetida_dice_la_linea(carpeta):
+    texto = (CARPETA / "actual.yaml").read_text(encoding="utf-8") + "    modelo: env_imagenes\n"
+    mensaje = errores_de(carpeta, texto)
+    assert f"línea {len(texto.splitlines())}: la clave «modelo» está repetida" in mensaje
+
+
+def test_yaml_mal_formado_y_alias(carpeta):
+    assert "línea 2" in errores_de(carpeta, "nombre: a\n  mal: [\n")
+    assert "alias" in errores_de(carpeta, "nombre: &n actual\ndescripcion: *n\n")
+    assert "«<<»" in errores_de(carpeta, "nombre: actual\n<<: {descripcion: x}\n")
+
+
+def test_etiqueta_de_python_no_se_ejecuta(carpeta):
+    testigo = carpeta / "testigo"
+    for etiqueta in ("object/apply:os.mkdir", "object/new:os.mkdir"):
+        mensaje = errores_de(carpeta, f"nombre: !!python/{etiqueta} ['{testigo}']\n")
+        assert "línea 1: etiqueta de YAML no permitida" in mensaje
+        assert not testigo.exists()
+
+
+@pytest.mark.parametrize("nombre", [
+    "../actual", "/etc/passwd", "sub/actual", "actual.yaml", "..", ".", "", "Actual", "mi_arq", "actual\n",
+    "a\\b", "ñandu", None,
+])
+def test_nombre_de_arquitectura_no_admitido(nombre):
+    with pytest.raises(ErrorArquitectura, match="solo admite minúsculas, números y guiones"):
+        cargar_arquitectura(nombre)
+
+
+def test_arquitectura_que_no_existe_dice_cuales_hay():
+    with pytest.raises(ErrorArquitectura, match="no existe; arquitecturas disponibles: .*actual"):
+        cargar_arquitectura("inventada-2")
+
+
+def test_un_enlace_no_saca_la_lectura_de_la_carpeta(carpeta, tmp_path_factory):
+    fuera = tmp_path_factory.mktemp("fuera") / "secreto.yaml"
+    fuera.write_text("nombre: enlace\n", encoding="utf-8")
+    (carpeta / "enlace.yaml").symlink_to(fuera)
+    with pytest.raises(ErrorArquitectura, match="no existe"):
+        cargar_arquitectura("enlace", carpeta)
+
+
+def test_el_salto_de_linea_final_del_editor_no_cambia_el_prompt(carpeta):
+    (carpeta / "actual.yaml").write_text((CARPETA / "actual.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    general = carpeta / "prompts" / "general.txt"
+    general.write_text(general.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    assert cargar_arquitectura("actual", carpeta).agentes["general"].prompt == prompt_de("general", None)
+
+
+# ── llaves ─────────────────────────────────────────────────────────────────
+
+# Inventadas y armadas por partes, para que ningún buscador de secretos las confunda.
+_RELLENO = "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3z"
+LLAVES = {
+    "groq": "gsk_" + _RELLENO, "cerebras": "csk-" + _RELLENO, "anthropic": "sk-ant-api03-" + _RELLENO,
+    "gemini": "AIza" + _RELLENO, "gemini nueva": "AQ." + _RELLENO, "sin prefijo": _RELLENO,
+    "hexadecimal": "0a1b2c3d" * 4, "telegram": "123456789:" + _RELLENO,
+}
+
+
+@pytest.mark.parametrize("llave", LLAVES.values(), ids=LLAVES)
+@pytest.mark.parametrize("donde", ["valor", "modelo", "agente", "clave", "respuesta", "lista", "comentario",
+                                   "yaml roto", "etiqueta"])
+def test_una_llave_se_rechaza_sin_mostrarla(carpeta, datos, llave, donde):
+    if donde == "valor":
+        datos["modelos"] = {"p": {"proveedor": "groq", "modelo": "m", "api_key": llave}}
+    elif donde == "modelo":
+        datos["modelos"] = {"p": {"proveedor": "groq", "modelo": llave}}
+    elif donde == "agente":
+        datos["entradas"]["documento"]["agente"] = llave
+    elif donde == "clave":
+        datos["agentes"][llave] = {"modelo": llave}
+    elif donde == "respuesta":
+        datos["respuestas"] = {"fuera": f"Usa {llave} para entrar"}
+    elif donde == "lista":
+        datos["agentes"]["general"]["prompt"] = ["general", llave]
+    texto = yaml.safe_dump(datos, allow_unicode=True, width=1000)
+    if donde == "comentario":
+        texto += f"# llave: {llave}\n"
+    elif donde == "yaml roto":
+        texto = f"nombre: '{llave}\n"
+    elif donde == "etiqueta":
+        texto = f"nombre: !{llave} x\n"
+    mensaje = errores_de(carpeta, texto)
+    if donde not in ("yaml roto", "etiqueta"):
+        assert "aspecto de llave" in mensaje
+    for pedazo in range(len(_RELLENO) - 8):
+        assert _RELLENO[pedazo:pedazo + 8] not in mensaje
+    assert llave not in mensaje
+
+
+def test_la_excepcion_no_arrastra_el_error_de_yaml(carpeta):
+    """El error original copia el trozo del archivo; saldría en el registro del arranque."""
+    (carpeta / "actual.yaml").write_text(f"nombre: '{LLAVES['groq']}\n", encoding="utf-8")
+    with pytest.raises(ErrorArquitectura) as excepcion:
+        cargar_arquitectura("actual", carpeta)
+    assert excepcion.value.__cause__ is None and excepcion.value.__context__ is None
+
+
+@pytest.mark.parametrize("modelo", [
+    "gpt-oss-120b", "openai/gpt-oss-120b", "gemini-3.5-flash-lite", "claude-sonnet-5", "llama3.1",
+    "claude-haiku-4-5-20251001", "deepseek-r1-distill-llama-70b-instruct", "mistralai/Mixtral-8x7B-Instruct-v0.1",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+])
+def test_un_nombre_de_modelo_no_parece_llave(modelo):
+    assert not parece_llave(modelo)
+
+
+# ── lo que usará el siguiente plan ─────────────────────────────────────────
+
+def test_varios_agentes_rutas_perfiles_y_respuesta_fija(carpeta, datos):
+    datos["modelos"] = {
+        "principal": {"proveedor": "cerebras", "modelo": "gpt-oss-120b", "respaldo": ["groq", "gemini"]},
+        "liviano": {"proveedor": "gemini", "modelo": "gemini-3.5-flash-lite", "respaldo": ["cerebras"]},
+    }
+    datos["respuestas"] = {"fuera_de_tema": "Solo puedo ayudarte con COLFLUX."}
+    datos["entradas"]["texto"] = {
+        "pasos": ["respuestas_fijas"],
+        "rutas": {"datos": {"agente": "datos"}, "fuera": {"respuesta": "fuera_de_tema"},
+                  "por_defecto": {"agente": "proyecto"}},
+        "salida": ["texto_plano"],
+    }
+    del datos["agentes"]["general"]
+    datos["agentes"]["datos"] = {
+        "modelo": "principal", "prompt": ["base", "datos"], "max_vueltas": 5,
+        "herramientas": {"disponibles": ["listar_sitios", "consultar_mediciones", "buscar_diccionario"]},
+        "antes": [{"diccionario_previo": {"parecido_minimo": 0.9, "max_terminos": 1}}],
+    }
+    datos["agentes"]["proyecto"] = {"modelo": "liviano", "prompt": ["base"], "max_vueltas": 1}
+    (carpeta / "por-intencion.yaml").write_text(
+        yaml.safe_dump({**datos, "nombre": "por-intencion"}, allow_unicode=True), encoding="utf-8")
+
+    a = cargar_arquitectura("por-intencion", carpeta)
+    texto = a.entradas["texto"]
+    assert texto.agente is None
+    assert texto.rutas["datos"].agente == "datos" and texto.rutas["fuera"].respuesta == "fuera_de_tema"
+    assert texto.rutas["por_defecto"].agente == "proyecto"
+    assert a.respuestas["fuera_de_tema"] == "Solo puedo ayudarte con COLFLUX."
+    assert a.modelos["principal"].respaldo == ("groq", "gemini")
+    agente = a.agentes["datos"]
+    assert agente.prompt == "Eres el asistente.\n\nConsulta las mediciones."
+    assert agente.herramientas.disponibles == ("listar_sitios", "consultar_mediciones", "buscar_diccionario")
+    assert agente.herramientas.primera_vuelta is None
+    assert a.agentes["proyecto"].herramientas is None and a.agentes["proyecto"].max_vueltas == 1
