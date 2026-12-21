@@ -1,0 +1,44 @@
+"""Las piezas con las que el motor ejecuta la entrada de texto de una arquitectura.
+
+Cada nombre es el del catálogo (app/domain/arquitectura/catalogo.py). Agregar una pieza es
+escribirla en su archivo, declararla allá y sumarla aquí a CONSTRUCTORES.
+"""
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from typing import Any
+
+from app.domain.arquitectura.definicion import Pieza
+from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
+from app.domain.services.piezas.frase_diccionario import FraseDiccionario
+from app.domain.services.piezas.oferta_excel import OfertaExcel
+from app.domain.services.piezas.respuestas_fijas import RespuestasFijas
+from app.domain.services.piezas.sin_tablas_ni_citas import SinTablasNiCitas
+from app.domain.services.piezas.texto_plano import TextoPlano
+from app.domain.services.tool_registry import ToolRegistry
+
+
+@dataclass(frozen=True)
+class Servicios:
+    """Lo que una pieza puede necesitar además de sus parámetros."""
+    tools: ToolRegistry
+    reglas: Any = None
+
+
+CONSTRUCTORES: dict[str, Callable[..., Any]] = {
+    "respuestas_fijas": lambda servicios: RespuestasFijas(),
+    "diccionario_previo": lambda servicios, **parametros: DiccionarioPrevio(servicios.tools, **parametros),
+    "texto_plano": lambda servicios: TextoPlano(),
+    "sin_tablas_ni_citas": lambda servicios: SinTablasNiCitas(),
+    "frase_diccionario": lambda servicios: FraseDiccionario(servicios.reglas),
+    "oferta_excel": lambda servicios: OfertaExcel(),
+}
+
+
+def construir(piezas: Iterable[Pieza], servicios: Servicios) -> tuple[Any, ...]:
+    """Las piezas listas para ejecutar, en el orden de la definición."""
+    listas = []
+    for pieza in piezas:
+        if pieza.nombre not in CONSTRUCTORES:
+            raise ValueError(f"El motor no tiene la pieza «{pieza.nombre}»; tiene: {', '.join(CONSTRUCTORES)}")
+        listas.append(CONSTRUCTORES[pieza.nombre](servicios, **pieza.parametros))
+    return tuple(listas)

@@ -31,10 +31,12 @@ class ToolRouter:
         self._cuantas = cuantas
         self._cache: dict[str, list[float]] = {}
 
-    def elegir(self, pregunta: str, tools: list[ToolSpec]) -> list[ToolSpec]:
-        """Las herramientas más cercanas a la pregunta. Ante la duda, todas."""
+    def elegir(self, pregunta: str, tools: list[ToolSpec], cuantas: int | None = None) -> list[ToolSpec]:
+        """Las herramientas más cercanas a la pregunta. Ante la duda, todas. `cuantas` es la
+        cantidad que pide el agente; sin ella, la del constructor."""
+        cuantas = self._cuantas if cuantas is None else cuantas
         try:
-            if len(tools) <= self._cuantas:
+            if len(tools) <= cuantas:
                 return tools
             faltan = [t for t in tools if t.name not in self._cache]
             if faltan:
@@ -43,7 +45,7 @@ class ToolRouter:
                     self._cache[t.name] = v
             consulta = self._embeddings.embed([pregunta], "query")[0]
             orden = sorted(tools, key=lambda t: -_coseno(consulta, self._cache[t.name]))
-            elegidas = orden[: self._cuantas]
+            elegidas = orden[:cuantas]
             logger.info("ROUTER %s -> %s", pregunta[:50], [t.name for t in elegidas])
             return elegidas
         except Exception as exc:

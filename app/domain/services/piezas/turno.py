@@ -1,0 +1,63 @@
+"""Lo que comparten las piezas mientras se responde una pregunta.
+
+Las piezas y el orquestador son una sola instancia para todo el servicio, así que no guardan
+nada de nadie: todo lo que cambia durante una pregunta vive en su Turno, que nace y muere con ella.
+"""
+from dataclasses import dataclass, field
+from typing import Any
+
+from app.domain.models import Message, PendingConfirmation, ToolSpec
+
+
+@dataclass
+class Turno:
+    texto: str
+    con_sesion: bool = False
+    acepta_excel: bool = False  # dijo que sí a la oferta de Excel de la respuesta anterior
+    ruta: str | None = None     # la que eligió un paso; None: por_defecto
+    disponibles: list[ToolSpec] = field(default_factory=list)  # las del agente que responde
+    mensajes: list[Message] = field(default_factory=list)      # la conversación que ve el modelo
+    herramientas_usadas: list[str] = field(default_factory=list)
+    fuentes: list[dict] = field(default_factory=list)
+    hojas_excel: list[dict] = field(default_factory=list)
+    propuesta: PendingConfirmation | None = None
+    hubo_datos: bool = False                # lo anota oferta_excel
+    frase_diccionario: str | None = None    # la anota frase_diccionario
+
+
+@dataclass(frozen=True)
+class Responder:
+    """Un paso de la entrada contesta él mismo y la pregunta termina ahí."""
+    texto: str
+
+
+@dataclass(frozen=True)
+class ElegirRuta:
+    """Un paso de la entrada dice por cuál de las rutas de la definición sigue la pregunta."""
+    ruta: str
+
+
+class PasoEntrada:
+    """Pieza de `pasos`: mira la pregunta antes de que la atienda un agente."""
+
+    def decidir(self, turno: Turno) -> Responder | ElegirRuta | None:
+        raise NotImplementedError
+
+
+class PasoPrevio:
+    """Pieza de `antes` de un agente: prepara la conversación antes de la primera llamada."""
+
+    def preparar(self, turno: Turno) -> None:
+        raise NotImplementedError
+
+
+class PasoSalida:
+    """Pieza de `salida`: transforma la respuesta del modelo."""
+
+    def al_usar_herramienta(self, turno: Turno, nombre: str, argumentos: dict[str, Any],
+                            resultado: dict[str, Any]) -> None:
+        """Se llama con el resultado de cada herramienta que pidió el modelo, antes de
+        entregárselo. Para las piezas que necesitan saber qué datos hubo."""
+
+    def aplicar(self, turno: Turno, respuesta: str) -> str:
+        raise NotImplementedError

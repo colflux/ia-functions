@@ -26,10 +26,13 @@ catálogo cerrado** que vive en el código; no trae condiciones, fórmulas ni c�
 | `app/domain/arquitectura/llaves.py` | Detectar y ocultar valores con aspecto de llave |
 | `app/adapters/arquitectura/cargador.py` | `cargar_arquitectura(nombre)`: lee el YAML y los fragmentos |
 | `app/arquitecturas/` | Los YAML, y en `prompts/` un `.txt` por fragmento |
+| `app/domain/arquitectura/por_defecto.py` | La entrada `texto` de hoy, para armar el orquestador sin definición |
+| `app/domain/services/agent_orchestrator.py` | El motor de la entrada `texto` |
+| `app/domain/services/piezas/` | Una pieza por archivo, y `CONSTRUCTORES`, que las arma por su nombre |
 
-Esta parte define el formato y su validación. El motor que lo ejecuta y la variable que elige la
-arquitectura se conectan en las tareas siguientes; mientras tanto el bot sigue usando sus
-constantes, y una prueba comprueba que `actual.yaml` dice lo mismo que ellas.
+El motor ya ejecuta la entrada `texto`. La variable que elige la arquitectura y las demás entradas
+se conectan en las tareas siguientes: mientras tanto el servicio arma el chat sin definición, que es
+el bot de hoy, y archivos, imágenes y grupos siguen usando sus constantes.
 
 ## Formato
 
@@ -88,8 +91,9 @@ Las seis son obligatorias, para que ninguna parte del bot quede sin atender.
 | `texto_de_grupo` | Descripción escrita, o audio ya transcrito | `agente` |
 
 Cada ruta de `texto` es `{ agente: x }` o `{ respuesta: y }`. `por_defecto` es una ruta más y es
-obligatoria. Quién elige la ruta (el clasificador) es del siguiente plan y no está en el catálogo:
-hasta entonces un archivo con rutas es válido, pero todo mensaje va por `por_defecto`.
+obligatoria. La ruta la elige un paso de `pasos`. El motor ya lo admite, pero el que lo hará (el
+clasificador) es del siguiente plan y no está en el catálogo: hasta entonces un archivo con rutas es
+válido, pero todo mensaje va por `por_defecto`.
 
 ### Agentes
 
@@ -172,10 +176,62 @@ Los huecos los fija el catálogo según dónde trabaja el agente, y se rellenan 
 Las piezas se ejecutan en el orden escrito y ninguna se repite en la misma lista. Los parámetros
 son todos obligatorios. Una pieza sin parámetros se escribe solo con su nombre.
 
-**Agregar una pieza** es programarla en el motor y declararla en `PIEZAS` de `catalogo.py`.
+**Agregar una pieza** es escribirla en `app/domain/services/piezas/`, sumarla a `CONSTRUCTORES` y
+declararla en `PIEZAS` de `catalogo.py`. Una prueba avisa si las dos listas se separan.
 **Agregar una herramienta** es sumarla a `HERRAMIENTAS`. Esa lista está en el código y no se lee de
 los servidores MCP porque uno puede estar caído al arrancar y el chat debe seguir con las demás.
 Una prueba avisa si la lista y el código se separan.
+
+## El motor de la entrada `texto`
+
+`AgentOrchestrator.respond` atiende cada pregunta en este orden:
+
+1. Fija la sesión. Si el mensaje es «confirmo», resuelve la propuesta pendiente y termina: no mira
+   la definición, así que funciona igual con cualquier arquitectura.
+2. Lee el historial y ejecuta los `pasos` en orden. Cada uno puede **responder**, y la pregunta
+   termina ahí, o **elegir una ruta**. Elegirla no salta los pasos que siguen; si dos eligen, vale
+   la última. Una ruta que no existe se avisa en el log y sigue por `por_defecto`.
+3. Si la ruta lleva a una respuesta, la entrega tal cual, sin modelo ni piezas de `salida`, y guarda
+   el turno igual que un saludo.
+4. Si lleva a un agente, arma sus herramientas, ejecuta sus piezas de `antes` y conversa con su
+   modelo y su prompt hasta `max_vueltas`.
+5. Pasa la respuesta por las piezas de `salida`, prepara el Excel si se pidió y guarda el turno.
+
+**Tipos de pieza** (`piezas/turno.py`). `PasoEntrada.decidir` va en `pasos`; `PasoPrevio.preparar`,
+en `antes`; `PasoSalida.aplicar`, en `salida`. Una pieza de salida puede además ver el resultado de
+cada herramienta antes que el modelo (`al_usar_herramienta`). Por eso, sin `frase_diccionario`,
+tampoco se le anuncia al modelo una frase que nadie agregaría.
+
+**Herramientas.** Un agente solo ejecuta las que tiene disponibles, las pida el modelo o una
+consulta encadenada. Si el modelo pide otra, recibe «Herramienta no disponible» y no cuenta como
+usada. `mas_parecidas` se la pasa el motor al `ToolRouter` en cada pregunta.
+
+**Modelos.** El orquestador recibe `llm` y, en `modelos`, un proveedor ya armado por agente. Cada
+agente usa el suyo en todas sus vueltas; el que no está en el mapa usa `llm`. El dominio no sabe de
+proveedores, llaves ni perfiles.
+
+**`system_prompt` inyectado** (la evaluación). Reemplaza el prompt cuando la entrada lleva a un solo
+agente. Con varios agentes de chat, o ninguno, el orquestador no se construye y dice por qué.
+
+**Sin estado compartido.** Hay un solo orquestador para todo el servicio. Lo que cambia en una
+pregunta vive en su `Turno`; ni el motor ni las piezas guardan nada entre preguntas.
+
+**Log.** Cada pregunta deja `ARQUITECTURA <nombre> | ruta=<ruta> | agente=<agente>`, sin textos ni
+identificador de la persona.
+
+### El prompt en un solo lugar
+
+El texto del prompt del chat vive solo en `app/arquitecturas/prompts/general.txt`. `SYSTEM_PROMPT`
+se sigue importando de `agent_orchestrator.py` (lo usa la evaluación), y el dominio no lee archivos:
+`app/arquitecturas` es un paquete de datos que lee su propio archivo y ofrece el texto como la
+constante `PROMPT_GENERAL`; el orquestador la importa con el nombre de siempre. Ese paquete no
+depende de adaptadores ni de librerías externas. Se descartó dejar el texto en el código, porque el
+YAML necesita el archivo y habría dos copias, y cargar `actual.yaml` desde el dominio, porque lo haría
+depender del cargador y de PyYAML.
+
+Por lo mismo, el orquestador sin definición usa los valores de `por_defecto.py`. Una prueba exige
+que sean los de `actual.yaml`. Solo difiere `mas_parecidas`: sin definición la pone el enrutador que
+recibe el constructor.
 
 ## Qué queda fuera del YAML y por qué
 
@@ -251,10 +307,15 @@ Los nombres de claves son los acordados, sin cambios. Lo que el formato no decí
 ## Verificación
 
 ```bash
-python -m pytest tests/test_arquitectura_definicion.py
+python -m pytest tests/test_arquitectura_definicion.py tests/test_motor_arquitectura.py \
+  tests/test_orquestador_caracterizacion.py
 ```
 
-Sin red, base de datos ni modelos. Comprueba que los ocho prompts son idénticos byte a byte a las
+Sin red, base de datos ni modelos. `test_motor_arquitectura.py` repite los escenarios de la
+caracterización con `actual.yaml` contra los mismos dorados, prueba cada pieza por separado y cubre
+rutas, modelos por agente, herramientas no disponibles, «confirmo» y preguntas simultáneas.
+
+`test_arquitectura_definicion.py` comprueba que los ocho prompts son idénticos byte a byte a las
 constantes del código y que los valores de `actual.yaml` son los de hoy; hay un caso por cada
 rechazo, y se valida todo `.yaml` de `app/arquitecturas`. Cuando una tarea quite una constante, su
 comparación se omite y queda la huella sha256 del prompt o el valor fijado en la prueba.

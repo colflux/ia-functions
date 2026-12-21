@@ -24,6 +24,9 @@ HERRAMIENTAS = (
 )
 # Solo las ejecuta el orquestador tras «confirmo»: ningún agente las puede tener.
 HERRAMIENTAS_OCULTAS = ("guardar_medicion",)
+# Las que devuelven filas para el Excel. Solo tras una de ellas, con datos, el chat lo ofrece.
+HERRAMIENTAS_EXPORTABLES = ("consultar_mediciones", "consultar_datos_campo", "consultar_mediciones_chat",
+                            "consultar_observaciones_grupo")
 TODAS = "todas"
 
 # ── Usos: dónde trabaja un agente y qué exige ese lugar ────────────────────

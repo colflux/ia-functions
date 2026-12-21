@@ -1,136 +1,45 @@
-"""El bucle de tool-calling: le da al modelo una lista cerrada de
-herramientas (locales y remotas, vía el ToolRegistry), ejecuta las que
-decida usar, y deja que redacte la respuesta final con esos resultados.
-El modelo nunca ejecuta nada directamente.
+"""El motor del chat: ejecuta la entrada `texto` de una arquitectura.
 
-Reemplaza (sin sus bugs) al `responder()` que existía en el módulo de IA
-del backend: la variable de "pendiente de confirmar" siempre está definida,
-la clave de resultado es consistente entre el orquestador y quien la
-consume, y el schema de argumentos de cada tool sí llega completo al
-modelo."""
+Le da al modelo una lista cerrada de herramientas (locales y remotas, vía el
+ToolRegistry), ejecuta las que decida usar, y deja que redacte la respuesta
+final con esos resultados. El modelo nunca ejecuta nada directamente.
+
+Qué agente responde, con qué prompt, modelo, herramientas y vueltas, y qué se
+hace antes y después lo dice la definición; cada parte es una pieza de
+`piezas/`. Aquí queda lo que ninguna arquitectura puede cambiar: la sesión,
+«confirmo», el historial, el guardado del turno, la propuesta pendiente, la
+ejecución de herramientas y las fuentes sin repetir.
+
+El orquestador es una sola instancia para todo el servicio: lo que cambia en
+cada pregunta vive en su Turno, nunca en self."""
 
 import json
 import logging
-import unicodedata
-import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
 
+from app.arquitecturas import PROMPT_GENERAL as SYSTEM_PROMPT
+from app.domain.arquitectura.catalogo import RUTA_POR_DEFECTO
+from app.domain.arquitectura.definicion import Agente, Arquitectura, Ruta
+from app.domain.arquitectura.por_defecto import arquitectura_por_defecto
 from app.domain.models import Message, PendingConfirmation, ToolCall
 from app.domain.ports.conversation_repository import ConversationRepository
 from app.domain.ports.llm_provider import LLMProvider
-from app.domain.services.bienvenida import respuesta_fija
 from app.domain.services.contexto import autorizacion_actual
+from app.domain.services.piezas import Servicios, construir
+from app.domain.services.piezas.oferta_excel import AVISO_EXCEL, acepta_excel
+from app.domain.services.piezas.seleccion_herramientas import SeleccionHerramientas, agregar
+from app.domain.services.piezas.turno import ElegirRuta, PasoPrevio, Responder, Turno
 from app.domain.services.tool_registry import ToolRegistry
 
 logger = logging.getLogger("uvicorn.error")
 
-MAX_TURNS = 7
 HISTORY_TURNS = 6
 HISTORY_MINUTES = 30
 HISTORY_MAX_CHARS = 6000
 
-# Si la pregunta se parece mucho a un término del diccionario de campo, su
-# definición se entrega al modelo desde el principio (ver _consultar_diccionario).
-SIEMPRE_VISIBLES = {"listar_sitios"}
-# Con la sesión iniciada, la de los grupos de observación también va siempre:
-# «los datos del grupo Guatavita-Monquentiva» o «¿a qué grupos tienes acceso?» no
-# se parecen a su descripción y el enrutador la dejaba por fuera (el modelo
-# contestaba que no tenía acceso).
-VISIBLES_CON_SESION = {"consultar_observaciones_grupo"}
-HERRAMIENTA_DICCIONARIO = "buscar_diccionario"
-# Palabras de los títulos del diccionario que no identifican un término por sí solas.
-# Herramientas cuyos resultados se pueden descargar en Excel. Solo tras una de
-# ellas, con datos, el chat ofrece el Excel: dejarlo al modelo hacía que lo
-# ofreciera también tras una definición del diccionario o una lista de sitios.
-HERRAMIENTAS_EXPORTABLES = {"consultar_mediciones", "consultar_datos_campo", "consultar_mediciones_chat",
-                            "consultar_observaciones_grupo"}
-OFERTA_EXCEL = "¿Quieres descargar estos datos en Excel o agregar otros (otro gas, otras fechas u otros sitios)?"
-AVISO_EXCEL = ("\n\n(La persona acepta la oferta del Excel: vuelve a llamar a las herramientas de los "
-               "datos de tu respuesta anterior con exportar=true.)")
-_AFIRMA = {"si", "dale", "ok", "okay", "claro", "bueno", "listo", "porfa", "va", "vale", "excel", "quiero", "hagale"}
-
-
-def _acepta_excel(texto: str, historial: list) -> bool:
-    """Respuesta corta y afirmativa justo después de que el chat ofreció el Excel."""
-    def campo(m, nombre):
-        return (m.get(nombre) if isinstance(m, dict) else getattr(m, nombre, None)) or ""
-    previo = next((m for m in reversed(historial or []) if campo(m, "role") == "assistant" and campo(m, "text")), None)
-    if previo is None or OFERTA_EXCEL not in campo(previo, "text"):
-        return False
-    plano = unicodedata.normalize("NFKD", texto.lower()).encode("ascii", "ignore").decode()
-    palabras = re.findall(r"[a-z]+", plano)
-    if not palabras or len(palabras) > 6 or palabras[0] == "no":
-        return False
-    return bool(_AFIRMA.intersection(palabras)) or any(p.startswith(("descarg", "baj", "export")) for p in palabras)
-PALABRAS_GENERICAS = {"olor", "color", "agua", "suelo", "zona", "esta", "sigue", "igual", "noche", "entre"}
-PARECIDO_DICCIONARIO_PREVIO = 0.86
-MAX_TERMINOS_PREVIOS = 2
-
 CONFIRMATIONS = {"confirmo", "confirmar", "si confirmo", "sí confirmo", "sí, confirmo"}
-
-SYSTEM_PROMPT = (
-    "Eres el asistente de COLFLUX, un proyecto de investigación sobre las "
-    "dinámicas del carbono en los ecosistemas colombianos NO forestales: páramos, "
-    "humedales, sabanas inundables, morichales y sus suelos orgánicos. "
-    "Responde en español, breve y concreto, en texto plano, sin LaTeX ni asteriscos. "
-    "Usa las herramientas cuando la pregunta necesite datos; no respondas de memoria. "
-    "Si la persona describe algo con palabras de campo (olores, colores, texturas, "
-    "frases como que el suelo respira fuerte o que el humedal está hirviendo), busca "
-    "primero en el diccionario qué significa y después consulta las mediciones. "
-    "Nunca inventes cifras ni unidades: si una herramienta no declara la unidad, di "
-    "que no está declarada. "
-    "No calcules promedios, sumas ni totales por tu cuenta sobre filas parciales: di "
-    "cuántos registros hay en total y aclara que lo mostrado es una muestra. "
-    "Cuando cites un dato, menciona su fuente. "
-    "No inventes secciones, menús, botones, niveles de acceso ni funciones de la "
-    "plataforma: si algo no sale de tus herramientas o documentos, di que no tienes "
-    "esa información. "
-    "Los archivos que las personas suben desde el chat se consultan con "
-    "consultar_archivos_subidos, también cuando piden descargarlos. Si las mediciones "
-    "de la plataforma no tienen el dato, revisa esos archivos antes de decir que no "
-    "hay; si el dato sale de ahí, dilo y aclara que no ha pasado por la validación "
-    "del ETL. "
-    "Sé puntual: responde primero y directo lo que se preguntó, en pocas frases "
-    "(unas 120 palabras como máximo) salvo que pidan más detalle. No uses tablas ni "
-    "marcas de cita, y no agregues conteos ni valores de ejemplo que no se pidieron. "
-    "No afirmes relaciones que los datos no muestran: si algo no se puede comprobar "
-    "con los datos, dilo en una frase. Las interpretaciones de expresiones de campo "
-    "salen del diccionario; si una no está, dilo y no agregues una interpretación "
-    "propia. Si el diccionario trae la misma expresión con otras palabras (por ejemplo "
-    "«huele a huevo podrido» y «Olor a huevo podrido»), úsala como ese término. Si trae "
-    "un término distinto pero parecido, di que el "
-    "término exacto no está y presenta el parecido con su propio nombre, sin mezclarlos. "
-    "Menciona los archivos subidos solo si contienen el dato que se pidió. "
-    "No ofrezcas datos, sitios ni consultas que las herramientas indican que no existen; "
-    "si un sitio está registrado pero sin mediciones, dilo así. "
-    "Si la persona dicta una medición que hizo («hoy medí…»), usa registrar_medicion y "
-    "nunca digas que quedó guardada: se guarda solo cuando escribe «confirmo». Las "
-    "mediciones dictadas en el chat se consultan con consultar_mediciones_chat. "
-    "Lo que se habló en los grupos de observación de Telegram (descripciones de fotos, "
-    "por ejemplo del sitio Paramox) se consulta con consultar_observaciones_grupo. "
-    "Si preguntan qué imágenes o archivos hay guardados, presenta por separado lo subido "
-    "desde el chat y las fotos de los grupos de Telegram. "
-    "Lo subido desde el chat y lo de los grupos de Telegram son cosas distintas: si preguntan por "
-    "Telegram o por un grupo, usa solo consultar_observaciones_grupo; si preguntan por lo subido, "
-    "solo consultar_archivos_subidos; si preguntan en general qué imágenes hay, usa las dos y "
-    "preséntalas por separado. "
-    "No ofrezcas descargas en Excel: el chat lo ofrece solo cuando hay datos. Si la "
-    "persona pide el Excel, llama de nuevo a las herramientas de esos datos con "
-    "exportar=true, una vez por cada conjunto pedido: todo queda en un solo Excel. "
-    "Nunca conviertas valores entre unidades (nmol, umol, g): da cada valor en la "
-    "unidad en que viene y compara solo dentro de una misma unidad. "
-    "Si mencionan un nombre que puede ser un sitio, vereda o municipio, búscalo con "
-    "listar_sitios; SWAMP e IDEAM son proyectos, no sitios. Nombres de personas, "
-    "testimonios y entrevistas se buscan en los documentos. Lo que es COLFLUX como "
-    "proyecto (objetivos, equipo, instituciones, roadmap, cómo se mide el carbono, "
-    "diplomado, territorios, encuentros, preguntas frecuentes, arquitectura de la "
-    "plataforma) está en la wiki del proyecto: búscalo con buscar_documentos y di que "
-    "sale de la wiki. Nunca digas que no tienes "
-    "información sin haber consultado antes una herramienta, salvo que la pregunta no "
-    "tenga que ver con COLFLUX. "
-    "Si la pregunta no tiene que ver con COLFLUX, sus ecosistemas o sus datos, dilo "
-    "en una frase y ofrece ayuda con la plataforma."
-)
-
 
 
 def _acotar_historial(mensajes: list[Message], tope: int) -> list[Message]:
@@ -149,49 +58,12 @@ def _acotar_historial(mensajes: list[Message], tope: int) -> list[Message]:
     return list(reversed(recortado))
 
 
-def _sin_tablas_ni_citas(texto: str) -> str:
-    """Red de seguridad por si el modelo no sigue las reglas de forma: quita las
-    marcas de cita (【source: …】) y convierte cada fila de una tabla en una línea
-    de texto; el chat muestra texto plano y una tabla se ve como un muro de barras."""
-    texto = re.sub(r"【[^】]*】", "", texto)
-    lineas = []
-    for linea in texto.splitlines():
-        celdas = linea.strip()
-        if celdas.startswith("|") and celdas.endswith("|"):
-            if re.fullmatch(r"\|[\s:|-]+\|", celdas):
-                continue  # separador |---|---|
-            lineas.append(" — ".join(c.strip() for c in celdas.strip("|").split("|") if c.strip()))
-        else:
-            lineas.append(linea)
-    return re.sub(r"[ \t]+([.,;:])", r"\1", "\n".join(lineas)).strip()
-
-
-def _texto_plano(texto: str) -> str:
-    """Quita el énfasis de Markdown que el modelo añade pese a pedírsele texto
-    plano en el prompt. El widget del chat no lo interpreta, así que los
-    asteriscos se verían tal cual en pantalla. Las instrucciones de formato son
-    de las que peor obedecen los modelos: sale más fiable limpiarlo aquí."""
-    limpio = re.sub(r"\*\*(.+?)\*\*", r"\1", texto or "")
-    limpio = re.sub(r"(?<!\*)\*(?!\s)([^*\n]+?)\*", r"\1", limpio)
-    limpio = re.sub(r"^\s{0,3}#{1,6}\s+", "", limpio, flags=re.MULTILINE)
-    return limpio
-
-def _sin_ofertas_excel(texto: str) -> str:
-    """Quita las frases que mencionan Excel (el modelo lo ofrecía donde no había datos)."""
-    if "excel" not in texto.lower():
-        return texto
-    lineas = []
-    for linea in texto.splitlines():  # línea por línea, para conservar los párrafos
-        frases = re.split(r"(?<=[.?!])\s+", linea)
-        lineas.append(" ".join(f for f in frases if "excel" not in f.lower()))
-    limpio = re.sub(r"\n{3,}", "\n\n", "\n".join(lineas)).strip()
-    return limpio or texto
-
-
-def _normalizar_termino(texto: str) -> str:
-    """Minúsculas, sin tildes, comillas ni signos: «“El humedal está hirviendo”» → «el humedal esta hirviendo»."""
-    base = unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode().lower()
-    return " ".join(re.sub(r"[^a-z0-9 ]", " ", base).split())
+@dataclass(frozen=True)
+class _AgenteListo:
+    """Un agente de la definición con sus piezas ya construidas."""
+    definicion: Agente
+    seleccion: SeleccionHerramientas
+    antes: tuple[PasoPrevio, ...]
 
 
 class AgentOrchestrator:
@@ -204,15 +76,34 @@ class AgentOrchestrator:
         reglas=None,
         descargas=None,
         system_prompt: str | None = None,
+        definicion: Arquitectura | None = None,
+        modelos: Mapping[str, LLMProvider] | None = None,
     ) -> None:
-        # None = el SYSTEM_PROMPT de producción; la evaluación inyecta otro por corrida.
-        self._system_prompt = system_prompt or SYSTEM_PROMPT
+        """`definicion` None = el bot de hoy. `modelos` lleva el proveedor de cada agente que no
+        usa `llm`. `system_prompt` None = el de la definición; la evaluación inyecta otro por corrida."""
+        definicion = definicion or arquitectura_por_defecto(SYSTEM_PROMPT)
+        entrada = definicion.entradas["texto"]
+        self._nombre = definicion.nombre
+        self._respuestas = definicion.respuestas
+        # Una entrada con «agente» es una entrada con una sola ruta.
+        self._rutas = entrada.rutas or {RUTA_POR_DEFECTO: Ruta(RUTA_POR_DEFECTO, agente=entrada.agente)}
+        agentes = list(dict.fromkeys(r.agente for r in self._rutas.values() if r.agente))
+        if system_prompt and len(agentes) != 1:
+            raise ValueError(f"No se puede inyectar system_prompt en la arquitectura «{definicion.nombre}»: su entrada "
+                             f"«texto» lleva a {len(agentes)} agentes ({', '.join(agentes) or 'ninguno'}) y debe "
+                             "llevar a uno solo.")
+        self._system_prompt = system_prompt
         self._llm = llm
+        self._modelos = dict(modelos or {})
         self._tools = tools
         self._conversations = conversations
-        self._router = router
-        self._reglas = reglas
         self._descargas = descargas
+        servicios = Servicios(tools, reglas)
+        self._pasos = construir(entrada.pasos, servicios)
+        self._salida = construir(entrada.salida, servicios)
+        self._agentes = {nombre: _AgenteListo(agente, SeleccionHerramientas(agente.herramientas, router),
+                                              construir(agente.antes, servicios))
+                         for nombre, agente in ((n, definicion.agentes[n]) for n in agentes)}
 
     def respond(self, question: str, external_user_id: str, autorizacion: str | None = None) -> dict:
         # La sesión la leen las herramientas que escriben (registrar mediciones);
@@ -230,137 +121,140 @@ class AgentOrchestrator:
             return self._resolve_confirmation(external_user_id)
 
         history = self._conversations.recent_messages(external_user_id, HISTORY_TURNS, HISTORY_MINUTES)
-        # «sí, descárgalos» justo después de ofrecer el Excel es pedir el Excel,
-        # no la respuesta fija sobre cómo descargar archivos subidos.
-        acepta_excel = _acepta_excel(text, history)
-        fija = "" if acepta_excel else respuesta_fija(text)
-        if fija:
-            self._conversations.save_turn(external_user_id, text, fija, [], None)
-            return {"answer": fija, "sources": [], "tools_used": [], "pending_confirmation": None}
+        acepta = acepta_excel(text, history)
+        pregunta = text + (AVISO_EXCEL if acepta else "")
+        turno = Turno(text, con_sesion=bool(autorizacion_actual.get()), acepta_excel=acepta,
+                      mensajes=[*_acotar_historial(history, HISTORY_MAX_CHARS), Message(role="user", text=pregunta)])
 
-        pregunta = text + (AVISO_EXCEL if acepta_excel else "")
-        messages = [*_acotar_historial(history, HISTORY_MAX_CHARS), Message(role="user", text=pregunta)]
+        for paso in self._pasos:
+            decision = paso.decidir(turno)
+            if isinstance(decision, Responder):
+                self._registrar_ruta("(la respondió un paso)", None)
+                return self._responder_fijo(external_user_id, text, decision.texto)
+            if isinstance(decision, ElegirRuta):
+                turno.ruta = decision.ruta
 
-        tools_used: list[str] = []
-        sources: list[dict] = []
-        pending: PendingConfirmation | None = None
+        ruta = self._ruta(turno.ruta)
+        self._registrar_ruta(ruta.nombre, ruta.agente)
+        if ruta.agente is None:
+            return self._responder_fijo(external_user_id, text, self._respuestas[ruta.respuesta])
+        return self._responder_con_agente(turno, self._agentes[ruta.agente], external_user_id)
+
+    def _ruta(self, elegida: str | None) -> Ruta:
+        if elegida is not None and elegida not in self._rutas:
+            # Sin el nombre: lo que elige la ruta puede haberlo sacado del mensaje de la persona.
+            logger.warning("ARQUITECTURA %s | un paso eligió una ruta que no existe; sigue por %s",
+                           self._nombre, RUTA_POR_DEFECTO)
+            elegida = None
+        return self._rutas[elegida or RUTA_POR_DEFECTO]
+
+    def _registrar_ruta(self, ruta: str, agente: str | None) -> None:
+        logger.info("ARQUITECTURA %s | ruta=%s | agente=%s", self._nombre, ruta, agente or "ninguno")
+
+    def _responder_fijo(self, external_user_id: str, pregunta: str, respuesta: str) -> dict:
+        self._conversations.save_turn(external_user_id, pregunta, respuesta, [], None)
+        return {"answer": respuesta, "sources": [], "tools_used": [], "pending_confirmation": None}
+
+    def _responder_con_agente(self, turno: Turno, agente: _AgenteListo, external_user_id: str) -> dict:
+        turno.disponibles = agente.seleccion.disponibles(self._tools.list_tools())
+        visibles = agente.seleccion.primera_vuelta(turno)
+        for pieza in agente.antes:
+            pieza.preparar(turno)
+        # Lo que consultó una pieza ya aparece en la conversación: se declara también.
+        visibles = agregar(visibles, turno.disponibles, turno.herramientas_usadas)
+
+        answer = self._conversar(turno, agente.definicion, visibles)
+        for pieza in self._salida:
+            answer = pieza.aplicar(turno, answer)
+        fuentes = self._dedupe_sources(turno.fuentes)
+        descargas = self._preparar_excel(turno)
+        if turno.hojas_excel and not descargas:
+            answer += "\n\nNo se pudo preparar el Excel en este momento; intenta de nuevo más tarde."
+
+        self._conversations.save_turn(external_user_id, turno.texto, answer, turno.herramientas_usadas,
+                                      turno.propuesta)
+        return {
+            "answer": answer,
+            "sources": fuentes,
+            "tools_used": list(dict.fromkeys(turno.herramientas_usadas)),
+            "pending_confirmation": turno.propuesta.arguments if turno.propuesta else None,
+            "descargas": descargas,
+        }
+
+    def _conversar(self, turno: Turno, agente: Agente, visibles: list) -> str:
+        """El bucle de tool-calling: lo que el modelo responde cuando deja de pedir herramientas."""
+        llm = self._modelos.get(agente.nombre, self._llm)
+        prompt = self._system_prompt or agente.prompt
         reply = None
-        hojas_excel: list[dict] = []
-        hubo_datos = False
-        frase_diccionario: str | None = None
-
-        todas = self._tools.list_tools()
-        visibles = self._router.elegir(text, todas) if self._router else todas
-        # listar_sitios siempre va: un nombre propio suelto («¿dónde queda Calostros?»)
-        # no se parece a ninguna descripción y el modelo contestaba que no sabía.
-        visibles = [*visibles, *[t for t in todas if t.name in SIEMPRE_VISIBLES and t not in visibles]]
-        if autorizacion_actual.get():
-            visibles = [*visibles, *[t for t in todas if t.name in VISIBLES_CON_SESION and t not in visibles]]
-        if acepta_excel or re.search(r"excel|xlsx|exporta", text.lower()):
-            # «dámelo en Excel» no se parece a ninguna herramienta: van todas las que exportan.
-            visibles = [*visibles, *[t for t in todas if t.name in HERRAMIENTAS_EXPORTABLES and t not in visibles]]
-        if self._consultar_diccionario(text, {t.name for t in todas}, messages, tools_used, sources):
-            # La herramienta ya aparece en la conversación: se declara también.
-            visibles = [*visibles, *[t for t in todas if t.name == HERRAMIENTA_DICCIONARIO and t not in visibles]]
-
-        for vuelta in range(MAX_TURNS):
+        for vuelta in range(agente.max_vueltas):
             # La primera vuelta va con la seleccion del enrutador, que es donde esta
             # el ahorro. Si hace falta una segunda, la pregunta ya demostro que
             # necesita varios pasos: ahi importa mas no dejar al modelo sin la
             # herramienta que le falta que ahorrar tokens. Quitarlas del todo se
             # probo y se descarto: con el historial lleno de llamadas el modelo
             # imitaba el protocolo en texto plano e inventaba resultados.
-            declaradas = visibles if vuelta == 0 else todas
-            reply = self._llm.converse(messages, declaradas, self._system_prompt)
+            reply = llm.converse(turno.mensajes, visibles if vuelta == 0 else turno.disponibles, prompt)
             if not reply.tool_calls:
                 break
-
-            messages.append(Message(role="assistant", text=reply.text, tool_calls=reply.tool_calls))
+            turno.mensajes.append(Message(role="assistant", text=reply.text, tool_calls=reply.tool_calls))
             encadenadas: list[dict] = []
             for call in reply.tool_calls:
-                tools_used.append(call.name)
-                result = self._tools.call_tool(call.name, call.arguments)
-                logger.info("HERRAMIENTA %s | args=%s | resultado=%s", call.name, call.arguments, str(result)[:400])
-                encadenada = result.pop("consultar_tambien", None)
-                if encadenada:
-                    encadenadas.append(encadenada)
-
-                result_sources = result.pop("sources", None)
-                if result_sources:
-                    sources.extend(result_sources)
-                # Si la pregunta ya es sobre una expresión del diccionario, esa es la
-                # relación que importa: no se añade otra por regla.
-                if HERRAMIENTA_DICCIONARIO not in tools_used and not frase_diccionario:
-                    frase_diccionario = self._anotar_diccionario(call.name, call.arguments, result, sources)
-
-                proposal = result.pop("pending_confirmation", None)
-                herramienta_confirmar = result.pop("confirmar_con", None)
-                if proposal and herramienta_confirmar:
-                    pending = PendingConfirmation(id="", tool_name=herramienta_confirmar, arguments=proposal)
-
-                # Filas completas para el Excel: no pasan por el modelo (serían miles),
-                # se guardan aparte y el modelo solo sabe que quedaron incluidas.
-                if call.name in HERRAMIENTAS_EXPORTABLES and not (result.get("sin_datos") or result.get("error")):
-                    hubo_datos = True
-                exportar = result.pop("exportar", None)
-                if exportar:
-                    hojas_excel.append(exportar)
-                    result["excel"] = (f"Incluido en el Excel: hoja «{exportar.get('titulo')}» con "
-                                       f"{len(exportar.get('filas') or [])} filas. El botón de descarga aparece "
-                                       "debajo de tu respuesta; no pegues las filas en el texto.")
-
-                messages.append(
-                    Message(
-                        role="tool",
-                        tool_call_id=call.id,
-                        tool_name=call.name,
-                        tool_result=result,
-                    )
-                )
-            self._encadenar(encadenadas, {t.name for t in todas}, messages, tools_used, sources)
-
-        respaldo = (
+                self._atender_llamada(turno, call, encadenadas)
+            self._encadenar(turno, encadenadas)
+        if reply and reply.text:
+            return reply.text
+        return (
             "Encontré información relacionada, pero no alcancé a armar la respuesta. "
             "Pregúntamelo de nuevo de forma más concreta, o por partes."
-            if sources else
+            if turno.fuentes else
             "No pude completar la consulta con las herramientas disponibles. "
             "Intenta reformular la pregunta o indicar el sitio por su nombre o número."
         )
-        answer = (reply.text if reply else "") or respaldo
-        answer = _sin_tablas_ni_citas(_texto_plano(answer))
-        if frase_diccionario:
-            answer = f"{answer}\n\n{frase_diccionario}"
-        if not hojas_excel:
-            # La oferta del Excel la pone el código, no el modelo: se quitan las
-            # frases del modelo que lo mencionan y se agrega la oferta solo si hubo datos.
-            answer = _sin_ofertas_excel(answer)
-            if hubo_datos:
-                answer = f"{answer}\n\n{OFERTA_EXCEL}"
-        unique_sources = self._dedupe_sources(sources)
-        descargas = []
-        if hojas_excel:
-            try:
-                excel = self._descargas.guardar(hojas_excel) if self._descargas else None
-            except Exception:
-                logger.exception("EXCEL no se pudo generar")
-                excel = None
-            if excel:
-                descargas.append(excel)
-            else:
-                answer += "\n\nNo se pudo preparar el Excel en este momento; intenta de nuevo más tarde."
 
-        if pending:
-            self._conversations.save_turn(external_user_id, text, answer, tools_used, pending)
-        else:
-            self._conversations.save_turn(external_user_id, text, answer, tools_used, None)
+    def _atender_llamada(self, turno: Turno, call: ToolCall, encadenadas: list[dict]) -> None:
+        result = self._ejecutar(turno, call)
+        encadenada = result.pop("consultar_tambien", None)
+        if encadenada:
+            encadenadas.append(encadenada)
+        turno.fuentes.extend(result.pop("sources", None) or [])
+        for pieza in self._salida:
+            pieza.al_usar_herramienta(turno, call.name, call.arguments, result)
 
-        return {
-            "answer": answer,
-            "sources": unique_sources,
-            "tools_used": list(dict.fromkeys(tools_used)),
-            "pending_confirmation": pending.arguments if pending else None,
-            "descargas": descargas,
-        }
+        proposal = result.pop("pending_confirmation", None)
+        herramienta_confirmar = result.pop("confirmar_con", None)
+        if proposal and herramienta_confirmar:
+            turno.propuesta = PendingConfirmation(id="", tool_name=herramienta_confirmar, arguments=proposal)
+
+        # Filas completas para el Excel: no pasan por el modelo (serían miles),
+        # se guardan aparte y el modelo solo sabe que quedaron incluidas.
+        exportar = result.pop("exportar", None)
+        if exportar:
+            turno.hojas_excel.append(exportar)
+            result["excel"] = (f"Incluido en el Excel: hoja «{exportar.get('titulo')}» con "
+                               f"{len(exportar.get('filas') or [])} filas. El botón de descarga aparece "
+                               "debajo de tu respuesta; no pegues las filas en el texto.")
+        turno.mensajes.append(Message(role="tool", tool_call_id=call.id, tool_name=call.name, tool_result=result))
+
+    def _ejecutar(self, turno: Turno, call: ToolCall) -> dict[str, Any]:
+        """Un agente solo ejecuta lo que tiene disponible, pida lo que pida el modelo. Un
+        nombre que no existe sigue al registro, que contesta que no la conoce."""
+        if call.name not in {t.name for t in turno.disponibles} and self._tools.tiene(call.name):
+            logger.warning("HERRAMIENTA %s no está disponible para el agente: no se ejecuta", call.name)
+            return {"error": f"Herramienta no disponible: {call.name}"}
+        turno.herramientas_usadas.append(call.name)
+        result = self._tools.call_tool(call.name, call.arguments)
+        logger.info("HERRAMIENTA %s | args=%s | resultado=%s", call.name, call.arguments, str(result)[:400])
+        return result
+
+    def _preparar_excel(self, turno: Turno) -> list[dict]:
+        if not turno.hojas_excel or not self._descargas:
+            return []
+        try:
+            excel = self._descargas.guardar(turno.hojas_excel)
+        except Exception:
+            logger.exception("EXCEL no se pudo generar")
+            return []
+        return [excel] if excel else []
 
     def _resolve_confirmation(self, external_user_id: str) -> dict:
         pending = self._conversations.latest_pending(external_user_id)
@@ -385,104 +279,14 @@ class AgentOrchestrator:
         self._conversations.save_turn(external_user_id, "confirmo", answer, [pending.tool_name], None)
         return {"answer": answer, "sources": [], "tools_used": [pending.tool_name], "pending_confirmation": None}
 
-    def _consultar_diccionario(self, texto: str, disponibles: set[str], messages: list[Message],
-                               tools_used: list[str], sources: list[dict]) -> bool:
-        """Si la pregunta se parece mucho a un término del diccionario de campo, su
-        definición se le entrega al modelo desde el principio, como si la hubiera
-        pedido. Dejándolo decidir, ante «¿qué es la turba desnuda?» respondía de
-        memoria con una definición propia, aunque el término está en el diccionario.
-        El umbral es alto para no cargar definiciones en preguntas de datos."""
-        if HERRAMIENTA_DICCIONARIO not in disponibles:
-            return False
-        try:
-            resultado = self._tools.call_tool(HERRAMIENTA_DICCIONARIO, {"texto": texto})
-        except Exception:  # sin diccionario la pregunta se atiende igual
-            logger.exception("DICCIONARIO PREVIO falló")
-            return False
-        pregunta = _normalizar_termino(texto)
-        # Solo en preguntas de definición: en «mediciones del páramo de Guerrero»
-        # nombrar «páramo» no pide su definición.
-        es_definicion = bool(re.search(r"\b(que (es|son|significa|quiere decir)|define|definicion|significado)\b", pregunta))
-
-        palabras = set(pregunta.split())
-
-        def nombrado(fila: dict) -> bool:
-            # La pregunta nombra el término aunque el parecido por significado no
-            # llegue al umbral. Una expresión de dos o más palabras propias («huela a
-            # huevo podrido» → «Olor a huevo podrido») cuenta en cualquier pregunta;
-            # una sola palabra («¿qué es un páramo?») solo en preguntas de definición,
-            # para que «mediciones del páramo de Guerrero» no traiga su definición.
-            titulo = re.sub(r"^diccionario-\d+\s*", "", str(fila.get("source", "")))
-            for parte in re.split(r"/", titulo):
-                propias = {p for p in _normalizar_termino(parte).split()
-                           if len(p) >= 4 and p not in PALABRAS_GENERICAS}
-                if not propias or not propias <= palabras:
-                    continue
-                if len(propias) >= 2 or es_definicion:
-                    return True
-            return False
-
-        cercanos = lambda filas: [f for f in filas or []
-                                  if f.get("score", 0) >= PARECIDO_DICCIONARIO_PREVIO or nombrado(f)][:MAX_TERMINOS_PREVIOS]
-        resultados = cercanos(resultado.get("resultados"))
-        if not resultados:
-            return False
-        logger.info("DICCIONARIO PREVIO %s", [(r.get("source"), round(r.get("score", 0), 3)) for r in resultados])
-        llamada = ToolCall(name=HERRAMIENTA_DICCIONARIO, arguments={"texto": texto})
-        messages.append(Message(role="assistant", text="", tool_calls=[llamada]))
-        messages.append(Message(role="tool", tool_call_id=llamada.id, tool_name=HERRAMIENTA_DICCIONARIO,
-                                tool_result={"resultados": resultados,
-                                             "nota": "Términos del diccionario de campo muy parecidos a la "
-                                                     "pregunta. Si aplican, úsalos y cítalos."}))
-        tools_used.append(HERRAMIENTA_DICCIONARIO)
-        sources.extend(cercanos(resultado.get("sources")))
-        return True
-
-    def _anotar_diccionario(self, nombre: str, argumentos: dict, resultado: dict,
-                            sources: list[dict]) -> str | None:
-        """Si el dato que devolvió la herramienta cumple una regla del diccionario
-        de campo (p. ej. CH4 ≥ 0.0735 µmol/m²/s → «olor a huevo podrido»), devuelve
-        la frase que se agrega al final de la respuesta. La regla la evalúa el
-        código y la frase la pone el código: dejarla al modelo hacía que la
-        omitiera cuando la respuesta era larga."""
-        if self._reglas is None or not isinstance(resultado, dict):
-            return None
-        try:
-            if nombre == "consultar_ultima_medicion" and (argumentos.get("categoria") or "flujos") == "flujos":
-                gas = str(argumentos.get("variable") or "")
-                ultima = resultado.get("ultima") or {}
-                candidatos = [(ultima.get("valor"), ultima.get("unidad"), "la última medición")]
-            elif nombre == "consultar_mediciones":
-                gas = str(argumentos.get("gas") or "CO2")
-                candidatos = [(m.get("valor"), unidad, f"el valor más alto en {unidad}")
-                              for unidad, m in (resultado.get("mayor_por_unidad") or {}).items()]
-            else:
-                return None
-            for valor, unidad, que in candidatos:
-                regla = self._reglas.evaluar(gas, unidad, valor)
-                if regla:
-                    break
-            else:
-                return None
-        except Exception:
-            logger.exception("REGLAS no se pudo evaluar el resultado de %s", nombre)
-            return None
-        logger.info("REGLAS %s %s %s cumple «%s»", gas, valor, unidad, regla.termino)
-        resultado["diccionario_de_campo"] = (f"Con {que} se cumple la regla del término «{regla.termino}». "
-                                             "El chat agrega esa frase al final: no la repitas.")
-        sources.append({"source": regla.fuente, "content": regla.contenido, "score": 1.0})
-        termino = re.sub(r"\s*/.*$", "", regla.termino).strip("“”\" ")
-        return (f"Según el diccionario de campo, con {que} ({valor:g} {unidad}) es posible observar "
-                f"«{termino}» en ese lugar.")
-
-    def _encadenar(self, encadenadas: list[dict], disponibles: set[str], messages: list[Message],
-                   tools_used: list[str], sources: list[dict]) -> None:
+    def _encadenar(self, turno: Turno, encadenadas: list[dict]) -> None:
         """Consultas que una herramienta pide hacer además de la suya (clave
         "consultar_tambien"). Se ejecutan de una vez, sin esperar a que el modelo
         lo decida: así un "no hay mediciones en la plataforma" llega junto con lo
         que haya en los archivos subidos, y el modelo no puede responder que no
         hay datos sin haber mirado (probado: con solo la indicación, le decía a
         la persona que usara la herramienta en vez de usarla)."""
+        disponibles = {t.name for t in turno.disponibles}
         hechas: set[tuple[str, str]] = set()
         for pedido in encadenadas:
             nombre = pedido.get("herramienta")
@@ -494,10 +298,11 @@ class AgentOrchestrator:
             llamada = ToolCall(name=nombre, arguments=argumentos)
             resultado = self._tools.call_tool(nombre, argumentos)
             logger.info("ENCADENADA %s | args=%s | resultado=%s", nombre, argumentos, str(resultado)[:400])
-            tools_used.append(nombre)
-            sources.extend(resultado.pop("sources", None) or [])
-            messages.append(Message(role="assistant", text="", tool_calls=[llamada]))
-            messages.append(Message(role="tool", tool_call_id=llamada.id, tool_name=nombre, tool_result=resultado))
+            turno.herramientas_usadas.append(nombre)
+            turno.fuentes.extend(resultado.pop("sources", None) or [])
+            turno.mensajes.append(Message(role="assistant", text="", tool_calls=[llamada]))
+            turno.mensajes.append(Message(role="tool", tool_call_id=llamada.id, tool_name=nombre,
+                                          tool_result=resultado))
 
     @staticmethod
     def _dedupe_sources(sources: list[dict]) -> list[dict]:
