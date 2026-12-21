@@ -1,0 +1,142 @@
+{
+ "entrada": {
+  "pregunta": "datos del grupo Guatavita",
+  "usuario": "ana",
+  "sesion": "Token sesion-de-prueba"
+ },
+ "modelo": [
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "datos del grupo Guatavita",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "listar_sitios",
+    "consultar_observaciones_grupo"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  },
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "datos del grupo Guatavita",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "consultar_observaciones_grupo",
+       "arguments": {
+        "grupo": "Guatavita"
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "consultar_observaciones_grupo",
+     "tool_result": {
+      "fotos": 3
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  }
+ ],
+ "salida": {
+  "answer": "Hay 3 fotos.\n\n¿Quieres descargar estos datos en Excel o agregar otros (otro gas, otras fechas u otros sitios)?",
+  "sources": [],
+  "tools_used": [
+   "consultar_observaciones_grupo"
+  ],
+  "pending_confirmation": null,
+  "descargas": []
+ },
+ "turnos_guardados": [
+  {
+   "usuario": "ana",
+   "pregunta": "datos del grupo Guatavita",
+   "respuesta": "Hay 3 fotos.\n\n¿Quieres descargar estos datos en Excel o agregar otros (otro gas, otras fechas u otros sitios)?",
+   "herramientas": [
+    "consultar_observaciones_grupo"
+   ],
+   "pendiente": null
+  }
+ ],
+ "herramientas": [
+  {
+   "nombre": "buscar_diccionario",
+   "argumentos": {
+    "texto": "datos del grupo Guatavita"
+   },
+   "sesion": "Token sesion-de-prueba"
+  },
+  {
+   "nombre": "consultar_observaciones_grupo",
+   "argumentos": {
+    "grupo": "Guatavita"
+   },
+   "sesion": "Token sesion-de-prueba"
+  }
+ ],
+ "conversaciones": [
+  [
+   "recent_messages",
+   "ana",
+   6,
+   30
+  ]
+ ],
+ "propuestas_resueltas": [],
+ "enrutador": [
+  {
+   "pregunta": "datos del grupo Guatavita",
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ]
+  }
+ ],
+ "reglas": null,
+ "descargas": []
+}

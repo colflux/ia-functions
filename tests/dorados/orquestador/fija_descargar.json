@@ -1,0 +1,36 @@
+{
+ "entrada": {
+  "pregunta": "¿dónde lo descargo?",
+  "usuario": "ana",
+  "sesion": null
+ },
+ "modelo": [],
+ "salida": {
+  "answer": "Los archivos que se suben desde el chat los pueden descargar los reportadores y administradores, con la sesión iniciada:\n\n- Al guardar un archivo, el mensaje de confirmación trae el botón «Descargar».\n- Cuando una respuesta cita un archivo subido, abre «fuentes» y usa «Descargar» junto a ese archivo.\n\nEl enlace de descarga dura una hora. Si no ves el botón, revisa que hayas iniciado sesión con una cuenta de nivel reportador; puedes solicitar ese nivel a un administrador de la plataforma.",
+  "sources": [],
+  "tools_used": [],
+  "pending_confirmation": null
+ },
+ "turnos_guardados": [
+  {
+   "usuario": "ana",
+   "pregunta": "¿dónde lo descargo?",
+   "respuesta": "Los archivos que se suben desde el chat los pueden descargar los reportadores y administradores, con la sesión iniciada:\n\n- Al guardar un archivo, el mensaje de confirmación trae el botón «Descargar».\n- Cuando una respuesta cita un archivo subido, abre «fuentes» y usa «Descargar» junto a ese archivo.\n\nEl enlace de descarga dura una hora. Si no ves el botón, revisa que hayas iniciado sesión con una cuenta de nivel reportador; puedes solicitar ese nivel a un administrador de la plataforma.",
+   "herramientas": [],
+   "pendiente": null
+  }
+ ],
+ "herramientas": [],
+ "conversaciones": [
+  [
+   "recent_messages",
+   "ana",
+   6,
+   30
+  ]
+ ],
+ "propuestas_resueltas": [],
+ "enrutador": [],
+ "reglas": null,
+ "descargas": []
+}

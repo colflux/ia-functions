@@ -1,0 +1,834 @@
+{
+ "entrada": {
+  "pregunta": "cuéntame todo sobre los humedales",
+  "usuario": "ana",
+  "sesion": null
+ },
+ "modelo": [
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "cuéntame todo sobre los humedales",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "listar_sitios"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  },
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "cuéntame todo sobre los humedales",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 0"
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  },
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "cuéntame todo sobre los humedales",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 0"
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 1"
+       },
+       "id": "llamada-2"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-2",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  },
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "cuéntame todo sobre los humedales",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 0"
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 1"
+       },
+       "id": "llamada-2"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-2",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 2"
+       },
+       "id": "llamada-3"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-3",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  },
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "cuéntame todo sobre los humedales",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 0"
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 1"
+       },
+       "id": "llamada-2"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-2",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 2"
+       },
+       "id": "llamada-3"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-3",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 3"
+       },
+       "id": "llamada-4"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-4",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  },
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "cuéntame todo sobre los humedales",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 0"
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 1"
+       },
+       "id": "llamada-2"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-2",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 2"
+       },
+       "id": "llamada-3"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-3",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 3"
+       },
+       "id": "llamada-4"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-4",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 4"
+       },
+       "id": "llamada-5"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-5",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  },
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "cuéntame todo sobre los humedales",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 0"
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 1"
+       },
+       "id": "llamada-2"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-2",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 2"
+       },
+       "id": "llamada-3"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-3",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 3"
+       },
+       "id": "llamada-4"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-4",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 4"
+       },
+       "id": "llamada-5"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-5",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "humedales 5"
+       },
+       "id": "llamada-6"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-6",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": []
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  }
+ ],
+ "salida": {
+  "answer": "No pude completar la consulta con las herramientas disponibles. Intenta reformular la pregunta o indicar el sitio por su nombre o número.",
+  "sources": [],
+  "tools_used": [
+   "buscar_documentos"
+  ],
+  "pending_confirmation": null,
+  "descargas": []
+ },
+ "turnos_guardados": [
+  {
+   "usuario": "ana",
+   "pregunta": "cuéntame todo sobre los humedales",
+   "respuesta": "No pude completar la consulta con las herramientas disponibles. Intenta reformular la pregunta o indicar el sitio por su nombre o número.",
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_documentos",
+    "buscar_documentos",
+    "buscar_documentos",
+    "buscar_documentos",
+    "buscar_documentos",
+    "buscar_documentos"
+   ],
+   "pendiente": null
+  }
+ ],
+ "herramientas": [
+  {
+   "nombre": "buscar_diccionario",
+   "argumentos": {
+    "texto": "cuéntame todo sobre los humedales"
+   },
+   "sesion": null
+  },
+  {
+   "nombre": "buscar_documentos",
+   "argumentos": {
+    "texto": "humedales 0"
+   },
+   "sesion": null
+  },
+  {
+   "nombre": "buscar_documentos",
+   "argumentos": {
+    "texto": "humedales 1"
+   },
+   "sesion": null
+  },
+  {
+   "nombre": "buscar_documentos",
+   "argumentos": {
+    "texto": "humedales 2"
+   },
+   "sesion": null
+  },
+  {
+   "nombre": "buscar_documentos",
+   "argumentos": {
+    "texto": "humedales 3"
+   },
+   "sesion": null
+  },
+  {
+   "nombre": "buscar_documentos",
+   "argumentos": {
+    "texto": "humedales 4"
+   },
+   "sesion": null
+  },
+  {
+   "nombre": "buscar_documentos",
+   "argumentos": {
+    "texto": "humedales 5"
+   },
+   "sesion": null
+  },
+  {
+   "nombre": "buscar_documentos",
+   "argumentos": {
+    "texto": "humedales 6"
+   },
+   "sesion": null
+  }
+ ],
+ "conversaciones": [
+  [
+   "recent_messages",
+   "ana",
+   6,
+   30
+  ]
+ ],
+ "propuestas_resueltas": [],
+ "enrutador": [
+  {
+   "pregunta": "cuéntame todo sobre los humedales",
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ]
+  }
+ ],
+ "reglas": null,
+ "descargas": []
+}

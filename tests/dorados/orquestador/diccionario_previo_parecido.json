@@ -1,0 +1,133 @@
+{
+ "entrada": {
+  "pregunta": "el humedal está hirviendo hoy",
+  "usuario": "ana",
+  "sesion": null
+ },
+ "modelo": [
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "el humedal está hirviendo hoy",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_diccionario",
+       "arguments": {
+        "texto": "el humedal está hirviendo hoy"
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "buscar_diccionario",
+     "tool_result": {
+      "resultados": [
+       {
+        "source": "diccionario-2 Burbujeo",
+        "content": "definición de diccionario-2 Burbujeo",
+        "score": 0.86
+       },
+       {
+        "source": "diccionario-1 El humedal está hirviendo",
+        "content": "definición de diccionario-1 El humedal está hirviendo",
+        "score": 0.95
+       }
+      ],
+      "nota": "Términos del diccionario de campo muy parecidos a la pregunta. Si aplican, úsalos y cítalos."
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "listar_sitios",
+    "buscar_diccionario"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  }
+ ],
+ "salida": {
+  "answer": "Significa que burbujea.",
+  "sources": [
+   {
+    "source": "diccionario-1 El humedal está hirviendo",
+    "content": "definición de diccionario-1 El humedal está hirviendo",
+    "score": 0.95
+   },
+   {
+    "source": "diccionario-2 Burbujeo",
+    "content": "definición de diccionario-2 Burbujeo",
+    "score": 0.86
+   }
+  ],
+  "tools_used": [
+   "buscar_diccionario"
+  ],
+  "pending_confirmation": null,
+  "descargas": []
+ },
+ "turnos_guardados": [
+  {
+   "usuario": "ana",
+   "pregunta": "el humedal está hirviendo hoy",
+   "respuesta": "Significa que burbujea.",
+   "herramientas": [
+    "buscar_diccionario"
+   ],
+   "pendiente": null
+  }
+ ],
+ "herramientas": [
+  {
+   "nombre": "buscar_diccionario",
+   "argumentos": {
+    "texto": "el humedal está hirviendo hoy"
+   },
+   "sesion": null
+  }
+ ],
+ "conversaciones": [
+  [
+   "recent_messages",
+   "ana",
+   6,
+   30
+  ]
+ ],
+ "propuestas_resueltas": [],
+ "enrutador": [
+  {
+   "pregunta": "el humedal está hirviendo hoy",
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ]
+  }
+ ],
+ "reglas": null,
+ "descargas": []
+}

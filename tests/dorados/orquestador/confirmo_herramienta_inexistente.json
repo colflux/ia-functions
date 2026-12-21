@@ -1,0 +1,36 @@
+{
+ "entrada": {
+  "pregunta": "CONFIRMAR!",
+  "usuario": "ana",
+  "sesion": null
+ },
+ "modelo": [],
+ "salida": {
+  "answer": "Esa propuesta ya no se puede completar. No se guardó nada.",
+  "sources": [],
+  "tools_used": [],
+  "pending_confirmation": null
+ },
+ "turnos_guardados": [
+  {
+   "usuario": "ana",
+   "pregunta": "confirmo",
+   "respuesta": "Esa propuesta ya no se puede completar. No se guardó nada.",
+   "herramientas": [],
+   "pendiente": null
+  }
+ ],
+ "herramientas": [],
+ "conversaciones": [
+  [
+   "latest_pending",
+   "ana"
+  ]
+ ],
+ "propuestas_resueltas": [
+  "prop-2"
+ ],
+ "enrutador": [],
+ "reglas": null,
+ "descargas": []
+}

@@ -1,0 +1,271 @@
+{
+ "entrada": {
+  "pregunta": "flujos de CH4 en el sitio 105",
+  "usuario": "ana",
+  "sesion": null
+ },
+ "modelo": [
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "flujos de CH4 en el sitio 105",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "listar_sitios"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  },
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "flujos de CH4 en el sitio 105",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "consultar_mediciones",
+       "arguments": {
+        "gas": "CH4",
+        "sitio": "105"
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "consultar_mediciones",
+     "tool_result": {
+      "mayor_por_unidad": {
+       "g_m2_h": {
+        "valor": 0.1
+       },
+       "umol_m2_s": {
+        "valor": 2.0
+       }
+      },
+      "diccionario_de_campo": "Con el valor más alto en umol_m2_s se cumple la regla del término «“Olor a huevo podrido” / Azufre». El chat agrega esa frase al final: no la repitas."
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  },
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "flujos de CH4 en el sitio 105",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "consultar_mediciones",
+       "arguments": {
+        "gas": "CH4",
+        "sitio": "105"
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "consultar_mediciones",
+     "tool_result": {
+      "mayor_por_unidad": {
+       "g_m2_h": {
+        "valor": 0.1
+       },
+       "umol_m2_s": {
+        "valor": 2.0
+       }
+      },
+      "diccionario_de_campo": "Con el valor más alto en umol_m2_s se cumple la regla del término «“Olor a huevo podrido” / Azufre». El chat agrega esa frase al final: no la repitas."
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "consultar_mediciones",
+       "arguments": {
+        "gas": "CH4",
+        "sitio": "105"
+       },
+       "id": "llamada-2"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-2",
+     "tool_name": "consultar_mediciones",
+     "tool_result": {
+      "mayor_por_unidad": {
+       "g_m2_h": {
+        "valor": 0.1
+       },
+       "umol_m2_s": {
+        "valor": 2.0
+       }
+      }
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  }
+ ],
+ "salida": {
+  "answer": "El máximo fue 2 umol.\n\nSegún el diccionario de campo, con el valor más alto en umol_m2_s (2 umol_m2_s) es posible observar «Olor a huevo podrido» en ese lugar.\n\n¿Quieres descargar estos datos en Excel o agregar otros (otro gas, otras fechas u otros sitios)?",
+  "sources": [
+   {
+    "source": "diccionario-7 “Olor a huevo podrido” / Azufre",
+    "content": "Regla cuantitativa: …",
+    "score": 1.0
+   }
+  ],
+  "tools_used": [
+   "consultar_mediciones"
+  ],
+  "pending_confirmation": null,
+  "descargas": []
+ },
+ "turnos_guardados": [
+  {
+   "usuario": "ana",
+   "pregunta": "flujos de CH4 en el sitio 105",
+   "respuesta": "El máximo fue 2 umol.\n\nSegún el diccionario de campo, con el valor más alto en umol_m2_s (2 umol_m2_s) es posible observar «Olor a huevo podrido» en ese lugar.\n\n¿Quieres descargar estos datos en Excel o agregar otros (otro gas, otras fechas u otros sitios)?",
+   "herramientas": [
+    "consultar_mediciones",
+    "consultar_mediciones"
+   ],
+   "pendiente": null
+  }
+ ],
+ "herramientas": [
+  {
+   "nombre": "buscar_diccionario",
+   "argumentos": {
+    "texto": "flujos de CH4 en el sitio 105"
+   },
+   "sesion": null
+  },
+  {
+   "nombre": "consultar_mediciones",
+   "argumentos": {
+    "gas": "CH4",
+    "sitio": "105"
+   },
+   "sesion": null
+  },
+  {
+   "nombre": "consultar_mediciones",
+   "argumentos": {
+    "gas": "CH4",
+    "sitio": "105"
+   },
+   "sesion": null
+  }
+ ],
+ "conversaciones": [
+  [
+   "recent_messages",
+   "ana",
+   6,
+   30
+  ]
+ ],
+ "propuestas_resueltas": [],
+ "enrutador": [
+  {
+   "pregunta": "flujos de CH4 en el sitio 105",
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ]
+  }
+ ],
+ "reglas": [
+  [
+   "CH4",
+   "g_m2_h",
+   0.1
+  ],
+  [
+   "CH4",
+   "umol_m2_s",
+   2.0
+  ]
+ ],
+ "descargas": []
+}

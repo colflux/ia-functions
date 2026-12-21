@@ -1,0 +1,79 @@
+{
+ "entrada": {
+  "pregunta": "¿qué es COLFLUX?",
+  "usuario": "ana",
+  "sesion": null
+ },
+ "modelo": [
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "¿qué es COLFLUX?",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "listar_sitios"
+   ],
+   "prompt_sha256": "6759e3e44f38a0ac79205d0ec6b3f1459f03fc481665e958b5f14cbcb2714fc6"
+  }
+ ],
+ "salida": {
+  "answer": "Un proyecto.",
+  "sources": [],
+  "tools_used": [],
+  "pending_confirmation": null,
+  "descargas": []
+ },
+ "turnos_guardados": [
+  {
+   "usuario": "ana",
+   "pregunta": "¿qué es COLFLUX?",
+   "respuesta": "Un proyecto.",
+   "herramientas": [],
+   "pendiente": null
+  }
+ ],
+ "herramientas": [
+  {
+   "nombre": "buscar_diccionario",
+   "argumentos": {
+    "texto": "¿qué es COLFLUX?"
+   },
+   "sesion": null
+  }
+ ],
+ "conversaciones": [
+  [
+   "recent_messages",
+   "ana",
+   6,
+   30
+  ]
+ ],
+ "propuestas_resueltas": [],
+ "enrutador": [
+  {
+   "pregunta": "¿qué es COLFLUX?",
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ]
+  }
+ ],
+ "reglas": null,
+ "descargas": []
+}

@@ -1,0 +1,79 @@
+{
+ "entrada": {
+  "pregunta": "mmm",
+  "usuario": "ana",
+  "sesion": null
+ },
+ "modelo": [
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "mmm",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "listar_sitios"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  }
+ ],
+ "salida": {
+  "answer": "No pude completar la consulta con las herramientas disponibles. Intenta reformular la pregunta o indicar el sitio por su nombre o número.",
+  "sources": [],
+  "tools_used": [],
+  "pending_confirmation": null,
+  "descargas": []
+ },
+ "turnos_guardados": [
+  {
+   "usuario": "ana",
+   "pregunta": "mmm",
+   "respuesta": "No pude completar la consulta con las herramientas disponibles. Intenta reformular la pregunta o indicar el sitio por su nombre o número.",
+   "herramientas": [],
+   "pendiente": null
+  }
+ ],
+ "herramientas": [
+  {
+   "nombre": "buscar_diccionario",
+   "argumentos": {
+    "texto": "mmm"
+   },
+   "sesion": null
+  }
+ ],
+ "conversaciones": [
+  [
+   "recent_messages",
+   "ana",
+   6,
+   30
+  ]
+ ],
+ "propuestas_resueltas": [],
+ "enrutador": [
+  {
+   "pregunta": "mmm",
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ]
+  }
+ ],
+ "reglas": null,
+ "descargas": []
+}

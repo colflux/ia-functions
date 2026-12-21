@@ -1,0 +1,51 @@
+{
+ "entrada": {
+  "pregunta": "confirmo",
+  "usuario": "ana",
+  "sesion": null
+ },
+ "modelo": [],
+ "salida": {
+  "answer": "Inicia sesión.",
+  "sources": [],
+  "tools_used": [
+   "guardar_medicion"
+  ],
+  "pending_confirmation": null
+ },
+ "turnos_guardados": [
+  {
+   "usuario": "ana",
+   "pregunta": "confirmo",
+   "respuesta": "Inicia sesión.",
+   "herramientas": [
+    "guardar_medicion"
+   ],
+   "pendiente": null
+  }
+ ],
+ "herramientas": [
+  {
+   "nombre": "guardar_medicion",
+   "argumentos": {
+    "sitio": "105",
+    "gas": "CH4",
+    "valor": 0.2,
+    "unidad": "umol_m2_s"
+   },
+   "sesion": null
+  }
+ ],
+ "conversaciones": [
+  [
+   "latest_pending",
+   "ana"
+  ]
+ ],
+ "propuestas_resueltas": [
+  "prop-1"
+ ],
+ "enrutador": [],
+ "reglas": null,
+ "descargas": []
+}

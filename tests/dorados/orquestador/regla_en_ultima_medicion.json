@@ -1,0 +1,157 @@
+{
+ "entrada": {
+  "pregunta": "última medición de CH4 en el 105",
+  "usuario": "ana",
+  "sesion": null
+ },
+ "modelo": [
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "última medición de CH4 en el 105",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "listar_sitios"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  },
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "última medición de CH4 en el 105",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "consultar_ultima_medicion",
+       "arguments": {
+        "variable": "CH4"
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "consultar_ultima_medicion",
+     "tool_result": {
+      "ultima": {
+       "valor": 0.5,
+       "unidad": "umol_m2_s"
+      },
+      "diccionario_de_campo": "Con la última medición se cumple la regla del término «Suelo que respira fuerte». El chat agrega esa frase al final: no la repitas."
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  }
+ ],
+ "salida": {
+  "answer": "La última fue 0.5 umol.\n\nSegún el diccionario de campo, con la última medición (0.5 umol_m2_s) es posible observar «Suelo que respira fuerte» en ese lugar.",
+  "sources": [
+   {
+    "source": "diccionario-7 Suelo que respira fuerte",
+    "content": "Regla cuantitativa: …",
+    "score": 1.0
+   }
+  ],
+  "tools_used": [
+   "consultar_ultima_medicion"
+  ],
+  "pending_confirmation": null,
+  "descargas": []
+ },
+ "turnos_guardados": [
+  {
+   "usuario": "ana",
+   "pregunta": "última medición de CH4 en el 105",
+   "respuesta": "La última fue 0.5 umol.\n\nSegún el diccionario de campo, con la última medición (0.5 umol_m2_s) es posible observar «Suelo que respira fuerte» en ese lugar.",
+   "herramientas": [
+    "consultar_ultima_medicion"
+   ],
+   "pendiente": null
+  }
+ ],
+ "herramientas": [
+  {
+   "nombre": "buscar_diccionario",
+   "argumentos": {
+    "texto": "última medición de CH4 en el 105"
+   },
+   "sesion": null
+  },
+  {
+   "nombre": "consultar_ultima_medicion",
+   "argumentos": {
+    "variable": "CH4"
+   },
+   "sesion": null
+  }
+ ],
+ "conversaciones": [
+  [
+   "recent_messages",
+   "ana",
+   6,
+   30
+  ]
+ ],
+ "propuestas_resueltas": [],
+ "enrutador": [
+  {
+   "pregunta": "última medición de CH4 en el 105",
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ]
+  }
+ ],
+ "reglas": [
+  [
+   "CH4",
+   "umol_m2_s",
+   0.5
+  ]
+ ],
+ "descargas": []
+}

@@ -1,0 +1,222 @@
+{
+ "entrada": {
+  "pregunta": "¿qué es el humedal hirviendo?",
+  "usuario": "ana",
+  "sesion": null
+ },
+ "modelo": [
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "¿qué es el humedal hirviendo?",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_diccionario",
+       "arguments": {
+        "texto": "¿qué es el humedal hirviendo?"
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "buscar_diccionario",
+     "tool_result": {
+      "resultados": [
+       {
+        "source": "diccionario-1 Humedal hirviendo",
+        "content": "definición de diccionario-1 Humedal hirviendo",
+        "score": 0.99
+       }
+      ],
+      "nota": "Términos del diccionario de campo muy parecidos a la pregunta. Si aplican, úsalos y cítalos."
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "listar_sitios",
+    "buscar_diccionario"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  },
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "¿qué es el humedal hirviendo?",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_diccionario",
+       "arguments": {
+        "texto": "¿qué es el humedal hirviendo?"
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "buscar_diccionario",
+     "tool_result": {
+      "resultados": [
+       {
+        "source": "diccionario-1 Humedal hirviendo",
+        "content": "definición de diccionario-1 Humedal hirviendo",
+        "score": 0.99
+       }
+      ],
+      "nota": "Términos del diccionario de campo muy parecidos a la pregunta. Si aplican, úsalos y cítalos."
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "consultar_mediciones",
+       "arguments": {
+        "gas": "CH4",
+        "sitio": "105"
+       },
+       "id": "llamada-2"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-2",
+     "tool_name": "consultar_mediciones",
+     "tool_result": {
+      "mayor_por_unidad": {
+       "umol_m2_s": {
+        "valor": 2.0
+       }
+      }
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  }
+ ],
+ "salida": {
+  "answer": "Burbujeo.\n\n¿Quieres descargar estos datos en Excel o agregar otros (otro gas, otras fechas u otros sitios)?",
+  "sources": [
+   {
+    "source": "diccionario-1 Humedal hirviendo",
+    "content": "definición de diccionario-1 Humedal hirviendo",
+    "score": 0.99
+   }
+  ],
+  "tools_used": [
+   "buscar_diccionario",
+   "consultar_mediciones"
+  ],
+  "pending_confirmation": null,
+  "descargas": []
+ },
+ "turnos_guardados": [
+  {
+   "usuario": "ana",
+   "pregunta": "¿qué es el humedal hirviendo?",
+   "respuesta": "Burbujeo.\n\n¿Quieres descargar estos datos en Excel o agregar otros (otro gas, otras fechas u otros sitios)?",
+   "herramientas": [
+    "buscar_diccionario",
+    "consultar_mediciones"
+   ],
+   "pendiente": null
+  }
+ ],
+ "herramientas": [
+  {
+   "nombre": "buscar_diccionario",
+   "argumentos": {
+    "texto": "¿qué es el humedal hirviendo?"
+   },
+   "sesion": null
+  },
+  {
+   "nombre": "consultar_mediciones",
+   "argumentos": {
+    "gas": "CH4",
+    "sitio": "105"
+   },
+   "sesion": null
+  }
+ ],
+ "conversaciones": [
+  [
+   "recent_messages",
+   "ana",
+   6,
+   30
+  ]
+ ],
+ "propuestas_resueltas": [],
+ "enrutador": [
+  {
+   "pregunta": "¿qué es el humedal hirviendo?",
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ]
+  }
+ ],
+ "reglas": [],
+ "descargas": []
+}

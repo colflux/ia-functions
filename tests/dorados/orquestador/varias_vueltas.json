@@ -1,0 +1,418 @@
+{
+ "entrada": {
+  "pregunta": "compara CH4 entre sitios del humedal",
+  "usuario": "ana",
+  "sesion": null
+ },
+ "modelo": [
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "compara CH4 entre sitios del humedal",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    }
+   ],
+   "herramientas": [
+    "consultar_mediciones",
+    "buscar_documentos",
+    "listar_sitios"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  },
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "compara CH4 entre sitios del humedal",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "listar_sitios",
+       "arguments": {
+        "filtro": "humedal"
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "listar_sitios",
+     "tool_result": {
+      "sitios": [
+       {
+        "id": "105"
+       }
+      ]
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  },
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "compara CH4 entre sitios del humedal",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "listar_sitios",
+       "arguments": {
+        "filtro": "humedal"
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "listar_sitios",
+     "tool_result": {
+      "sitios": [
+       {
+        "id": "105"
+       }
+      ]
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "consultar_mediciones",
+       "arguments": {
+        "gas": "CH4",
+        "sitio": "105"
+       },
+       "id": "llamada-2"
+      },
+      {
+       "name": "herramienta_inventada",
+       "arguments": {
+        "x": 1
+       },
+       "id": "llamada-3"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-2",
+     "tool_name": "consultar_mediciones",
+     "tool_result": {
+      "total": 2,
+      "muestra": [
+       {
+        "valor": 1.5,
+        "unidad": "umol_m2_s"
+       }
+      ]
+     }
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-3",
+     "tool_name": "herramienta_inventada",
+     "tool_result": {
+      "error": "Herramienta desconocida: herramienta_inventada"
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  },
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "compara CH4 entre sitios del humedal",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "listar_sitios",
+       "arguments": {
+        "filtro": "humedal"
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "listar_sitios",
+     "tool_result": {
+      "sitios": [
+       {
+        "id": "105"
+       }
+      ]
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "consultar_mediciones",
+       "arguments": {
+        "gas": "CH4",
+        "sitio": "105"
+       },
+       "id": "llamada-2"
+      },
+      {
+       "name": "herramienta_inventada",
+       "arguments": {
+        "x": 1
+       },
+       "id": "llamada-3"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-2",
+     "tool_name": "consultar_mediciones",
+     "tool_result": {
+      "total": 2,
+      "muestra": [
+       {
+        "valor": 1.5,
+        "unidad": "umol_m2_s"
+       }
+      ]
+     }
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-3",
+     "tool_name": "herramienta_inventada",
+     "tool_result": {
+      "error": "Herramienta desconocida: herramienta_inventada"
+     }
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "buscar_documentos",
+       "arguments": {
+        "texto": "CH4"
+       },
+       "id": "llamada-4"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-4",
+     "tool_name": "buscar_documentos",
+     "tool_result": {
+      "resultados": [
+       {
+        "texto": "El páramo almacena carbono."
+       }
+      ]
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  }
+ ],
+ "salida": {
+  "answer": "El sitio 105 tiene más CH4.\n\n¿Quieres descargar estos datos en Excel o agregar otros (otro gas, otras fechas u otros sitios)?",
+  "sources": [
+   {
+    "source": "plataforma",
+    "content": "contenido de plataforma",
+    "score": 1.0
+   },
+   {
+    "source": "informe.pdf",
+    "content": "contenido de informe.pdf",
+    "score": 0.8
+   }
+  ],
+  "tools_used": [
+   "listar_sitios",
+   "consultar_mediciones",
+   "herramienta_inventada",
+   "buscar_documentos"
+  ],
+  "pending_confirmation": null,
+  "descargas": []
+ },
+ "turnos_guardados": [
+  {
+   "usuario": "ana",
+   "pregunta": "compara CH4 entre sitios del humedal",
+   "respuesta": "El sitio 105 tiene más CH4.\n\n¿Quieres descargar estos datos en Excel o agregar otros (otro gas, otras fechas u otros sitios)?",
+   "herramientas": [
+    "listar_sitios",
+    "consultar_mediciones",
+    "herramienta_inventada",
+    "buscar_documentos"
+   ],
+   "pendiente": null
+  }
+ ],
+ "herramientas": [
+  {
+   "nombre": "buscar_diccionario",
+   "argumentos": {
+    "texto": "compara CH4 entre sitios del humedal"
+   },
+   "sesion": null
+  },
+  {
+   "nombre": "listar_sitios",
+   "argumentos": {
+    "filtro": "humedal"
+   },
+   "sesion": null
+  },
+  {
+   "nombre": "consultar_mediciones",
+   "argumentos": {
+    "gas": "CH4",
+    "sitio": "105"
+   },
+   "sesion": null
+  },
+  {
+   "nombre": "buscar_documentos",
+   "argumentos": {
+    "texto": "CH4"
+   },
+   "sesion": null
+  }
+ ],
+ "conversaciones": [
+  [
+   "recent_messages",
+   "ana",
+   6,
+   30
+  ]
+ ],
+ "propuestas_resueltas": [],
+ "enrutador": [
+  {
+   "pregunta": "compara CH4 entre sitios del humedal",
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ]
+  }
+ ],
+ "reglas": null,
+ "descargas": []
+}

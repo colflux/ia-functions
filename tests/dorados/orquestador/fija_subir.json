@@ -1,0 +1,36 @@
+{
+ "entrada": {
+  "pregunta": "¿cómo puedo subir un archivo?",
+  "usuario": "ana",
+  "sesion": null
+ },
+ "modelo": [],
+ "salida": {
+  "answer": "Sí. Si tienes nivel reportador, puedes subir archivos para que queden guardados en COLFLUX y se puedan consultar aquí en el chat:\n\n1. Inicia sesión. El botón 📎, junto a la caja de texto, se activa cuando tienes la sesión iniciada.\n2. Toca 📎 y cuéntame qué vas a subir: el tipo de archivo y de qué trata.\n3. Toca 📎 otra vez (ahora en verde) y elige el archivo.\n4. Lo reviso: debe tener relación con COLFLUX y coincidir con lo que me contaste. Si es un archivo de datos y le falta algo obligatorio, como la unidad, la condición de luz o las coordenadas, te lo pregunto aquí mismo; puedes responder o escribir «cancelar».\n\nPuedes subir entrevistas, términos del diccionario, datos de flujos de gases, clima, suelo, biomasa o materia orgánica muerta, documentos relacionados e imágenes de ecosistemas, plantas o trabajo de campo. Formatos: PDF, Word, Excel, CSV, texto, JPG, PNG o WebP, hasta 25 MB (las imágenes, hasta 15 MB). Un mismo archivo no se puede subir dos veces.\n\nLos reportadores y administradores también pueden descargar los archivos subidos con el botón «Descargar» que aparece en el chat.\n\nSi todavía no eres reportador, puedes solicitar ese nivel a un administrador de la plataforma.",
+  "sources": [],
+  "tools_used": [],
+  "pending_confirmation": null
+ },
+ "turnos_guardados": [
+  {
+   "usuario": "ana",
+   "pregunta": "¿cómo puedo subir un archivo?",
+   "respuesta": "Sí. Si tienes nivel reportador, puedes subir archivos para que queden guardados en COLFLUX y se puedan consultar aquí en el chat:\n\n1. Inicia sesión. El botón 📎, junto a la caja de texto, se activa cuando tienes la sesión iniciada.\n2. Toca 📎 y cuéntame qué vas a subir: el tipo de archivo y de qué trata.\n3. Toca 📎 otra vez (ahora en verde) y elige el archivo.\n4. Lo reviso: debe tener relación con COLFLUX y coincidir con lo que me contaste. Si es un archivo de datos y le falta algo obligatorio, como la unidad, la condición de luz o las coordenadas, te lo pregunto aquí mismo; puedes responder o escribir «cancelar».\n\nPuedes subir entrevistas, términos del diccionario, datos de flujos de gases, clima, suelo, biomasa o materia orgánica muerta, documentos relacionados e imágenes de ecosistemas, plantas o trabajo de campo. Formatos: PDF, Word, Excel, CSV, texto, JPG, PNG o WebP, hasta 25 MB (las imágenes, hasta 15 MB). Un mismo archivo no se puede subir dos veces.\n\nLos reportadores y administradores también pueden descargar los archivos subidos con el botón «Descargar» que aparece en el chat.\n\nSi todavía no eres reportador, puedes solicitar ese nivel a un administrador de la plataforma.",
+   "herramientas": [],
+   "pendiente": null
+  }
+ ],
+ "herramientas": [],
+ "conversaciones": [
+  [
+   "recent_messages",
+   "ana",
+   6,
+   30
+  ]
+ ],
+ "propuestas_resueltas": [],
+ "enrutador": [],
+ "reglas": null,
+ "descargas": []
+}

@@ -1,0 +1,215 @@
+{
+ "entrada": {
+  "pregunta": "sí, descárgalos",
+  "usuario": "ana",
+  "sesion": null
+ },
+ "modelo": [
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "mediciones de CH4",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "Hay 2 registros.\n\n¿Quieres descargar estos datos en Excel o agregar otros (otro gas, otras fechas u otros sitios)?",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "user",
+     "text": "sí, descárgalos\n\n(La persona acepta la oferta del Excel: vuelve a llamar a las herramientas de los datos de tu respuesta anterior con exportar=true.)",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  },
+  {
+   "mensajes": [
+    {
+     "role": "user",
+     "text": "mediciones de CH4",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "Hay 2 registros.\n\n¿Quieres descargar estos datos en Excel o agregar otros (otro gas, otras fechas u otros sitios)?",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "user",
+     "text": "sí, descárgalos\n\n(La persona acepta la oferta del Excel: vuelve a llamar a las herramientas de los datos de tu respuesta anterior con exportar=true.)",
+     "tool_calls": [],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "assistant",
+     "text": "",
+     "tool_calls": [
+      {
+       "name": "consultar_mediciones",
+       "arguments": {
+        "gas": "CH4",
+        "exportar": true
+       },
+       "id": "llamada-1"
+      }
+     ],
+     "tool_call_id": null,
+     "tool_name": null,
+     "tool_result": null
+    },
+    {
+     "role": "tool",
+     "text": "",
+     "tool_calls": [],
+     "tool_call_id": "llamada-1",
+     "tool_name": "consultar_mediciones",
+     "tool_result": {
+      "total": 2,
+      "muestra": [
+       {
+        "valor": 1.5,
+        "unidad": "umol_m2_s"
+       }
+      ],
+      "excel": "Incluido en el Excel: hoja «CH4 sitio 105» con 2 filas. El botón de descarga aparece debajo de tu respuesta; no pegues las filas en el texto."
+     }
+    }
+   ],
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ],
+   "prompt_sha256": "1002a990818aefc881a189b26d7f8a41d3ed6bf0c5bd4eb1def3178049e4acb4"
+  }
+ ],
+ "salida": {
+  "answer": "Listo, ahí va tu Excel.",
+  "sources": [
+   {
+    "source": "plataforma",
+    "content": "contenido de plataforma",
+    "score": 1.0
+   }
+  ],
+  "tools_used": [
+   "consultar_mediciones"
+  ],
+  "pending_confirmation": null,
+  "descargas": [
+   {
+    "archivo": "descargas/2026-01-01-0000.xlsx",
+    "nombre": "colflux-datos.xlsx",
+    "filas": 2,
+    "hojas": [
+     "CH4 sitio 105"
+    ]
+   }
+  ]
+ },
+ "turnos_guardados": [
+  {
+   "usuario": "ana",
+   "pregunta": "sí, descárgalos",
+   "respuesta": "Listo, ahí va tu Excel.",
+   "herramientas": [
+    "consultar_mediciones"
+   ],
+   "pendiente": null
+  }
+ ],
+ "herramientas": [
+  {
+   "nombre": "buscar_diccionario",
+   "argumentos": {
+    "texto": "sí, descárgalos"
+   },
+   "sesion": null
+  },
+  {
+   "nombre": "consultar_mediciones",
+   "argumentos": {
+    "gas": "CH4",
+    "exportar": true
+   },
+   "sesion": null
+  }
+ ],
+ "conversaciones": [
+  [
+   "recent_messages",
+   "ana",
+   6,
+   30
+  ]
+ ],
+ "propuestas_resueltas": [],
+ "enrutador": [
+  {
+   "pregunta": "sí, descárgalos",
+   "herramientas": [
+    "buscar_documentos",
+    "buscar_diccionario",
+    "listar_sitios",
+    "consultar_mediciones",
+    "consultar_datos_campo",
+    "consultar_ultima_medicion",
+    "consultar_mediciones_chat",
+    "consultar_observaciones_grupo",
+    "consultar_archivos_subidos",
+    "registrar_medicion"
+   ]
+  }
+ ],
+ "reglas": null,
+ "descargas": [
+  [
+   {
+    "titulo": "CH4 sitio 105",
+    "filas": [
+     {
+      "valor": 1.5
+     },
+     {
+      "valor": 2.0
+     }
+    ]
+   }
+  ]
+ ]
+}

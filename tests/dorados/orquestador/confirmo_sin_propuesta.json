@@ -1,0 +1,34 @@
+{
+ "entrada": {
+  "pregunta": "confirmo",
+  "usuario": "ana",
+  "sesion": null
+ },
+ "modelo": [],
+ "salida": {
+  "answer": "No hay ninguna propuesta pendiente de confirmar.",
+  "sources": [],
+  "tools_used": [],
+  "pending_confirmation": null
+ },
+ "turnos_guardados": [
+  {
+   "usuario": "ana",
+   "pregunta": "confirmo",
+   "respuesta": "No hay ninguna propuesta pendiente de confirmar.",
+   "herramientas": [],
+   "pendiente": null
+  }
+ ],
+ "herramientas": [],
+ "conversaciones": [
+  [
+   "latest_pending",
+   "ana"
+  ]
+ ],
+ "propuestas_resueltas": [],
+ "enrutador": [],
+ "reglas": null,
+ "descargas": []
+}

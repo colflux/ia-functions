@@ -1,0 +1,36 @@
+{
+ "entrada": {
+  "pregunta": "  ¡Hola!  ",
+  "usuario": "ana",
+  "sesion": null
+ },
+ "modelo": [],
+ "salida": {
+  "answer": "Hola, soy el asistente de COLFLUX, el Sistema Integrado de Observación y Cuantificación de Carbono en Colombia. Aquí podrás encontrar información de ecosistemas no forestales de nuestro país, como páramos, humedales, sabanas inundables y morichales.\n\nPuedo consultar por ti:\n- Mediciones de flujos de gases de efecto invernadero, como CO2 y CH4: podrás ver la fecha de recolección, el valor y la unidad reportada.\n- Carbono orgánico del suelo.\n- Biomasa aérea y subterránea.\n- Materia orgánica muerta.\n- Variables ambientales: temperatura del suelo, temperatura del aire, humedad, presión y nivel de agua.\n- Los sitios de monitoreo existentes, incluyendo su ubicación y coordenadas.\n- El diccionario de lenguaje: aquí podrás descubrir qué significa un término del trabajo de campo, como cuando alguien dice que el suelo está respirando fuerte, y cuál es su interpretación técnica.\n\nPregúntame por un lugar y un dato, o por un término que no conozcas.",
+  "sources": [],
+  "tools_used": [],
+  "pending_confirmation": null
+ },
+ "turnos_guardados": [
+  {
+   "usuario": "ana",
+   "pregunta": "¡Hola!",
+   "respuesta": "Hola, soy el asistente de COLFLUX, el Sistema Integrado de Observación y Cuantificación de Carbono en Colombia. Aquí podrás encontrar información de ecosistemas no forestales de nuestro país, como páramos, humedales, sabanas inundables y morichales.\n\nPuedo consultar por ti:\n- Mediciones de flujos de gases de efecto invernadero, como CO2 y CH4: podrás ver la fecha de recolección, el valor y la unidad reportada.\n- Carbono orgánico del suelo.\n- Biomasa aérea y subterránea.\n- Materia orgánica muerta.\n- Variables ambientales: temperatura del suelo, temperatura del aire, humedad, presión y nivel de agua.\n- Los sitios de monitoreo existentes, incluyendo su ubicación y coordenadas.\n- El diccionario de lenguaje: aquí podrás descubrir qué significa un término del trabajo de campo, como cuando alguien dice que el suelo está respirando fuerte, y cuál es su interpretación técnica.\n\nPregúntame por un lugar y un dato, o por un término que no conozcas.",
+   "herramientas": [],
+   "pendiente": null
+  }
+ ],
+ "herramientas": [],
+ "conversaciones": [
+  [
+   "recent_messages",
+   "ana",
+   6,
+   30
+  ]
+ ],
+ "propuestas_resueltas": [],
+ "enrutador": [],
+ "reglas": null,
+ "descargas": []
+}
