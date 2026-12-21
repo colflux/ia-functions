@@ -1577,3 +1577,219 @@ def test_consola_separa_las_fallas_tecnicas_del_mcp(entorno, monkeypatch, capsys
     assert "Falla técnica (la pregunta no terminó; fuera de la precisión): 1 pregunta — B06" in salida
     assert ("De ellas, 1 porque una herramienta MCP falló por infraestructura (no es el bot): B06. Revisa el "
             "servicio mcp-backend antes de repetirlas.") in salida
+
+
+# ── arquitectura de la corrida ─────────────────────────────────────────────
+
+
+class ModeloGroqFalso(ModeloFalso):
+    """El mismo guion, como otro proveedor y con el modelo que le pida el perfil."""
+    preguntas: list[str] = []
+
+    def __init__(self, modelo: str | None = None) -> None:
+        self.modelo = modelo or "modelo-groq-del-env"
+
+    def _reply(self, texto="", llamadas=None) -> ModelReply:
+        import time
+        return ModelReply(text=texto, tool_calls=llamadas or [],
+                          consumo=construir_consumo("groq", self.modelo, time.monotonic(), 1000, 100))
+
+    def converse(self, messages, tools, system=None) -> ModelReply:
+        ModeloGroqFalso.preguntas.append(_ultimo_usuario(messages)[0])
+        return super().converse(messages, tools, system)
+
+
+@pytest.fixture
+def arquitecturas(entorno, monkeypatch):
+    """Una carpeta de arquitecturas de prueba: «actual» (copia de la real), «otra» (otro prompt) y
+    «dos» (un agente para los sitios con un perfil de groq, con respaldo). Un paso de prueba manda
+    a la ruta «datos» las preguntas que dicen «sitios» o «satura»."""
+    import shutil
+    from functools import partial
+
+    import yaml
+
+    from app.adapters.arquitectura.cargador import CARPETA, cargar_arquitectura
+    from app.domain.services import piezas
+    from app.domain.services.piezas.turno import ElegirRuta
+
+    carpeta = entorno["tmp"] / "arquitecturas"
+    shutil.copytree(CARPETA, carpeta, ignore=shutil.ignore_patterns("*.py", "__pycache__"))
+    base = yaml.safe_load((carpeta / "actual.yaml").read_text(encoding="utf-8"))
+
+    def guardar(nombre, cambiar):
+        datos = json.loads(json.dumps(base))
+        datos["nombre"] = nombre
+        cambiar(datos)
+        datos = json.loads(json.dumps(datos))  # sin objetos repetidos: el cargador no admite alias
+        (carpeta / f"{nombre}.yaml").write_text(yaml.safe_dump(datos, allow_unicode=True), encoding="utf-8")
+
+    (carpeta / "prompts" / "otro.txt").write_text("Eres otro asistente.\n", encoding="utf-8")
+    guardar("otra", lambda d: d["agentes"]["general"].update(prompt=["otro"]))
+
+    def dos(d):
+        d["modelos"] = {"rapido": {"proveedor": "groq", "modelo": "modelo-b", "respaldo": ["cerebras"]}}
+        d["agentes"]["datos"] = {**d["agentes"]["general"], "modelo": "rapido", "prompt": ["otro"]}
+        del d["entradas"]["texto"]["agente"]
+        d["entradas"]["texto"]["rutas"] = {"por_defecto": {"agente": "general"}, "datos": {"agente": "datos"}}
+
+    guardar("dos", dos)
+    (carpeta / "rota.yaml").write_text("nombre: rota\n", encoding="utf-8")
+
+    monkeypatch.setattr(c, "CARPETA", carpeta)
+    monkeypatch.setattr(c, "cargar_arquitectura", partial(cargar_arquitectura, carpeta=carpeta))
+    monkeypatch.setitem(c.PROVEEDORES_LLM, "groq", ModeloGroqFalso)
+    monkeypatch.setattr(settings, "groq_api_key", "gsk-llave-de-prueba-0123456789")
+    original = piezas.CONSTRUCTORES["respuestas_fijas"]
+
+    class Clasificador:
+        def __init__(self) -> None:
+            self.fijas = original(None)
+
+        def decidir(self, turno):
+            if "sitios" in turno.texto or "SATURA" in turno.texto:
+                return ElegirRuta("datos")
+            return self.fijas.decidir(turno)
+
+    monkeypatch.setitem(piezas.CONSTRUCTORES, "respuestas_fijas", lambda servicios: Clasificador())
+    ModeloGroqFalso.preguntas = []
+    _limpiar_caches()
+    return carpeta
+
+
+def _reanudar(e, doc, **extra):
+    return ejecutar(Opciones(reanudar=Path(doc["_carpeta"]), pausa_s=0, **extra), dormir=lambda s: None,
+                    obtener_indice=_indice)
+
+
+def test_sin_arquitectura_se_mide_actual_con_el_prompt_y_las_herramientas_de_siempre(entorno, monkeypatch):
+    import hashlib
+
+    from app.domain.services.agent_orchestrator import SYSTEM_PROMPT
+
+    # El ejecutor no hereda ARQUITECTURA del .env: sin --arquitectura mide «actual».
+    monkeypatch.setattr(settings, "arquitectura", "una-que-no-existe")
+    doc = _correr(entorno)
+    conf, sha = doc["configuracion"], hashlib.sha256(SYSTEM_PROMPT.encode()).hexdigest()
+    assert set(ModeloFalso.sistemas) == {SYSTEM_PROMPT}
+    assert conf["arquitectura"] == "actual"
+    assert conf["arquitectura_sha256"] == c.huella_arquitectura(c.get_arquitectura("actual"))
+    assert conf["prompt_origen"] == "produccion" and conf["prompt_sha256"] == sha
+    assert conf["agentes"] == {"general": {"prompt_sha256": sha, "proveedor": "cerebras", "modelo": "gpt-oss-120b"}}
+    assert conf["respaldos_ignorados"] == {} and conf["modelo"] == "gpt-oss-120b"
+    assert conf["herramientas_registro"] == sorted(t.name for t in c.armar_tool_registry().list_tools())
+    assert doc["entorno"]["llm"] == {"proveedor": "cerebras", "modelo": "gpt-oss-120b", "respaldo": "",
+                                     "llave": "presente"}
+    assert all(x["modelo"] == "gpt-oss-120b" and x["proveedor"] == "cerebras"
+               for r in doc["resultados"] for x in r["llamadas"])  # también las rechazadas
+
+
+def test_otra_arquitectura_vale_solo_para_esa_corrida(entorno, arquitecturas):
+    antes = c.get_llm_provider, c.get_llm_perfil, c.BackendUserDirectory, c.McpToolProvider, settings.arquitectura
+    doc = _correr(entorno, arquitectura="otra")
+    assert set(ModeloFalso.sistemas) == {"Eres otro asistente."}
+    assert doc["configuracion"]["arquitectura"] == "otra"
+    assert doc["configuracion"]["prompt_origen"] == "arquitectura"
+    assert (c.get_llm_provider, c.get_llm_perfil, c.BackendUserDirectory, c.McpToolProvider,
+            settings.arquitectura) == antes
+    ModeloFalso.sistemas = []
+    assert _correr(entorno, corrida="despues")["configuracion"]["arquitectura"] == "actual"
+    assert "Eres otro asistente." not in ModeloFalso.sistemas
+
+
+@pytest.mark.parametrize("extra,ajuste,mensaje", [
+    ({"arquitectura": "no-existe"}, None, "no existe; arquitecturas disponibles"),
+    ({"arquitectura": "../actual"}, None, "sin rutas ni extensión"),
+    ({"arquitectura": "rota"}, None, "no es válida"),
+    ({"arquitectura": "dos"}, "groq_api_key", "falta la llave GROQ_API_KEY"),
+    ({"arquitectura": "dos"}, "cerebras_api_key", "falta la llave CEREBRAS_API_KEY"),
+    ({"arquitectura": "dos", "modelo": "otro"}, None, "--modelo: solo vale cuando los agentes de chat usan"),
+    ({"arquitectura": "dos", "prompt": "p.txt"}, None, "--prompt: solo vale cuando"),
+])
+def test_arquitectura_que_no_sirve_aborta_sin_gastar(entorno, arquitecturas, monkeypatch, extra, ajuste, mensaje):
+    if ajuste:
+        monkeypatch.setattr(settings, ajuste, "")
+    if "prompt" in extra:
+        (entorno["tmp"] / "p.txt").write_text("uno", encoding="utf-8")
+        extra = {**extra, "prompt": entorno["tmp"] / "p.txt"}
+    with pytest.raises(EntornoInvalido) as error:
+        _correr(entorno, **extra)
+    assert mensaje in str(error.value)
+    assert ModeloFalso.vistos == [] and not (entorno["tmp"] / "resultados" / "prueba").exists()
+
+
+def test_la_llave_del_env_no_se_pide_si_ningun_agente_de_chat_usa_env_texto(entorno, arquitecturas, monkeypatch):
+    import yaml
+    datos = yaml.safe_load((arquitecturas / "actual.yaml").read_text(encoding="utf-8"))
+    datos.update(nombre="solo-groq", modelos={"rapido": {"proveedor": "groq", "modelo": "modelo-b"}})
+    datos["agentes"]["general"]["modelo"] = "rapido"
+    (arquitecturas / "solo-groq.yaml").write_text(yaml.safe_dump(datos), encoding="utf-8")
+    monkeypatch.setattr(settings, "cerebras_api_key", "")
+    monkeypatch.setattr(settings, "gemini_api_key", "")  # el agente de imágenes no se evalúa
+    doc = _correr(entorno, arquitectura="solo-groq", solo=["B06"])
+    assert doc["entorno"]["llm"]["proveedor"] == "groq" and doc["entorno"]["llm"]["modelo"] == "modelo-b"
+    assert doc["modelos_observados"] == ["modelo-b"] and ModeloFalso.modelos_pedidos  # el del .env no se llama
+    assert len(ModeloFalso.vistos) == len(ModeloGroqFalso.preguntas) == 2
+
+
+def test_dos_modelos_quedan_separados_suman_y_sin_respaldos(entorno, arquitecturas):
+    from evaluacion import informe
+
+    doc = _correr(entorno, arquitectura="dos", solo=["B06", "B31", "SAT1"])
+    filas = _por_id(doc)
+    conf = doc["configuracion"]
+    assert {a: (v["proveedor"], v["modelo"]) for a, v in conf["agentes"].items()} == {
+        "datos": ("groq", "modelo-b"), "general": ("cerebras", "gpt-oss-120b")}
+    assert conf["respaldos_ignorados"] == {"datos": ["cerebras"]}
+    assert doc["entorno"]["llm"]["modelo"] == "gpt-oss-120b, modelo-b"
+    # SAT1 fue por el perfil y no lo atendió: queda SATURADO, sin pasar al respaldo (cerebras).
+    assert filas["SAT1"]["saturado"] and not any("SATURA" in v for v in ModeloFalso.vistos
+                                                 if v not in ModeloGroqFalso.preguntas)
+    assert len(ModeloFalso.vistos) == 4  # B31 (cerebras) 1 + B06 (groq) 2 + SAT1 (groq) 1: sin repetidas
+    [rechazada] = filas["SAT1"]["llamadas"]
+    assert (rechazada["proveedor"], rechazada["modelo"], rechazada["causa"]) == ("groq", "modelo-b", "HTTP 429")
+    assert rechazada["latencia_s"] >= 0 and rechazada["saturado"]
+    pagado = doc["totales_bot"]["pagado"]
+    assert pagado["por_modelo"] == {"gpt-oss-120b": [120, 30], "modelo-b": [2000, 200]}
+    assert (pagado["tokens_entrada"], pagado["tokens_salida"]) == (2120, 230)
+    assert (pagado["llamadas_cobradas"], pagado["llamadas_rechazadas"]) == (3, 1)
+    costo = informe.costo_tokens(pagado["por_modelo"], {"gpt-oss-120b": [10.0, 100.0], "modelo-b": [1.0, 2.0]})
+    assert costo == pytest.approx((120 * 10 + 30 * 100 + 2000 * 1 + 200 * 2) / 1_000_000)
+
+
+def test_reanudar_con_otra_arquitectura_u_otra_huella_se_rechaza(entorno, arquitecturas):
+    doc = _correr(entorno, arquitectura="otra", max_preguntas=1)
+    preguntadas = len(ModeloFalso.vistos)
+    with pytest.raises(EntornoInvalido, match="se hizo con la arquitectura «otra»"):
+        _reanudar(entorno, doc, arquitectura="actual")
+    (arquitecturas / "prompts" / "otro.txt").write_text("Cambiado.\n", encoding="utf-8")
+    _limpiar_caches()
+    with pytest.raises(EntornoInvalido, match="configuracion.arquitectura_sha256"):
+        _reanudar(entorno, doc)
+    assert len(ModeloFalso.vistos) == preguntadas
+    (arquitecturas / "prompts" / "otro.txt").write_text("Eres otro asistente.\n", encoding="utf-8")
+    _limpiar_caches()
+    seguida = _reanudar(entorno, doc)  # sin --arquitectura: la de la corrida
+    assert seguida["configuracion"]["arquitectura"] == "otra" and seguida["corrida"]["estado"] == "completa"
+
+
+def test_reanudar_una_corrida_anterior_a_las_arquitecturas_no_le_inventa_una(entorno, arquitecturas):
+    doc = _correr(entorno, max_preguntas=1)
+    ruta = Path(doc["_carpeta"]) / ARCHIVO_CORRIDA
+    viejo = json.loads(ruta.read_text(encoding="utf-8"))
+    nuevas = ("arquitectura", "arquitectura_sha256", "agentes", "respaldos_ignorados")
+    for clave in nuevas:
+        del viejo["configuracion"][clave]
+    ruta.write_text(json.dumps(viejo), encoding="utf-8")
+    with pytest.raises(EntornoInvalido, match="es anterior a las arquitecturas"):
+        _reanudar(entorno, doc, arquitectura="otra")
+    seguida = _reanudar(entorno, doc)
+    assert seguida["corrida"]["estado"] == "completa"
+    assert not set(nuevas) & set(leer_corrida(ruta)["configuracion"])
+
+
+def test_linea_de_comandos_con_arquitectura(entorno, arquitecturas):
+    from evaluacion.ejecutar import _opciones as opciones_cli
+
+    assert opciones_cli(["--arquitectura", "otra"]).arquitectura == "otra"
+    assert opciones_cli([]).arquitectura is None

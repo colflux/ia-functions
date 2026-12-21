@@ -118,10 +118,22 @@ def huella_corpus() -> dict[str, Any]:
     return huella
 
 
+def _unir(valores: list[Any]) -> Any:
+    """El valor si todos son el mismo; si no, los distintos en orden alfabético y separados por comas."""
+    distintos = list(dict.fromkeys(valores))
+    if len(distintos) <= 1:
+        return distintos[0] if distintos else None
+    return ", ".join(sorted(map(str, distintos)))
+
+
 def verificar(preguntas: list[Pregunta], *, sesion_simulada: bool, registro_herramientas,
-              anexos=None, obtener_indice: Callable[[str], tuple[bytes, str | None]] | None = None) -> Entorno:
+              anexos=None, obtener_indice: Callable[[str], tuple[bytes, str | None]] | None = None,
+              modelos_chat: dict[str, dict[str, Any]] | None = None) -> Entorno:
     """Comprueba todo lo que la corrida necesita para ``preguntas`` (las seleccionadas). Los precios
-    no se piden: la corrida registra tokens y el costo lo calcula el informe."""
+    no se piden: la corrida registra tokens y el costo lo calcula el informe.
+
+    ``modelos_chat``: ``{agente: {"proveedor", "modelo"}}`` de los agentes de chat de la arquitectura;
+    se exige la llave de cada uno de sus proveedores. Sin él, el de LLM_PROVIDER."""
     from app.bootstrap import container
     from app.config import settings
     from app.db.session import EMBEDDING_DIM, _dimension_actual, get_connection
@@ -137,19 +149,25 @@ def verificar(preguntas: list[Pregunta], *, sesion_simulada: bool, registro_herr
     url_bd = urlparse(settings.database_url)
     reg["base_datos"] = {"anfitrion": url_bd.hostname, "nombre": (url_bd.path or "/").lstrip("/")}
 
-    # Proveedor del modelo: uno solo, con su llave por variable de entorno
-    proveedor = (settings.llm_provider or "").strip().lower()
-    modelo = getattr(settings, f"{proveedor}_model", None)
-    reg["llm"] = {"proveedor": proveedor, "modelo": modelo, "respaldo": settings.llm_respaldo or ""}
-    if proveedor not in container.PROVEEDORES_LLM:
-        faltas.append(f"falta un proveedor válido en LLM_PROVIDER (hay «{proveedor}»)")
+    # Proveedor y modelo de los agentes de chat, cada proveedor con su llave por variable de entorno
+    if modelos_chat is None:
+        proveedor = (settings.llm_provider or "").strip().lower()
+        modelos_chat = {"": {"proveedor": proveedor, "modelo": getattr(settings, f"{proveedor}_model", None)}}
+    proveedores = list(dict.fromkeys(m["proveedor"] for m in modelos_chat.values()))
+    reg["llm"] = {"proveedor": _unir(proveedores), "modelo": _unir([m["modelo"] for m in modelos_chat.values()]),
+                  "respaldo": settings.llm_respaldo or ""}
+    for proveedor in proveedores:
+        if proveedor not in container.PROVEEDORES_LLM:
+            faltas.append(f"falta un proveedor válido en LLM_PROVIDER (hay «{proveedor}»)")
     if (settings.llm_respaldo or "").strip():
         faltas.append("LLM_RESPALDO debe estar vacío: la línea base mide un único proveedor")
-    if proveedor != "ollama":
-        llave = getattr(settings, f"{proveedor}_api_key", "")
-        reg["llm"]["llave"] = "presente" if llave else "ausente"
-        if not llave:
-            faltas.append(f"falta la llave {proveedor.upper()}_API_KEY del proveedor en el .env")
+    for proveedor in proveedores:
+        if proveedor != "ollama":
+            llave = getattr(settings, f"{proveedor}_api_key", "")
+            if reg["llm"].get("llave") != "ausente":
+                reg["llm"]["llave"] = "presente" if llave else "ausente"
+            if not llave:
+                faltas.append(f"falta la llave {proveedor.upper()}_API_KEY del proveedor en el .env")
 
     # Herramientas auxiliares del chequeo automático: un formato inválido falla aquí, antes de gastar
     try:

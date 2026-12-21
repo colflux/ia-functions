@@ -33,6 +33,13 @@ Reglas que no cambian
 - La línea base A0 son 3 repeticiones del MISMO comando, sin cambiar nada entre ellas. Las
   variantes (A1, A2: otro prompt, top_k o modelo con --prompt, --top-k, --modelo) se corren
   aparte y van en su propio informe, nunca en el de A0.
+- El banco solo mide el chat: de la arquitectura se usa la entrada «texto». Los archivos, las
+  imágenes y los grupos NO se evalúan.
+- Sin --arquitectura se mide «actual» (no se lee ARQUITECTURA del .env). Otra arquitectura se mide
+  con --arquitectura <nombre> (app/arquitecturas/<nombre>.yaml) y va en su propio informe, que no
+  junta arquitecturas distintas. Sus respaldos se ignoran, y hace falta en el .env la llave de cada
+  proveedor de sus agentes de chat. --prompt solo vale con un único agente de chat y --modelo
+  solo si usan el modelo del .env (env_texto). Para compararla con A0 usa --comparar-con (paso 14).
 - Todo lo que gasta (corrida, juez, segunda opinión) se lanza solo con permiso del responsable
   de la evaluación.
 - Las llaves y la configuración van SOLO en el .env de la raíz del repositorio (como en

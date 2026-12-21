@@ -1,7 +1,10 @@
 """Ejecutor de la línea base: corre el banco contra el bot actual, dentro del proceso.
 
-Usa el orquestador del container (``get_orchestrator()``) con el LLMProvider envuelto por
-``LLMMedido`` antes de armarlo, así que mide exactamente lo que /chat hace. Pregunta una
+Arma el orquestador del container (``armar_orquestador``) con la arquitectura de la corrida
+(--arquitectura; por defecto «actual») y el modelo de cada agente de chat envuelto por
+``LLMMedido`` antes de armarlo, así que mide exactamente lo que /chat hace. El banco solo mide el
+chat: de la arquitectura se usa la entrada ``texto``; archivos, imágenes y grupos no se evalúan.
+Los respaldos de los perfiles se ignoran, para no mezclar modelos. Pregunta una
 por una, sin paralelismo y con una pausa configurable (la API pública usa la base
 compartida), con un usuario distinto por pregunta. Se puede interrumpir y reanudar.
 
@@ -33,11 +36,13 @@ import uuid
 import sys
 import time
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from app.domain.arquitectura.catalogo import ENV_TEXTO
+from app.domain.arquitectura.definicion import Arquitectura, ErrorArquitectura
 from app.domain.services.consumo import ORIGEN_EVALUACION, en_conversacion
 from evaluacion.banco import CARPETA_BANCO, Banco, ErrorBanco, Pregunta, cargar_banco, registro_banco
 from evaluacion.capturar_api import ErrorCaptura, validar_salida
@@ -66,7 +71,11 @@ _MARCADOR = re.compile(r"\{(\w+)\}")
 # Id de la corrida (nombre de su carpeta): empieza por letra o número, así «.», «..» o «-x» no pasan.
 ID_CORRIDA = re.compile(r"[^\W_][\w.-]*")
 # Funciones del container que dependen del proveedor o del directorio de usuarios.
-_CACHES = ("get_llm_provider", "get_tool_registry", "get_orchestrator", "get_carga_documentos")
+_CACHES = ("get_llm_provider", "get_llm_perfil", "get_tool_registry", "get_orchestrator", "get_carga_documentos")
+ARQUITECTURA_POR_DEFECTO = "actual"
+# Claves de «configuracion» que una corrida anterior a las arquitecturas no trae (y no se le agregan
+# al reanudarla: no se inventa con qué arquitectura se midió).
+CLAVES_ARQUITECTURA = ("arquitectura", "arquitectura_sha256", "agentes", "respaldos_ignorados")
 
 
 @dataclass
@@ -85,6 +94,7 @@ class Opciones:
     prompt: Path | None = None    # archivo de texto con el prompt de sistema
     top_k: int | None = None      # fragmentos que devuelve el RAG
     modelo: str | None = None     # modelo del proveedor configurado (no cambia de proveedor)
+    arquitectura: str | None = None  # app/arquitecturas/<nombre>.yaml; None = «actual»
 
 
 @dataclass
@@ -104,6 +114,10 @@ class Proceso:
     guardia_bd: GuardiaBaseDatos
     guardia_http: GuardiaHttp
     mcp: VigiaMcp
+    definicion: Arquitectura
+    huella: str                                # de la arquitectura (YAML y fragmentos de prompt)
+    modelos_chat: dict[str, dict[str, str]]    # agente de chat -> {"proveedor", "modelo"}
+    respaldos_ignorados: dict[str, list[str]]  # agente de chat -> respaldos de su perfil
 
 
 class CorridaInterrumpida(KeyboardInterrupt):
@@ -139,15 +153,49 @@ _DETENCION = {
     403: "el proveedor del modelo negó el permiso (HTTP 403): la llave no tiene acceso a ese modelo. Revisa "
          "{llave} y el modelo en el .env de la raíz del repositorio",
     404: "el proveedor del modelo no encontró el modelo o la dirección (HTTP 404). Revisa el nombre del "
-         "modelo (CEREBRAS_MODEL o --modelo)",
+         "modelo (CEREBRAS_MODEL o --modelo; con perfiles, modelos.<perfil>.modelo de la arquitectura)",
 }
 # Más de esta fracción de las filas con la misma falla del bot: probablemente es configuración.
 FRACCION_FALLO_REPETIDO = 0.2
 
 
+def arquitectura_medida(nombre: str | None, *, con_prompt: bool = False,
+                        modelo: str | None = None) -> tuple[Arquitectura, list[str]]:
+    """La definición que se va a medir y sus agentes de chat (los de la entrada ``texto``). Lanza
+    ``EntornoInvalido``, antes de armar nada, si la arquitectura no sirve, si --prompt o --modelo
+    no se le pueden aplicar o si falta la llave de un perfil de un agente de chat."""
+    from app.bootstrap import container as c
+
+    try:
+        definicion = c.get_arquitectura(nombre or ARQUITECTURA_POR_DEFECTO)
+    except ErrorArquitectura as exc:
+        raise EntornoInvalido([f"--arquitectura: {exc}"]) from None
+    entrada = definicion.entradas["texto"]
+    rutas = entrada.rutas.values() if entrada.rutas else [entrada]
+    agentes = list(dict.fromkeys(r.agente for r in rutas if r.agente))
+    if con_prompt and len(agentes) != 1:
+        raise EntornoInvalido([f"--prompt: solo vale cuando la entrada «texto» lleva a un solo agente; en la "
+                               f"arquitectura «{definicion.nombre}» lleva a {len(agentes)} "
+                               f"({', '.join(agentes) or 'ninguno'})"])
+    perfiles = [a for a in agentes if definicion.agentes[a].modelo != ENV_TEXTO]
+    if modelo and perfiles:
+        raise EntornoInvalido([f"--modelo: solo vale cuando los agentes de chat usan env_texto; en la arquitectura "
+                               f"«{definicion.nombre}» usan un perfil: {', '.join(perfiles)}. Cambia el modelo en "
+                               "«modelos» del YAML"])
+    faltan: dict[str, list[str]] = {}
+    for agente in perfiles:
+        variable = c._falta_llave(definicion.modelos[definicion.agentes[agente].modelo].proveedor)
+        if variable:
+            faltan.setdefault(variable, []).append(agente)
+    if faltan:
+        raise EntornoInvalido([f"falta la llave {variable} del proveedor en el .env (la usan los agentes de chat: "
+                               f"{', '.join(quienes)})" for variable, quienes in faltan.items()])
+    return definicion, agentes
+
+
 @contextmanager
 def app_en_proceso(sesion_simulada: bool, prompt: str | None = None, top_k: int | None = None,
-                   modelo: str | None = None):
+                   modelo: str | None = None, arquitectura: str | None = None):
     """Arma el orquestador del container con el proveedor medido, las guardias y, si se
     pide, la sesión simulada. Al salir deja el container como estaba.
 
@@ -157,6 +205,10 @@ def app_en_proceso(sesion_simulada: bool, prompt: str | None = None, top_k: int 
     parecido mínimo del RAG (RETRIEVAL_MIN_SCORE) se pasa siempre explícito, el mismo de
     producción, para que lo registrado en la corrida sea lo que se usó.
 
+    ``arquitectura`` es el nombre de la de la corrida (None = «actual», sea cual sea ARQUITECTURA);
+    solo se pasa a ``armar_orquestador``. El modelo de cada perfil se arma sin sus respaldos y
+    medido por el mismo medidor.
+
     Cada proveedor de la cadena del FailoverProvider queda observado (``observar_rechazos``)
     para saber por qué se rechaza una llamada: infraestructura (SATURADO) o falla del bot. Cada
     proveedor MCP del registro queda observado (``VigiaMcp``) para saber si una herramienta falló
@@ -165,13 +217,17 @@ def app_en_proceso(sesion_simulada: bool, prompt: str | None = None, top_k: int 
     from app.config import settings
     from evaluacion.medicion import LLMMedido, SinCadenaDeProveedores, observar_rechazos
 
-    campo_modelo = f"{(settings.llm_provider or '').strip().lower()}_model"
+    definicion, agentes = arquitectura_medida(arquitectura, con_prompt=bool(prompt), modelo=modelo)
+    huella = c.huella_arquitectura(definicion)
+    proveedor_env = (settings.llm_provider or "").strip().lower()
+    campo_modelo = f"{proveedor_env}_model"
     if modelo and not hasattr(settings, campo_modelo):
         raise EntornoInvalido([f"--modelo: LLM_PROVIDER «{settings.llm_provider}» no tiene un modelo configurable"])
     modelo_original = getattr(settings, campo_modelo, None)
     guardia_bd = GuardiaBaseDatos().instalar()
     guardia_http = GuardiaHttp(settings.backend_api_base_url).instalar()
-    originales = {n: getattr(c, n) for n in ("get_llm_provider", "BackendUserDirectory", "McpToolProvider")}
+    originales = {n: getattr(c, n) for n in ("get_llm_provider", "get_llm_perfil", "BackendUserDirectory",
+                                             "McpToolProvider")}
     vigia_mcp = VigiaMcp(c.parsed_mcp_servers())
     centinela = token_centinela() if sesion_simulada else None
     try:
@@ -182,17 +238,42 @@ def app_en_proceso(sesion_simulada: bool, prompt: str | None = None, top_k: int 
         if sesion_simulada:
             directorio = DirectorioSesionSimulada(centinela)
             c.BackendUserDirectory = lambda *a, **k: directorio
+        def observar(proveedor) -> None:
+            try:
+                observar_rechazos(proveedor, medido)
+            except SinCadenaDeProveedores as exc:
+                raise EntornoInvalido([f"{exc}. Revisa evaluacion/medicion.py contra "
+                                       "app/adapters/llm/failover.py"]) from exc
+
         interno = originales["get_llm_provider"]()
-        medido = LLMMedido(interno)
-        try:
-            observar_rechazos(interno, medido)
-        except SinCadenaDeProveedores as exc:
-            raise EntornoInvalido([f"{exc}. Revisa evaluacion/medicion.py contra app/adapters/llm/failover.py"]) from exc
+        medido = LLMMedido(interno, proveedor=proveedor_env, modelo=getattr(settings, campo_modelo, "") or "")
+        observar(interno)
         c.get_llm_provider = lambda: medido
+        canales: dict[str, Any] = {}
+
+        def perfil_medido(perfil):
+            if perfil.nombre not in canales:
+                propio = originales["get_llm_perfil"](replace(perfil, respaldo=()))
+                observar(propio)
+                canales[perfil.nombre] = medido.canal(propio, perfil.proveedor, perfil.modelo)
+            return canales[perfil.nombre]
+
+        c.get_llm_perfil = perfil_medido
+        modelos_chat, ignorados = {}, {}
+        for agente in agentes:
+            nombre_modelo = definicion.agentes[agente].modelo
+            if nombre_modelo == ENV_TEXTO:
+                modelos_chat[agente] = {"proveedor": proveedor_env, "modelo": getattr(settings, campo_modelo, None)}
+            else:
+                perfil = definicion.modelos[nombre_modelo]
+                modelos_chat[agente] = {"proveedor": perfil.proveedor, "modelo": perfil.modelo}
+                if perfil.respaldo:
+                    ignorados[agente] = list(perfil.respaldo)
         c.McpToolProvider = vigia_mcp.fabrica(originales["McpToolProvider"])
         registro = c.armar_tool_registry(top_k=top_k, min_score=settings.retrieval_min_score)
-        orquestador = c.armar_orquestador(registro, prompt)
-        yield Proceso(orquestador, registro, medido, centinela, guardia_bd, guardia_http, vigia_mcp)
+        orquestador = c.armar_orquestador(registro, prompt, definicion.nombre)
+        yield Proceso(orquestador, registro, medido, centinela, guardia_bd, guardia_http, vigia_mcp,
+                      definicion, huella, modelos_chat, ignorados)
     finally:
         if modelo:
             setattr(settings, campo_modelo, modelo_original)
@@ -432,20 +513,36 @@ def estado_git(carpeta: Path = REPO, correr: Callable[..., Any] = subprocess.run
     return {"commit": commit, "sucio": bool(cambios.strip())}
 
 
-def _configuracion(op: Opciones, texto_prompt: str | None, registro: dict[str, Any]) -> dict[str, Any]:
-    """Qué se midió: prompt (solo su huella y ruta, no el texto), top_k, parecido mínimo y modelo;
+def _sha(texto: str) -> str:
+    return hashlib.sha256(texto.encode("utf-8")).hexdigest()
+
+
+def _configuracion(op: Opciones, texto_prompt: str | None, registro: dict[str, Any],
+                   proc: Proceso) -> dict[str, Any]:
+    """Qué se midió: la arquitectura (nombre y huella), el prompt (solo su huella y ruta, no el
+    texto) y el proveedor y modelo de cada agente de chat, top_k, parecido mínimo y modelo;
     además lo que debe ser igual entre repeticiones: auxiliares del chequeo, herramientas del
     registro, huella del corpus y versión del código (sin precios: van en el informe). Sin
-    inyecciones es la línea base A0: el prompt, el top_k y el modelo de producción."""
+    inyecciones es la línea base A0: el prompt, el top_k y el modelo de producción.
+
+    ``prompt_sha256`` es la del prompt que usó el agente de chat; con varios, la de sus huellas."""
     from app.config import settings
     from app.domain.services.agent_orchestrator import SYSTEM_PROMPT
 
-    efectivo = texto_prompt or SYSTEM_PROMPT
+    efectivos = {a: texto_prompt or proc.definicion.agentes[a].prompt for a in proc.modelos_chat}
+    agentes = {a: {"prompt_sha256": _sha(efectivos[a]), **proc.modelos_chat[a]} for a in sorted(efectivos)}
+    huellas = {a["prompt_sha256"] for a in agentes.values()}
+    origen = "produccion" if set(efectivos.values()) <= {SYSTEM_PROMPT} else "arquitectura"
     corpus = registro.get("corpus") or {}
     return {
-        "prompt_origen": "archivo" if texto_prompt else "produccion",
+        "arquitectura": proc.definicion.nombre,
+        "arquitectura_sha256": proc.huella,
+        "agentes": agentes,
+        "respaldos_ignorados": proc.respaldos_ignorados,
+        "prompt_origen": "archivo" if texto_prompt else origen,
         "prompt_ruta": str(op.prompt) if op.prompt else None,
-        "prompt_sha256": hashlib.sha256(efectivo.encode("utf-8")).hexdigest(),
+        "prompt_sha256": (huellas.pop() if len(huellas) == 1
+                          else _sha("\n".join(f"{a}:{v['prompt_sha256']}" for a, v in agentes.items()))),
         "top_k": op.top_k if op.top_k is not None else settings.retrieval_top_k,
         "top_k_inyectado": op.top_k,
         "modelo": (registro.get("llm") or {}).get("modelo"),
@@ -496,7 +593,8 @@ def _compatible(anterior: dict[str, Any], actual: dict[str, Any]) -> list[str]:
     cambios = [".".join(c) for c in claves if toma(anterior, *c) != toma(actual, *c)]
     if anterior.get("configuracion") is not None:  # las corridas viejas no la traen
         conf_ant = anterior["configuracion"]
-        cambios += [f"configuracion.{k}" for k in ("prompt_sha256", "top_k", "modelo", "min_score",
+        cambios += [f"configuracion.{k}" for k in ("arquitectura", "arquitectura_sha256", "agentes",
+                                                    "prompt_sha256", "top_k", "modelo", "min_score",
                                                     "herramientas_auxiliares", "corpus_sha256")
                     if k in conf_ant and conf_ant.get(k) != actual["configuracion"].get(k)]
     return cambios
@@ -547,6 +645,13 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
         op.sesion = anterior.get("entorno", {}).get("sesion", op.sesion)
         op.solo = op.solo or (previas.get("opciones") or {}).get("solo")
         conf = anterior.get("configuracion") or {}
+        medida = conf.get("arquitectura")
+        if op.arquitectura and op.arquitectura != (medida or ARQUITECTURA_POR_DEFECTO):
+            antes = (f"se hizo con la arquitectura «{medida}»" if medida else
+                     f"es anterior a las arquitecturas (midió el bot de siempre, que es «{ARQUITECTURA_POR_DEFECTO}»)")
+            raise EntornoInvalido([f"la corrida {corrida_id} no se puede reanudar con la arquitectura "
+                                   f"«{op.arquitectura}»: {antes} (cambió configuracion.arquitectura)"])
+        op.arquitectura = op.arquitectura or medida
         op.prompt = op.prompt or (Path(conf["prompt_ruta"]) if conf.get("prompt_ruta") else None)
         op.top_k = op.top_k if op.top_k is not None else conf.get("top_k_inyectado")
         op.modelo = op.modelo or conf.get("modelo_inyectado")
@@ -594,19 +699,22 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
     if op.top_k is not None and op.top_k < 1:
         raise EntornoInvalido(["--top-k debe ser un entero mayor o igual a 1"])
 
+    # La arquitectura, antes de tocar nada de fuera: si no sirve, no hay ni carpeta ni gasto.
+    arquitectura_medida(op.arquitectura, con_prompt=bool(texto_prompt), modelo=op.modelo)
+
     # Los servidores MCP, con varias sesiones seguidas: uno que se apaga tras la primera sesión
     # haría que todas las preguntas de datos «respondan» sin datos. Sin carpeta ni gasto.
     from app.bootstrap import container as c
     chequear_servidores(c.parsed_mcp_servers(), c.McpToolProvider)
 
-    with app_en_proceso(simulada, texto_prompt, op.top_k, op.modelo) as proc:
+    with app_en_proceso(simulada, texto_prompt, op.top_k, op.modelo, op.arquitectura) as proc:
         # Primero lo que se ejecutaría con todas las fuentes, para saber qué verificar.
         candidatas = seleccionar(banco, anexos=anexos, sesiones_disponibles=sesiones,
                                  piezas_disponibles={"wiki", "diccionario", "datos_api",
                                                      *(["sesion_reportador"] if simulada else [])})
         elegidas = [p for p in candidatas.ejecutar if not op.solo or p.id in op.solo]
         entorno = verificar(elegidas, sesion_simulada=simulada, registro_herramientas=proc.registro,
-                            anexos=anexos, obtener_indice=obtener_indice)
+                            anexos=anexos, obtener_indice=obtener_indice, modelos_chat=proc.modelos_chat)
         sel = seleccionar(banco, anexos=anexos, sesiones_disponibles=entorno.sesiones,
                           piezas_disponibles=entorno.piezas)
         if op.solo:
@@ -624,7 +732,7 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
             "reanudaciones": (anterior or {}).get("corrida", {}).get("reanudaciones", -1) + 1,
         }
         cabecera = {"esquema": ESQUEMA, "corrida": corrida, "entorno": entorno.registro,
-                    "configuracion": _configuracion(op, texto_prompt, entorno.registro),
+                    "configuracion": _configuracion(op, texto_prompt, entorno.registro, proc),
                     "copia_api": copia.registro() if copia else None,
                     "valores_calculados": {pr.pregunta.id: {"parametros": pr.relleno.parametros,
                                                             "valores_esperados": pr.relleno.valores_esperados}
@@ -633,6 +741,9 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
             cambios = _compatible(anterior, cabecera)
             if cambios:
                 raise EntornoInvalido([f"la corrida {corrida_id} no se puede reanudar: cambió {', '.join(cambios)}"])
+            if "arquitectura" not in (anterior.get("configuracion") or {}):
+                for clave in CLAVES_ARQUITECTURA:
+                    del cabecera["configuracion"][clave]
         carpeta.mkdir(parents=True, exist_ok=True)
         avance = carpeta / ARCHIVO_AVANCE
         todos = leer_avance(avance)
@@ -641,11 +752,11 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
             hechos = {k: v for k, v in hechos.items() if not v.get("saturado") and not v.get("error")}
         ids_vigentes = {pr.pregunta.id for pr in preparadas}
         libro = LibroConsumo(carpeta / ARCHIVO_CONSUMO_BOT, componente="bot", corrida=corrida_id)
-        causas: list[str | None] = []  # causas de las llamadas de la pregunta en curso
+        causas: list[tuple[str | None, str]] = []  # (causa, proveedor) de cada llamada de la pregunta en curso
 
         def anotar(llamada) -> None:
             libro.anotar(llamada)
-            causas.append(llamada.causa)
+            causas.append((llamada.causa, llamada.proveedor))
 
         proc.medido.al_anotar = anotar
         intentos = _intentos_previos(avance, carpeta / ARCHIVO_CONSUMO_BOT)
@@ -685,9 +796,10 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
                 with avance.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(fila, ensure_ascii=False) + "\n")
                 hechos[r.id] = todos[r.id] = fila
-                detiene = next((c for c in map(codigo_http, causas) if c in HTTP_DETIENE), None)
+                detiene, quien = next(((codigo_http(k), p) for k, p in causas if codigo_http(k) in HTTP_DETIENE),
+                                      (None, ""))
                 if detiene is not None:
-                    llave = f"{(cabecera['entorno'].get('llm') or {}).get('proveedor') or 'cerebras'}".upper()
+                    llave = (quien or "cerebras").upper()
                     motivo = _DETENCION[detiene].format(llave=f"{llave}_API_KEY")
                     detener({"codigo_http": detiene, "pregunta": r.id, "motivo": motivo})
                 llamadas_mcp = proc.mcp.desde(marca_mcp)
@@ -770,6 +882,9 @@ def _opciones(argv: list[str] | None) -> Opciones:
     parser.add_argument("--top-k", type=int, help="fragmentos del RAG por consulta (por defecto RETRIEVAL_TOP_K)")
     parser.add_argument("--modelo", help="modelo del proveedor de LLM_PROVIDER para esta corrida (por defecto el "
                                           "configurado, p. ej. CEREBRAS_MODEL de evaluacion/compose.eval.yml)")
+    parser.add_argument("--arquitectura", help="arquitectura de app/arquitecturas/ que se mide en esta corrida "
+                                               "(por defecto «actual»; no se lee ARQUITECTURA del .env). Solo se "
+                                               "evalúa su entrada «texto»; al reanudar, la de la corrida")
     parser.add_argument("--repetir-saturadas", action="store_true",
                         help="con --reanudar, vuelve a preguntar las que quedaron SATURADO (incluidas las sin "
                              "respuesta a tiempo) y las de falla técnica (error); lo pagado por el intento "
@@ -780,7 +895,7 @@ def _opciones(argv: list[str] | None) -> Opciones:
                     corrida=a.corrida, reanudar=a.reanudar,
                     solo=[x.strip() for x in a.solo.split(",") if x.strip()] if a.solo else None,
                     max_preguntas=a.max_preguntas, repetir_saturadas=a.repetir_saturadas,
-                    prompt=a.prompt, top_k=a.top_k, modelo=a.modelo)
+                    prompt=a.prompt, top_k=a.top_k, modelo=a.modelo, arquitectura=a.arquitectura)
 
 
 def _num(n: float | int | None, decimales: int = 0) -> str:
@@ -848,7 +963,13 @@ def imprimir_resumen(doc: dict[str, Any], copia_api: Path | None = None) -> None
     estado = {"completa": "completa", "parcial": "parcial: faltan preguntas"}.get(doc["corrida"]["estado"],
                                                                                   doc["corrida"]["estado"])
     print(f"Corrida {doc['corrida']['id']} ({estado}): {carpeta}")
-    prompt = "de producción" if conf["prompt_origen"] == "produccion" else f"del archivo {conf['prompt_ruta']}"
+    prompt = {"produccion": "de producción", "arquitectura": "de la arquitectura"}.get(
+        conf["prompt_origen"], f"del archivo {conf.get('prompt_ruta')}")
+    if conf.get("arquitectura"):
+        print(f"  Arquitectura: {conf['arquitectura']} ({conf['arquitectura_sha256'][:8]}); solo se evalúa el chat "
+              "(entrada «texto»): archivos, imágenes y grupos no")
+    if conf.get("respaldos_ignorados"):
+        print(f"  Respaldos del YAML ignorados (agentes): {', '.join(conf['respaldos_ignorados'])}")
     print(f"  Bot: {llm['proveedor']} · modelo {llm['modelo']} · prompt {prompt} ({conf['prompt_sha256'][:8]}) · "
           f"{conf['top_k']} fragmentos del RAG · parecido mínimo {_num(conf.get('min_score'), 2)}")
     print(f"  Preguntas que corrieron: {_num(doc['ejecutadas'])} · chequeo automático: {_num(g['enrutamiento_ok'])} "

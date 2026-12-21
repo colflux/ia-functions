@@ -133,7 +133,7 @@ def test_compose_de_la_evaluacion_fija_a0_y_no_tiene_rutas_fuera_del_repositorio
                          r"--env-file \.env[^}]*\}$", servicio, re.M)
     assert "precios" not in compose.lower()
     assert "docker compose --env-file .env -f evaluacion/compose.eval.yml" in compose
-    for linea in ('EVAL_BASE_DESECHABLE: "1"', "LLM_PROVIDER: cerebras", 'LLM_RESPALDO: ""',
+    for linea in ('EVAL_BASE_DESECHABLE: "1"', "ARQUITECTURA: actual", "LLM_PROVIDER: cerebras", 'LLM_RESPALDO: ""',
                   "CEREBRAS_MODEL: gpt-oss-120b", 'RETRIEVAL_TOP_K: "8"', 'RETRIEVAL_MIN_SCORE: "0.78"',
                   "EMBEDDING_MODEL: intfloat/multilingual-e5-base", 'EMBEDDING_DIM: "768"', 'BUCKET_NAME: ""',
                   "MCP_SERVERS: colflux-backend=http://mcp-backend:8000/mcp",

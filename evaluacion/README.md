@@ -41,6 +41,32 @@ misma copia, mismo commit y mismo `.env`). El informe junta esas 3 y se niega a 
 Las variantes (**A1**, **A2**: otro prompt, otro `top_k`, otro modelo, con `--prompt`, `--top-k`,
 `--modelo`) se corren aparte y van en su propio informe, **nunca en el mismo informe que A0**.
 
+### Elegir la arquitectura
+
+```
+python -m evaluacion.ejecutar --arquitectura <nombre> …
+```
+
+Mide `app/arquitecturas/<nombre>.yaml` ([formato](../specs/arquitectura-modular.md)) solo en esa
+corrida. Sin la opción es `actual` (el ejecutor no lee `ARQUITECTURA` del `.env`).
+
+**El banco solo mide el chat**: de la arquitectura se usa la entrada `texto`. Los archivos, las
+imágenes y los grupos no se evalúan.
+
+- La corrida guarda el nombre y la huella de la arquitectura y, de cada agente de chat, la huella
+  del prompt que usó, su proveedor y su modelo. El informe muestra cuál se midió, no junta
+  arquitecturas distintas y separa el costo por modelo.
+- Los **respaldos** de los perfiles del YAML se ignoran (mezclarían modelos) y la corrida lo anota
+  en `configuracion.respaldos_ignorados`.
+- Hace falta la llave de cada proveedor que usen los agentes de chat (no solo la de `LLM_PROVIDER`;
+  la de Gemini no, si solo la usa el agente de imágenes).
+- `--prompt` solo vale si la entrada `texto` lleva a un solo agente; `--modelo`, solo si los agentes
+  de chat usan `env_texto` (con perfiles, el modelo se cambia en el YAML).
+- Reanudar con otra arquitectura, o con su YAML o sus prompts cambiados, se rechaza.
+- Las corridas anteriores a esta opción no traen esos campos: se reanudan, se juzgan y entran al
+  informe igual («no registrada en la corrida»). No se juntan en un informe con corridas que sí la
+  registran, pero `--comparar-con` las compara.
+
 ## Flujo y módulos
 
 ```
@@ -284,7 +310,8 @@ Todas en `document_chunks`, por `collection`:
 
 ### Lo que verifica el ejecutor antes de la primera pregunta
 
-Herramientas MCP en el registro, un único proveedor (`LLM_RESPALDO` vacío) con su llave,
+La arquitectura (existe, es válida y admite las opciones pedidas), herramientas MCP en el registro,
+sin respaldos (`LLM_RESPALDO` vacío) y la llave del proveedor de cada agente de chat,
 `WIKI_URL` vacía, filas de la wiki > 0 y la huella de `search_index.json`, filas del
 diccionario > 0 (si hay preguntas que lo usan), anexos cargados (si hay preguntas que los usan),
 modo de sesión, `BUCKET_NAME` vacío, modelo y dimensión de embeddings (y que coinciden con la
@@ -389,8 +416,8 @@ anterior a esos campos, el informe la saca de las filas.
 
 En `evaluacion/resultados/<corrida>/`: `corrida.json` (todo; esquema `colflux-eval-corrida/1`),
 `preguntas.csv`, `resumen.csv`, `avance.jsonl` (para reanudar) y `consumo_bot.jsonl`. La corrida
-registra la configuración que debe ser igual entre repeticiones: huellas del banco, del prompt, de
-la copia, de la wiki y del corpus; proveedor, modelo, embeddings, `top_k`, parecido mínimo,
+registra la configuración que debe ser igual entre repeticiones: la arquitectura y sus agentes de
+chat, huellas del banco, del prompt, de la copia, de la wiki y del corpus; proveedor, modelo, embeddings, `top_k`, parecido mínimo,
 herramientas auxiliares, registro MCP y commit de git.
 
 `--salida` (carpeta donde se crea la de la corrida) tiene que quedar dentro de
@@ -766,7 +793,7 @@ el JSON fuera del equipo si alguna reveló algo que no debía.
   programa no conoce. Un informe anterior mal formado (p. ej. editado a mano) termina con código
   2 y dice qué tiene mal. Queda en `informe.json` (`comparacion`).
 
-- **Solo repeticiones de lo mismo**: mismo banco y mismas preguntas (`--solo`, `--max`), prompt,
+- **Solo repeticiones de lo mismo**: misma arquitectura, mismo banco y mismas preguntas (`--solo`, `--max`), prompt,
   copia, wiki, corpus, registro de herramientas, proveedor, modelo, embeddings, `top_k`, parecido
   mínimo, auxiliares y mismo juez. Si algo difiere, no se arma (código 2) y dice qué cambió.
   Del banco se compara la huella sin las preguntas puntuales (si todas las corridas la guardan;

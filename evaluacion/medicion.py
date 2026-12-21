@@ -5,6 +5,12 @@ Anota solo tokens, proveedor, modelo, latencia y causa de rechazo por llamada: n
 mensajes, el prompt ni la respuesta. Las herramientas usadas no salen de aquí sino de
 ``respond()["tools_used"]`` del orquestador, que incluye las que añade el código.
 
+Varios modelos
+--------------
+Con perfiles en la arquitectura, cada agente de chat puede usar otro modelo: ``canal`` envuelve cada
+uno y todos anotan en el mismo medidor, así cada llamada se cuenta una sola vez. Una llamada sin
+consumo (rechazada, cortada o sin usage) lleva el proveedor y el modelo configurados en su canal.
+
 Causa de los rechazos (por qué una llamada quedó SATURADO)
 ----------------------------------------------------------
 El FailoverProvider de la app atrapa el ``ProveedorNoDisponible`` de cada proveedor y, si
@@ -108,8 +114,11 @@ def codigo_http(causa: str | None) -> int | None:
 
 
 class LLMMedido(LLMProvider):
-    def __init__(self, interno: LLMProvider, al_anotar: Callable[[LlamadaLLM], Any] | None = None) -> None:
+    def __init__(self, interno: LLMProvider, al_anotar: Callable[[LlamadaLLM], Any] | None = None,
+                 proveedor: str = "", modelo: str = "") -> None:
         self._interno = interno
+        # Con lo que se etiqueta una llamada que no informa su consumo.
+        self._proveedor, self._modelo = proveedor, modelo
         self._llamadas: list[LlamadaLLM] = []
         self._rechazos: list[tuple[str, bool]] = []
         self._candado = threading.Lock()
@@ -139,17 +148,26 @@ class LLMMedido(LLMProvider):
         if self.al_anotar is not None:
             self.al_anotar(llamada)
 
+    def canal(self, interno: LLMProvider, proveedor: str, modelo: str) -> LLMProvider:
+        """Otro modelo medido por este mismo medidor (el de un perfil de la arquitectura)."""
+        return _Canal(self, interno, proveedor, modelo)
+
     def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None) -> ModelReply:
+        return self._medir(self._interno, self._proveedor, self._modelo, messages, tools, system)
+
+    def _medir(self, interno: LLMProvider, proveedor: str, modelo: str, messages: list[Message],
+               tools: list[ToolSpec], system: str | None) -> ModelReply:
         with self._candado:
             self._rechazos = []
         inicio = time.monotonic()
         try:
-            reply = self._interno.converse(messages, tools, system)
+            reply = interno.converse(messages, tools, system)
         except (Exception, KeyboardInterrupt) as exc:
             # No se sabe cuánto consumió (pudo facturarse): se anota ANTES de dejar seguir el
             # error, también con Ctrl+C, para que el libro no pierda la llamada.
             causa = CAUSA_INTERRUMPIDA if isinstance(exc, KeyboardInterrupt) else type(exc).__name__
-            self._guardar(LlamadaLLM(latencia_s=round(time.monotonic() - inicio, 3), consumo_perdido=True,
+            self._guardar(LlamadaLLM(proveedor=proveedor, modelo=modelo,
+                                     latencia_s=round(time.monotonic() - inicio, 3), consumo_perdido=True,
                                      causa=causa))
             raise
         latencia = round(time.monotonic() - inicio, 3)
@@ -162,18 +180,27 @@ class LLMMedido(LLMProvider):
             causa = del_bot[0] if del_bot else (rechazos[-1][0] if rechazos else None)
             # Un rechazo sin respuesta a tiempo o de la pasarela pudo cobrarse: consumo desconocido.
             incierto = any(c in CAUSAS_CONSUMO_INCIERTO for c, _ in rechazos)
-            llamada = LlamadaLLM(latencia_s=latencia, saturado=True,
+            llamada = LlamadaLLM(proveedor=proveedor, modelo=modelo, latencia_s=latencia, saturado=True,
                                  causa=causa, fallo_bot=bool(del_bot), consumo_perdido=incierto)
         elif consumo is None:
-            llamada = LlamadaLLM(latencia_s=latencia, sin_usage=True)
+            llamada = LlamadaLLM(proveedor=proveedor, modelo=modelo, latencia_s=latencia, sin_usage=True)
         else:
             llamada = LlamadaLLM(
-                proveedor=consumo.proveedor, modelo=consumo.modelo,
+                proveedor=consumo.proveedor or proveedor, modelo=consumo.modelo or modelo,
                 tokens_entrada=int(consumo.tokens_entrada or 0), tokens_salida=int(consumo.tokens_salida or 0),
                 latencia_s=latencia, estimado=bool(consumo.estimado),
             )
         self._guardar(llamada)
         return reply
+
+
+class _Canal(LLMProvider):
+    def __init__(self, medido: LLMMedido, interno: LLMProvider, proveedor: str, modelo: str) -> None:
+        self._medido, self._interno = medido, interno
+        self._proveedor, self._modelo = proveedor, modelo
+
+    def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None) -> ModelReply:
+        return self._medido._medir(self._interno, self._proveedor, self._modelo, messages, tools, system)
 
 
 class ProveedorObservado(LLMProvider):

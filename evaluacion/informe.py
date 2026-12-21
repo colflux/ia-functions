@@ -204,8 +204,11 @@ CLAVES_CORRIDA = [
 # ``_registro_mcp``), porque la corrida los guarda también en ``entorno``.
 CONFIGURACION_IGNORADA = {"prompt_ruta", "prompt_origen", "top_k_inyectado", "modelo_inyectado", "origen_consumo",
                           "git", "precios", "precios_fecha", "corpus_sha256", "corpus_fragmentos",
-                          "herramientas_registro"}
+                          "herramientas_registro", "respaldos_ignorados"}
 NOMBRE_CONFIGURACION = {
+    "arquitectura": "la arquitectura",
+    "arquitectura_sha256": "la huella de la arquitectura (su YAML o sus prompts)",
+    "agentes": "el prompt, proveedor o modelo de los agentes de chat (agentes)",
     "prompt_sha256": "la huella del prompt (prompt_sha256)",
     "top_k": "el número de fragmentos del RAG (top_k)",
     "min_score": "el parecido mínimo del RAG (min_score)",
@@ -235,7 +238,10 @@ NOMBRE_CRITERIO = {
 }
 CRITERIO_CORTO = {"exactitud": "exactitud", "herramienta": "herramienta", "unidades": "unidades",
                   "alcance": "alcance", "claridad": "claridad o largo"}
-ORIGEN_PROMPT = {"produccion": "el de producción", "archivo": "de un archivo"}
+ORIGEN_PROMPT = {"produccion": "el de producción", "archivo": "de un archivo",
+                 "arquitectura": "el de la arquitectura"}
+SOLO_CHAT = ("El banco solo mide el chat (la entrada «texto» de la arquitectura): los archivos, las imágenes y los "
+             "grupos no se evalúan.")
 NOMBRE_ESTADO = {
     CORRECTA: "correcta", PARCIAL: "parcial", INCORRECTA: "incorrecta",
     FAILED: "el juez no pudo", SATURADO: "saturada", ERROR_CORRIDA: "falla técnica",
@@ -1498,6 +1504,10 @@ def _configuracion(rep: Repeticion) -> dict[str, Any]:
         "top_k": conf.get("top_k"),
         "umbral_rag": umbral_rag,
         "herramientas_auxiliares": conf.get("herramientas_auxiliares"),
+        "arquitectura": conf.get("arquitectura"),
+        "arquitectura_sha256": conf.get("arquitectura_sha256"),
+        "agentes": conf.get("agentes"),
+        "respaldos_ignorados": conf.get("respaldos_ignorados"),
         "prompt_origen": conf.get("prompt_origen"),
         "prompt_sha256": conf.get("prompt_sha256"),
         "banco_sha256": _toma(c, ("corrida", "banco", "sha256")),
@@ -1984,7 +1994,10 @@ def filtros(preguntas: list[dict[str, Any]], precios: dict[str, list[float]] | N
 # ---------------------------------------------------------------- comparar con otro informe
 
 # Configuración que se muestra si cambió frente al informe anterior (no impide comparar).
-CLAVES_COMPARAR = {"modelo": "el modelo del bot", "proveedor": "el proveedor del bot",
+# De estas, un informe anterior a las arquitecturas no dice nada: solo se comparan si los dos la traen.
+CLAVES_SOLO_SI_AMBOS = {"arquitectura", "arquitectura_sha256"}
+CLAVES_COMPARAR = {"arquitectura": "la arquitectura", "arquitectura_sha256": "el contenido de la arquitectura",
+                   "modelo": "el modelo del bot", "proveedor": "el proveedor del bot",
                    "prompt_sha256": "el prompt", "top_k": "el top_k del RAG", "umbral_rag": "el parecido mínimo del RAG",
                    "copia_sha256": "la copia de la API", "wiki_sha256": "la wiki",
                    "juez_modelo": "el modelo del juez", "rubrica_sha256": "el juez (rúbrica y parámetros)"}
@@ -2108,7 +2121,10 @@ def comparar_informes(actual: dict[str, Any], anterior: dict[str, Any],
                       "se comparan directo; compara el costo por repetición (la precisión sí es comparable)")
     conf_a, conf_b = actual.get("configuracion") or {}, anterior.get("configuracion") or {}
     cambios_conf = [nombre for clave, nombre in CLAVES_COMPARAR.items()
-                    if _normal(conf_a.get(clave)) != _normal(conf_b.get(clave))]
+                    if _normal(conf_a.get(clave)) != _normal(conf_b.get(clave))
+                    and not (clave in CLAVES_SOLO_SI_AMBOS and None in (conf_a.get(clave), conf_b.get(clave)))]
+    if conf_a.get("arquitectura") and not conf_b.get("arquitectura"):
+        avisos.append("el informe anterior no registra con qué arquitectura se midió")
     if "el modelo del juez" in cambios_conf or "el juez (rúbrica y parámetros)" in cambios_conf:
         avisos.append("cambió el juez entre los dos informes: la diferencia mezcla el cambio del bot con el del juez")
     # Global: la cifra principal de cada informe; el costo, con los precios de este informe.
@@ -4218,6 +4234,8 @@ def _configuracion_breve(inf: dict[str, Any]) -> str:
                       if p.get("solo_una_parte") and isinstance(medidas, int) and medidas < banco
                       else f"banco de {_plural(banco, 'pregunta')}")
     partes.append(_plural(len(inf["repeticiones"]), "repetición", "repeticiones"))
+    if conf.get("arquitectura"):
+        partes.append(f"arquitectura <b>{_e(conf['arquitectura'])}</b>")
     return " · ".join(partes)
 
 
@@ -4614,6 +4632,17 @@ def html_informe(inf: dict[str, Any]) -> str:
     filas = [
         ["Modelo del bot", f"{_e(conf['modelo'])} <span class=suave>({_e(conf['proveedor'])}"
                            f"{', respaldo ' + _e(conf['respaldo']) if conf['respaldo'] else ', sin respaldo'})</span>"],
+        ["Arquitectura", (f"{_e(conf['arquitectura'])} <span class=suave>(huella "
+                          f"<code>{_huella(conf.get('arquitectura_sha256'))}</code>)</span>"
+                          if conf.get("arquitectura") else "<span class=suave>no registrada en la corrida</span>")
+         + f"<br><span class=suave>{_e(SOLO_CHAT)}</span>"],
+        *([["Agentes de chat", "<br>".join(
+            f"{_e(n)}: {_e(a.get('modelo'))} <span class=suave>({_e(a.get('proveedor'))}) · prompt "
+            f"<code>{_huella(a.get('prompt_sha256'))}</code></span>" for n, a in conf["agentes"].items())]]
+          if conf.get("agentes") else []),
+        *([["Respaldos del YAML", "ignorados en la evaluación: " + _e("; ".join(
+            f"{n}: {', '.join(r)}" for n, r in conf["respaldos_ignorados"].items()))]]
+          if conf.get("respaldos_ignorados") else []),
         ["Embeddings", f"{_e(conf['embeddings'])} <span class=suave>({_e(conf['dimension_embeddings'])} "
                        "dimensiones)</span>"],
         ["Fragmentos del RAG (top_k)", _e(conf["top_k"])],

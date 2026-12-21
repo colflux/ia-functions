@@ -155,3 +155,20 @@ def test_ctrl_c_durante_una_llamada_queda_anotado_antes_de_propagarse():
         medido.converse([], [])
     [llamada] = anotadas
     assert llamada.consumo_perdido and llamada.causa == CAUSA_INTERRUMPIDA
+
+
+def test_un_canal_anota_en_el_mismo_medidor_con_su_modelo_y_una_sola_vez():
+    anotadas = []
+    medido = LLMMedido(FailoverProvider([Rechaza(_http(429))]), al_anotar=anotadas.append,
+                       proveedor="cerebras", modelo="del-env")
+    interno = FailoverProvider([Rechaza(_http(503))])
+    observar_rechazos(interno, medido)
+    canal = medido.canal(interno, "groq", "del-perfil")
+    medido.iniciar()
+    canal.converse([], [])
+    medido.converse([], [])
+    llamadas = medido.tomar()
+    assert llamadas == anotadas
+    assert [(x.proveedor, x.modelo, x.saturado) for x in llamadas] == [("groq", "del-perfil", True),
+                                                                       ("cerebras", "del-env", True)]
+    assert llamadas[0].causa == "HTTP 503"

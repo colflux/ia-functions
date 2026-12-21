@@ -30,6 +30,9 @@ services:
       # La API pública con datos reales (nunca la del stack local ni seed_ghg_data).
       BACKEND_API_BASE_URL: ${EVAL_API_PUBLICA_URL:?falta EVAL_API_PUBLICA_URL en el .env de la raíz (la API pública, sin /api ni barra final); usa docker compose --env-file .env -f evaluacion/compose.eval.yml desde la raíz}
       # ── Configuración A0 (no cambiar entre repeticiones; el informe no junta corridas distintas)
+      # Arquitectura del asistente. El ejecutor mide «actual» salvo --arquitectura; aquí se fija para
+      # que un ARQUITECTURA del .env no cambie la api de este compose.
+      ARQUITECTURA: actual
       # Modelo del bot: Cerebras solo, sin respaldo (la llave, CEREBRAS_API_KEY, sale del .env).
       LLM_PROVIDER: cerebras
       LLM_RESPALDO: ""

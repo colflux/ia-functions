@@ -2557,6 +2557,66 @@ def test_comparar_avisa_si_cambian_las_repeticiones_y_da_el_costo_por_repeticion
     assert not igual["avisos"] and igual["global"]["diferencia_costo_por_repeticion_usd"] == 0
 
 
+def _con_arquitectura(reps, nombre="actual", huella="1" * 64):
+    for r in reps:
+        r.corrida["configuracion"].update(
+            arquitectura=nombre, arquitectura_sha256=huella, respaldos_ignorados={},
+            agentes={"general": {"prompt_sha256": "p" * 64, "proveedor": "cerebras", "modelo": "gpt-oss-120b"}})
+    return reps
+
+
+@pytest.mark.parametrize("cambiar,texto", [
+    (lambda reps: _con_arquitectura(reps[1:2], nombre="otra"), "cambia la arquitectura"),
+    (lambda reps: _con_arquitectura(reps[1:2], huella="2" * 64), "cambia la huella de la arquitectura"),
+    (lambda reps: reps[1].corrida["configuracion"].pop("arquitectura"), "cambia la arquitectura"),
+])
+def test_no_junta_repeticiones_de_arquitecturas_distintas(cambiar, texto):
+    reps = _con_arquitectura(_reps())
+    cambiar(reps)
+    with pytest.raises(informe.ErrorInforme, match=texto):
+        informe.construir_informe(reps)
+
+
+def test_el_informe_dice_que_arquitectura_midio_y_que_solo_mide_el_chat():
+    reps = _con_arquitectura(_reps())
+    for r in reps:
+        r.corrida["configuracion"]["respaldos_ignorados"] = {"general": ["groq"]}
+    inf = informe.construir_informe(reps)
+    assert inf["configuracion"]["arquitectura"] == "actual"
+    pagina = informe.html_informe(inf)
+    assert "arquitectura <b>actual</b>" in pagina and "<td>Arquitectura</td>" in pagina
+    assert "<td>Agentes de chat</td>" in pagina and "general: groq" in pagina
+    assert informe._e(informe.SOLO_CHAT) in pagina
+    # Las repeticiones con el formato anterior se arman igual y no se les inventa una arquitectura.
+    viejo = informe.construir_informe(_reps())
+    assert viejo["configuracion"]["arquitectura"] is None
+    pagina = informe.html_informe(viejo)
+    assert "no registrada en la corrida" in pagina and "arquitectura <b>" not in pagina
+    assert "<td>Agentes de chat</td>" not in pagina and informe._e(informe.SOLO_CHAT) in pagina
+
+
+def test_una_repeticion_de_actual_se_compara_con_tres_del_formato_anterior(tmp_path, capsys):
+    carpetas = []
+    for i in range(3):
+        corrida, juez = _documentos(i + 1, REPS[i])
+        assert "arquitectura" not in corrida["configuracion"]
+        carpetas.append(_escribir(tmp_path, i + 1, corrida, juez))
+    assert informe.main(["--corridas", *map(str, carpetas), "--salida", str(tmp_path / "antes")]) == 1
+    corrida, juez = _documentos(4, REPS[0])
+    _con_arquitectura([informe.Repeticion(corrida, juez)])
+    nueva = _escribir(tmp_path, 4, corrida, juez)
+    capsys.readouterr()
+    assert informe.main(["--corridas", str(nueva), "--salida", str(tmp_path / "ahora"),
+                         "--comparar-con", str(tmp_path / "antes")]) == 1  # saturadas sintéticas sin repetir
+    assert "Frente al informe anterior: precisión" in capsys.readouterr().out
+    comparacion = json.loads((tmp_path / "ahora" / "informe.json").read_text(encoding="utf-8"))["comparacion"]
+    g = comparacion["global"]
+    assert (g["repeticiones_antes"], g["repeticiones_ahora"]) == (3, 1)
+    assert g["precision_antes"] == 0.5 and g["precision_ahora"] == 0.75
+    assert comparacion["configuracion_cambiada"] == []
+    assert any("no registra con qué arquitectura" in a for a in comparacion["avisos"])
+
+
 def test_comparar_con_esquema_futuro_avisa_otra_cosa():
     datos = json.loads(json.dumps(_informe_para_comparar(REPS[0:1])))
     futuro = copy.deepcopy(datos)

@@ -3,9 +3,36 @@
 ## Qué hace
 
 `python -m evaluacion.ejecutar` corre el banco de `evaluacion/banco/` contra el bot actual dentro del
-proceso: el orquestador sale de `container.get_orchestrator()`, armado después de envolver el
-`LLMProvider` con `evaluacion.medicion.LLMMedido` (se limpian las `lru_cache` del container y se
-restauran al terminar). No cambia código de la app. Guía: `evaluacion/GUIA_CORRIDA.txt`.
+proceso: el orquestador sale de `container.armar_orquestador()`, armado después de envolver con
+`evaluacion.medicion.LLMMedido` el modelo de cada agente de chat (se limpian las `lru_cache` del
+container y se restauran al terminar). No cambia código de la app. Guía: `evaluacion/GUIA_CORRIDA.txt`.
+
+## Elegir la arquitectura
+
+`--arquitectura <nombre>` mide `app/arquitecturas/<nombre>.yaml`
+([formato](arquitectura-modular.md)) solo en esa corrida. Sin ella es `actual`: el ejecutor no lee
+`ARQUITECTURA` del `.env` (`compose.eval.yml` fija `actual` para la api del compose).
+
+**El banco solo mide el chat.** De la arquitectura se usa la entrada `texto`; archivos, imágenes y
+grupos no se evalúan (lo dicen la guía, la consola y el informe).
+
+- **Registro** (`corrida.json` → `configuracion`): `arquitectura`, `arquitectura_sha256` (el YAML y
+  sus fragmentos de prompt), `agentes` (por agente de chat: `prompt_sha256` del prompt que usó,
+  `proveedor` y `modelo`) y `respaldos_ignorados`. Con varios agentes, `entorno.llm.proveedor` y
+  `modelo` los listan separados por comas, y `prompt_sha256` resume las huellas de todos.
+- **Modelos**: `env_texto` usa `LLM_PROVIDER`; cada perfil, su proveedor y modelo, medidos por el
+  mismo medidor (ninguna llamada se cuenta dos veces y las rechazadas también llevan proveedor y
+  modelo). Los respaldos de los perfiles se ignoran: si uno respondiera, se mezclarían modelos.
+  `LLM_RESPALDO` sigue teniendo que estar vacío.
+- **Antes de la primera pregunta** abortan (código 2, sin carpeta ni gasto): arquitectura
+  inexistente o inválida; falta la llave de un proveedor de un agente de chat (la de Gemini no se
+  pide por el agente de imágenes); `--prompt` con varios agentes de chat; `--modelo` si algún agente
+  de chat usa un perfil.
+- **Reanudar** con otra arquitectura, otra huella u otro modelo de un agente se rechaza. El informe
+  no junta repeticiones de arquitecturas distintas.
+- **Corridas anteriores a estos campos**: se reanudan (solo como `actual`), se juzgan y entran al
+  informe igual, sin añadirles una arquitectura. Entre sí se juntan; mezcladas con corridas que sí
+  la registran, no. `--comparar-con` sí compara informes de ambos formatos.
 
 ## Decisiones
 
@@ -14,8 +41,8 @@ restauran al terminar). No cambia código de la app. Guía: `evaluacion/GUIA_COR
 - **Consumo**: el decorador anota por llamada solo proveedor, modelo, tokens, latencia y costo (de
   `ModelReply.consumo`). Una respuesta fija queda con 0 llamadas, 0 tokens y costo 0, sin error ni
   «sin usage». Solo se mide el último turno de una conversación.
-- **Entorno verificado antes de preguntar**, y registrado: un único proveedor (`LLM_RESPALDO` vacío)
-  con su llave, `WIKI_URL` vacía, `BUCKET_NAME` vacío, `EVAL_BASE_DESECHABLE=1`, embeddings explícitos
+- **Entorno verificado antes de preguntar**, y registrado: sin respaldos (`LLM_RESPALDO` vacío), la
+  llave del proveedor de cada agente de chat, `WIKI_URL` vacía, `BUCKET_NAME` vacío, `EVAL_BASE_DESECHABLE=1`, embeddings explícitos
   y coherentes con la base (sin fragmentos sin vector), filas de wiki > 0, diccionario y anexos
   cargados si el banco los usa, herramientas MCP presentes, sha256 y fecha de `search_index.json`.
   Una fuente ausente aborta («falta tal fuente») para no confundirla con mala precisión; una pieza que
@@ -36,7 +63,7 @@ restauran al terminar). No cambia código de la app. Guía: `evaluacion/GUIA_COR
   armados con `container.armar_orquestador()` y `container.armar_tool_registry(top_k=...)`; `/chat`
   y sus esquemas no cambian (`get_orchestrator()` y `get_tool_registry()` llaman a los mismos
   armadores sin argumentos). El modelo cambia dentro del proveedor de `LLM_PROVIDER` (no el proveedor)
-  y se restaura al salir. Sin las tres opciones corre exactamente la línea base v0.
+  y se restaura al salir. Sin las tres opciones ni `--arquitectura` corre exactamente la línea base v0.
   `corrida.json` trae `configuracion` (origen y sha256 del prompt, top_k, modelo; nunca el texto del
   prompt). Reanudar con otro prompt, top_k o modelo se rechaza.
 - **Consumo con origen `evaluacion`**: cada pregunta corre dentro de
