@@ -352,13 +352,28 @@ def get_descargas() -> Descargas:
 
 @lru_cache
 def get_carga_documentos() -> CargaDocumentos:
+    """La subida de archivos, con los agentes que la arquitectura activa pone en las entradas
+    `descripcion_de_archivo` y `documento`, y en su pieza `validar_datos`."""
+    definicion = get_arquitectura()
+    documento = definicion.entradas["documento"]
+    # Toda arquitectura válida trae esta pieza: es la que exige los datos obligatorios.
+    validar_datos = next(p for p in documento.despues if p.nombre == "validar_datos")
+    revisor_descripcion = definicion.agentes[definicion.entradas["descripcion_de_archivo"].agente]
+    revisor_documento = definicion.agentes[documento.agente]
+    validador = definicion.agentes[validar_datos.parametros["agente"]]
     almacen = get_almacen()
     return CargaDocumentos(
         usuarios=BackendUserDirectory(settings.backend_api_base_url),
         almacen=almacen,
-        llm=llm_para("carga_documentos"),
+        llm=llm_de_agente(definicion, revisor_documento.nombre),
+        prompt_documento=revisor_documento.prompt,
+        muestra_documento=revisor_documento.max_caracteres,
+        llm_descripcion=llm_de_agente(definicion, revisor_descripcion.nombre),
+        prompt_descripcion=revisor_descripcion.prompt,
         rag=get_rag_service(),
-        validador=ValidadorDatos(llm_para("validacion_datos"), BackendDataModel(settings.backend_api_base_url)),
+        validador=ValidadorDatos(llm_de_agente(definicion, validador.nombre),
+                                 BackendDataModel(settings.backend_api_base_url),
+                                 prompt=validador.prompt, max_lineas=validador.max_lineas),
         modelo=BackendDataModel(settings.backend_api_base_url),
         herramientas=get_tool_registry(),
         revisor_imagenes=(
@@ -371,5 +386,9 @@ def get_carga_documentos() -> CargaDocumentos:
 
 @lru_cache
 def get_filtro_descripciones() -> FiltroDescripciones:
-    """Filtro de las descripciones de los grupos de Telegram (rutas /grupos)."""
-    return FiltroDescripciones(llm_para("filtro_descripciones"))
+    """Filtro de las descripciones de los grupos de Telegram (rutas /grupos), con el agente
+    que la arquitectura activa pone en `texto_de_grupo`."""
+    definicion = get_arquitectura()
+    agente = definicion.agentes[definicion.entradas["texto_de_grupo"].agente]
+    return FiltroDescripciones(llm_de_agente(definicion, agente.nombre), prompt=agente.prompt,
+                               max_caracteres=agente.max_caracteres)

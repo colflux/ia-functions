@@ -28,11 +28,14 @@ catálogo cerrado** que vive en el código; no trae condiciones, fórmulas ni c�
 | `app/arquitecturas/` | Los YAML, y en `prompts/` un `.txt` por fragmento |
 | `app/domain/arquitectura/por_defecto.py` | La entrada `texto` de hoy, para armar el orquestador sin definición |
 | `app/domain/services/agent_orchestrator.py` | El motor de la entrada `texto` |
-| `app/domain/services/piezas/` | Una pieza por archivo, y `CONSTRUCTORES`, que las arma por su nombre |
+| `app/domain/services/piezas/` | Una pieza de `texto` por archivo, y `CONSTRUCTORES`, que las arma por su nombre |
+| `app/domain/services/carga_documentos.py` | Las entradas `descripcion_de_archivo` y `documento` |
+| `app/domain/services/validacion_datos.py` | La pieza `validar_datos` |
+| `app/domain/services/filtro_descripciones.py` | La entrada `texto_de_grupo` |
 
-El motor ya ejecuta la entrada `texto` con la arquitectura que elige `ARQUITECTURA`. Las demás
-entradas se conectan en las tareas siguientes: mientras tanto archivos, imágenes y grupos siguen
-usando sus constantes y el modelo del `.env`.
+Las entradas `texto`, `descripcion_de_archivo`, `documento` y `texto_de_grupo` ya usan la
+arquitectura que elige `ARQUITECTURA`. Las de imágenes (`imagen` y `foto_de_grupo`) se conectan en
+la tarea siguiente: mientras tanto siguen con sus constantes y el modelo del `.env`.
 
 ## Elección y arranque
 
@@ -211,8 +214,9 @@ Los huecos los fija el catálogo según dónde trabaja el agente, y se rellenan 
 Las piezas se ejecutan en el orden escrito y ninguna se repite en la misma lista. Los parámetros
 son todos obligatorios. Una pieza sin parámetros se escribe solo con su nombre.
 
-**Agregar una pieza** es escribirla en `app/domain/services/piezas/`, sumarla a `CONSTRUCTORES` y
-declararla en `PIEZAS` de `catalogo.py`. Una prueba avisa si las dos listas se separan.
+**Agregar una pieza** de `texto` es escribirla en `app/domain/services/piezas/`, sumarla a
+`CONSTRUCTORES` y declararla en `PIEZAS` de `catalogo.py`. Una prueba avisa si las dos listas se
+separan. Las piezas de las demás entradas las conecta `container.py`.
 **Agregar una herramienta** es sumarla a `HERRAMIENTAS`. Esa lista está en el código y no se lee de
 los servidores MCP porque uno puede estar caído al arrancar y el chat debe seguir con las demás.
 Una prueba avisa si la lista y el código se separan.
@@ -267,6 +271,27 @@ depender del cargador y de PyYAML.
 Por lo mismo, el orquestador sin definición usa los valores de `por_defecto.py`. Una prueba exige
 que sean los de `actual.yaml`. Solo difiere `mas_parecidas`: sin definición la pone el enrutador que
 recibe el constructor.
+
+## Archivos y texto de los grupos
+
+`get_carga_documentos()` y `get_filtro_descripciones()` arman cada servicio con los agentes de la
+arquitectura activa, la misma del chat. El servicio no conoce la definición: recibe por constructor
+el proveedor, el prompt y el límite de cada agente.
+
+| Entrada o pieza | Servicio | Qué recibe del agente |
+|---|---|---|
+| `descripcion_de_archivo` | `CargaDocumentos` | `llm_descripcion`, `prompt_descripcion` |
+| `documento` | `CargaDocumentos` | `llm`, `prompt_documento`, `muestra_documento` (`max_caracteres`) |
+| `validar_datos` | `ValidadorDatos` | `llm`, `prompt`, `max_lineas` |
+| `texto_de_grupo` | `FiltroDescripciones` | `llm`, `prompt`, `max_caracteres` |
+
+Los límites acotan solo lo que lee el modelo: el documento se guarda y se indexa entero.
+`validar_datos` corre únicamente si la revisión dijo que el archivo es de datos y cabe completo; un
+Excel o CSV de más de 300.000 caracteres se guarda con su revisión automática, sin validador.
+
+El proveedor es obligatorio; prompts y límites son opcionales y, sin ellos, valen los de hoy. Los
+textos salen de `app/arquitecturas` como constantes, igual que `PROMPT_GENERAL`, y una prueba exige
+que estos valores sean los de `actual.yaml`.
 
 ## Qué queda fuera del YAML y por qué
 
@@ -343,12 +368,17 @@ Los nombres de claves son los acordados, sin cambios. Lo que el formato no decí
 
 ```bash
 python -m pytest tests/test_arquitectura_definicion.py tests/test_motor_arquitectura.py \
-  tests/test_orquestador_caracterizacion.py tests/test_arquitectura_arranque.py
+  tests/test_orquestador_caracterizacion.py tests/test_arquitectura_arranque.py \
+  tests/test_archivos_y_grupos_caracterizacion.py tests/test_arquitectura_archivos.py
 ```
 
 Sin red, base de datos ni modelos. `test_motor_arquitectura.py` repite los escenarios de la
 caracterización con `actual.yaml` contra los mismos dorados, prueba cada pieza por separado y cubre
 rutas, modelos por agente, herramientas no disponibles, «confirmo» y preguntas simultáneas.
+
+`test_archivos_y_grupos_caracterizacion.py` fija el comportamiento de archivos y grupos con
+`actual.yaml`. `test_arquitectura_archivos.py` activa otra arquitectura y comprueba, por las rutas
+HTTP, que cada agente usa su modelo, su prompt y su límite, y que lo fijo en el código no cambia.
 
 `test_arquitectura_definicion.py` comprueba que los ocho prompts son idénticos byte a byte a las
 constantes del código y que los valores de `actual.yaml` son los de hoy; hay un caso por cada
