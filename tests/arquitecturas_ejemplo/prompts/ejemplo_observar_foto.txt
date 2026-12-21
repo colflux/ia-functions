@@ -1,0 +1,1 @@
+Observación de ejemplo. Esquema: {esquema}. Responde SOLO con JSON.

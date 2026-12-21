@@ -52,7 +52,10 @@ flowchart TB
     subgraph Hexagon["ia-functions · núcleo hexagonal (FastAPI)"]
         direction TB
         Routes["api/routes.py\n/health /ingest /chat /chat/historial"]
-        Orchestrator["domain/services/agent_orchestrator.py\nbucle de tool-calling"]
+        Orchestrator["domain/services/agent_orchestrator.py\nmotor del chat por piezas"]
+        Carga["domain/services/carga_documentos.py\n+ validacion_datos.py"]
+        Grupos["domain/services/filtro_descripciones.py\n+ piezas/fotos_de_grupo.py"]
+        Arq["app/arquitecturas/*.yaml\nqué agente, modelo, prompt y piezas"]
         RagService["domain/services/rag_service.py\ningest / retrieve"]
         ToolRegistry["domain/services/tool_registry.py"]
 
@@ -94,6 +97,8 @@ flowchart TB
 
     FE -->|HTTP JSON| Routes
     Routes --> Orchestrator
+    Routes --> Carga & Grupos
+    Arq -.->|bootstrap/container.py| Orchestrator & Carga & Grupos
     Orchestrator --> RagService
     Orchestrator --> ToolRegistry
     Orchestrator --> PLlm
@@ -127,7 +132,13 @@ app/
     services/
       rag_service.py             # ingest_document(), retrieve(question, collection)
       tool_registry.py           # agrega varios ToolProvider en uno solo
-      agent_orchestrator.py      # el bucle de tool-calling
+      agent_orchestrator.py      # motor del chat: piezas + bucle de tool-calling
+      piezas/                    # una pieza por archivo (chat, imágenes, fotos de grupos)
+      carga_documentos.py        # subida: descripción, documento e imagen
+      validacion_datos.py        # pieza validar_datos
+      filtro_descripciones.py    # texto de los grupos
+    arquitectura/                # definición, catálogo y validación del YAML
+  arquitecturas/                 # los YAML y sus prompts (actual.yaml = el bot de hoy)
   adapters/
     llm/groq.py, gemini.py, anthropic.py, ollama.py
     embeddings/sentence_transformers.py
@@ -210,12 +221,15 @@ lugar que conoce todas las implementaciones concretas y las conecta según
    Consecuencia directa: si `mcp-backend` está apagado, el `ToolRegistry`
    tiene menos tools, pero el mismo adaptador LLM sigue sirviendo sin
    cambios — el desacople es por capa (puerto), no por proveedor.
-4. **Orquestador** (`agent_orchestrator.py`): **no existe hoy en ninguno de
-   los dos repos como pieza reutilizable** — `ia-functions` solo tiene el
-   pipeline lineal de RAG (`answer_question()`, una sola llamada al LLM, sin
-   decidir herramientas); el único orquestador real es el `responder()` del
-   compañero (`app/ia/asistente.py`), con los bugs ya identificados. Se
-   construye aquí por primera vez, inspirado en su lógica pero reescrito
+4. **Orquestador** (`agent_orchestrator.py`): es el motor de la entrada
+   `texto` de la arquitectura activa (`ARQUITECTURA`; sin ella,
+   `app/arquitecturas/actual.yaml`). El YAML dice qué piezas corren antes y
+   después, qué agente responde y con qué modelo, prompt, herramientas y
+   vueltas. La sesión, «confirmo», el historial y el registro de consumo quedan
+   en el código. Ver `specs/arquitectura-modular.md`, que incluye la guía para
+   crear otra arquitectura. Origen: no existía como pieza reutilizable en
+   ninguno de los dos repos; se inspiró en el `responder()` del compañero
+   (`app/ia/asistente.py`), reescrito
    limpio: bucle de máx. N vueltas, registra `herramientas_usadas`, deduplica
    fuentes, arma el system prompt, y expone **todas** las tools — locales y
    remotas — a través de un único `ToolRegistry`:
@@ -278,6 +292,16 @@ lugar que conoce todas las implementaciones concretas y las conecta según
    asistente (tabla `mediciones_chat`, estado `pendiente_etl`) y pasarán a
    la plataforma cuando el ETL o un endpoint de escritura con campo de
    origen lo permitan.
+
+10. **Subida de archivos y grupos de Telegram**: usan la misma arquitectura
+    que el chat. Sus entradas (`descripcion_de_archivo`, `documento`, `imagen`,
+    `foto_de_grupo` y `texto_de_grupo`) dicen el agente, el modelo, el prompt o
+    instrucción y los límites de cada paso: `carga_documentos.py` (con
+    `validar_datos` y las piezas que relacionan una imagen),
+    `filtro_descripciones.py` y `piezas/fotos_de_grupo.py`. Las imágenes van a
+    un solo adaptador, `adapters/vision/gemini_imagenes.py`, tras el puerto
+    `ImageModel`. Permisos, tamaños, archivos repetidos y almacenamiento no se
+    configuran. Ver `specs/arquitectura-modular.md`.
 
 ## Fuera de alcance real (no por diseño, sino por falta de endpoint en el backend)
 

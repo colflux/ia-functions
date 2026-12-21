@@ -392,13 +392,142 @@ Los nombres de claves son los acordados, sin cambios. Lo que el formato no decí
 - El separador entre fragmentos es una línea en blanco.
 - Se rechazan los agentes sin usar y las piezas repetidas.
 
+## Guía: crear, probar y cambiar una arquitectura
+
+Los comandos se corren desde la raíz del repositorio. **Gasta tokens** quiere decir que llama a un
+proveedor de modelos real y puede cobrar: pide autorización antes. `mi-arq` es el nombre de ejemplo
+(minúsculas, números y guiones).
+
+### Crear una copiando un YAML
+
+No gasta tokens.
+
+```bash
+cp app/arquitecturas/actual.yaml app/arquitecturas/mi-arq.yaml
+```
+
+Dentro del archivo cambia `nombre: actual` por `nombre: mi-arq` (tiene que ser igual al nombre del
+archivo) y lo que quieras probar (ver «Formato» y «Catálogo de piezas»). Si cambia un prompt, crea un
+fragmento nuevo en `app/arquitecturas/prompts/` y nómbralo en el agente: editar uno existente cambia
+también a `actual`. No escribas llaves en el archivo ni en los fragmentos.
+
+### Cambiar el modelo de un agente
+
+No gasta tokens. Define un perfil en `modelos` (una sección que `actual.yaml` no trae) y ponlo en el
+`modelo` del agente:
+
+```yaml
+modelos:
+  chat:   { proveedor: cerebras, modelo: gpt-oss-120b, respaldo: [groq] }
+  vision: { proveedor: gemini, modelo: gemini-3.5-flash-lite }
+
+agentes:
+  general:
+    modelo: chat          # antes: env_texto
+    # prompt, herramientas y lo demás, igual
+  imagenes:
+    modelo: vision        # antes: env_imagenes; solo Gemini y sin respaldo
+    # instrucciones, igual
+```
+
+La llave sale del `.env` (`CEREBRAS_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`…): si el perfil usa un
+proveedor nuevo, comprueba que la suya esté puesta. Para cambiar a la vez el modelo de todos los
+agentes con `env_texto` o `env_imagenes` no hace falta YAML: se cambia en el `.env`, como siempre.
+
+### Validarla sin levantar el servicio
+
+No gasta tokens, no abre la base de datos y no usa la red. Con Docker (no arranca la base ni el
+resto):
+
+```bash
+docker compose run --rm --no-deps api python -c \
+  "from app.adapters.arquitectura.cargador import cargar_arquitectura as c; c('mi-arq'); print('válida')"
+```
+
+Sin Docker, con un entorno que tenga `requirements.txt`:
+
+```bash
+.venv/bin/python -c "from app.adapters.arquitectura.cargador import cargar_arquitectura as c; c('mi-arq'); print('válida')"
+```
+
+Si algo está mal termina con `ErrorArquitectura` y la lista completa de errores. Este comando no lee
+el `.env`: las llaves de los perfiles se comprueban al arrancar. Para revisarlas antes, también sin
+gastar tokens ni tocar la base (si todo está bien termina sin error; como mucho avisa de un respaldo
+sin llave):
+
+```bash
+docker compose run --rm --no-deps -e ARQUITECTURA=mi-arq api python -c \
+  "from app.bootstrap.container import verificar_arquitectura as v; v()"
+```
+
+### Elegirla en local
+
+Arrancar no gasta tokens; **cada mensaje, archivo o foto que le mandes después sí.** En el `.env`:
+
+```bash
+ARQUITECTURA=mi-arq
+```
+
+```bash
+docker compose up -d api          # recrea el servicio con el .env nuevo
+docker compose logs api | grep ARQUITECTURA
+```
+
+El log muestra la arquitectura activa, su huella y el modelo de cada agente. Si ya estaba elegida y
+solo editaste el YAML o un prompt, `docker compose restart api`: el archivo se lee una vez al
+arrancar.
+
+### Elegirla en la evaluación
+
+**Gasta tokens** (el banco completo, contra el modelo real). Con la base de evaluación preparada como
+dice `evaluacion/GUIA_CORRIDA.txt`, al comando de la corrida se le agrega `--arquitectura`:
+
+```bash
+docker compose --env-file .env -f evaluacion/compose.eval.yml run --rm --no-deps \
+  -e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= api python -m evaluacion.ejecutar \
+  --banco evaluacion/banco/ --copia-api evaluacion/datos/copia_api.json --sesion simulada \
+  --pausa 3 --arquitectura mi-arq --corrida mi-arq-r1
+```
+
+**El banco solo mide el chat**: de la arquitectura se usa la entrada `texto`. Lo que cambies en
+archivos, imágenes o grupos no se evalúa; se comprueba con las pruebas y a mano. La evaluación no usa
+los `respaldo` de los perfiles, para no mezclar modelos.
+
+### Volver a la anterior
+
+No gasta tokens. En el `.env`, borra `ARQUITECTURA` (o pon `actual`, o el nombre de la que estaba) y
+`docker compose up -d api`. No hay datos que migrar: las arquitecturas no cambian la base.
+
+### Ponerla en producción
+
+Un cambio de YAML o de prompt **se aplica al volver a desplegar**: el servicio no relee los archivos
+en marcha. El archivo tiene que llegar en un pull request, y al unirlo a `main` se despliega. Elegir
+otra en el servidor es cambiar `ARQUITECTURA` en su `.env` y recrear el servicio. No pongas en
+producción un archivo con `rutas`: todavía no hay un paso que elija la ruta y todo iría por
+`por_defecto`.
+
+### Cuando el YAML no alcanza: agregar una pieza en código
+
+No gasta tokens. El YAML solo combina lo que existe. Para una pieza de `texto` (p. ej. un paso que
+elija la ruta):
+
+1. Escríbela en `app/domain/services/piezas/`, como subclase de `PasoEntrada`, `PasoPrevio` o
+   `PasoSalida` (`piezas/turno.py`). Sin frameworks ni proveedores: lo externo llega por un puerto.
+2. Súmala a `CONSTRUCTORES` (`piezas/__init__.py`) y a `PIEZAS` (`domain/arquitectura/catalogo.py`)
+   con sus parámetros y rangos.
+3. Nómbrala en tu YAML y pruébala con dobles.
+
+`tests/test_cambio_de_arquitectura.py` registra así, solo durante la prueba, un paso que elige la
+ruta, y usa las definiciones de `tests/arquitecturas_ejemplo/` (no van a producción). Para las piezas
+de imágenes o documentos y las herramientas nuevas, ver «Catálogo de piezas».
+
 ## Verificación
 
 ```bash
 python -m pytest tests/test_arquitectura_definicion.py tests/test_motor_arquitectura.py \
   tests/test_orquestador_caracterizacion.py tests/test_arquitectura_arranque.py \
   tests/test_archivos_y_grupos_caracterizacion.py tests/test_arquitectura_archivos.py \
-  tests/test_arquitectura_imagenes.py
+  tests/test_arquitectura_imagenes.py tests/test_cambio_de_arquitectura.py
 ```
 
 Sin red, base de datos ni modelos. `test_motor_arquitectura.py` repite los escenarios de la
@@ -410,6 +539,9 @@ rutas, modelos por agente, herramientas no disponibles, «confirmo» y preguntas
 HTTP, que cada agente usa su modelo, su prompt y su límite, y que lo fijo en el código no cambia.
 `test_arquitectura_imagenes.py` hace lo mismo con las fotos: modelo por agente, consumo, piezas de
 `despues`, y que ni la imagen ni la llave queden en el log.
+
+`test_cambio_de_arquitectura.py` manda las mismas peticiones a `/chat`, `/documentos` y
+`/grupos/mensajes` con `actual` y con los ejemplos, sin cambiar código entre una y otra.
 
 `test_arquitectura_definicion.py` comprueba que los ocho prompts son idénticos byte a byte a las
 constantes del código y que los valores de `actual.yaml` son los de hoy; hay un caso por cada

@@ -1,0 +1,49 @@
+# EJEMPLO DE PRUEBA, no va a producción (tests/test_cambio_de_arquitectura.py). Frente a actual.yaml:
+# un solo agente de chat con otro prompt, menos herramientas, sin piezas previas, otras vueltas y otro
+# orden de salida; y otro modelo para las imágenes, los documentos y el texto de los grupos.
+# Los nombres de modelo son inventados.
+nombre: un-agente-breve
+descripcion: Ejemplo con un solo agente de chat y otros modelos
+
+modelos:
+  texto_breve: { proveedor: groq, modelo: texto-de-ejemplo }
+  vision_breve: { proveedor: gemini, modelo: gemini-de-ejemplo }
+
+entradas:
+  texto:
+    pasos: [respuestas_fijas]
+    agente: general
+    salida: [sin_tablas_ni_citas, texto_plano, oferta_excel, frase_diccionario]
+  descripcion_de_archivo:
+    agente: revisor_descripcion
+  imagen:
+    agente: imagenes
+    instruccion: revisar_imagen
+    despues:
+      - relacionar_mediciones: { gases: [CH4] }
+  documento:
+    agente: revisor_documentos
+    despues:
+      - validar_datos: { agente: validador_datos }
+  foto_de_grupo:
+    agente: imagenes
+    instruccion: observar_foto
+    en_segundo_plano:
+      - detallar_foto: { agente: imagenes, instruccion: detallar_foto }
+  texto_de_grupo:
+    agente: filtro_descripciones
+
+agentes:
+  general:
+    modelo: env_texto
+    prompt: [ejemplo_breve]
+    herramientas:
+      disponibles: [listar_sitios, buscar_documentos]
+    max_vueltas: 2
+  revisor_descripcion:  { modelo: env_texto, prompt: [revisar_descripcion] }
+  revisor_documentos:   { modelo: texto_breve, prompt: [revisar_documento], max_caracteres: 6000 }
+  validador_datos:      { modelo: env_texto, prompt: [validar_datos], max_lineas: 15 }
+  filtro_descripciones: { modelo: texto_breve, prompt: [filtrar_descripcion], max_caracteres: 1500 }
+  imagenes:
+    modelo: vision_breve
+    instrucciones: [revisar_imagen, observar_foto, detallar_foto]

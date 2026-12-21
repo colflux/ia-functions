@@ -1,0 +1,1 @@
+Filtro de ejemplo. Esquema: {esquema}. Responde {{"descripcion": true}}

@@ -1,0 +1,60 @@
+# EJEMPLO DE PRUEBA, no va a producción (tests/test_cambio_de_arquitectura.py). Dos agentes de chat
+# con rutas y una respuesta fija, y otras instrucciones para archivos, imágenes y grupos.
+# El paso «ruta_de_prueba» solo existe mientras corre la prueba: la registra ella. El código de app/
+# no lo tiene, así que este archivo no carga fuera de la prueba. Los nombres de modelo son inventados.
+nombre: por-intencion
+descripcion: Ejemplo con un agente para los datos y otro para lo demás
+
+modelos:
+  datos_ejemplo: { proveedor: groq, modelo: datos-de-ejemplo }
+  vision_grupos: { proveedor: gemini, modelo: gemini-grupos-de-ejemplo }
+
+respuestas:
+  fuera_de_tema: Solo puedo ayudarte con COLFLUX, sus ecosistemas y sus datos.
+
+entradas:
+  texto:
+    pasos: [respuestas_fijas, ruta_de_prueba]
+    rutas:
+      datos: { agente: datos }
+      fuera: { respuesta: fuera_de_tema }
+      por_defecto: { agente: proyecto }
+    salida: [texto_plano]
+  descripcion_de_archivo:
+    agente: revisor_descripcion
+  imagen:
+    agente: imagenes
+    instruccion: ejemplo_revisar_imagen
+  documento:
+    agente: revisor_documentos
+    despues:
+      - validar_datos: { agente: validador_datos }
+  foto_de_grupo:
+    agente: ojos_de_grupo
+    instruccion: ejemplo_observar_foto
+  texto_de_grupo:
+    agente: filtro_descripciones
+
+agentes:
+  datos:
+    modelo: datos_ejemplo
+    prompt: [ejemplo_base, ejemplo_datos]
+    herramientas:
+      disponibles: [listar_sitios, consultar_mediciones]
+    max_vueltas: 4
+  proyecto:
+    modelo: env_texto
+    prompt: [ejemplo_base, ejemplo_proyecto]
+    herramientas:
+      disponibles: [buscar_documentos]
+    max_vueltas: 3
+  revisor_descripcion:  { modelo: env_texto, prompt: [revisar_descripcion] }
+  revisor_documentos:   { modelo: env_texto, prompt: [ejemplo_revisar_documento], max_caracteres: 500 }
+  validador_datos:      { modelo: env_texto, prompt: [validar_datos], max_lineas: 15 }
+  filtro_descripciones: { modelo: env_texto, prompt: [ejemplo_filtrar_descripcion], max_caracteres: 800 }
+  imagenes:
+    modelo: env_imagenes
+    instrucciones: [ejemplo_revisar_imagen]
+  ojos_de_grupo:
+    modelo: vision_grupos
+    instrucciones: [ejemplo_observar_foto]
