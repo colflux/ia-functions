@@ -51,9 +51,13 @@ _OTRO_NUMERO = re.compile(
     r"|horas|minutos|cm|m|metros|centimetros|grados)\b")
 # «Reporte» también es un sustantivo, y «repórteme», pedir datos: ahí el valor debe traer su unidad.
 _REPORTE = re.compile(r"\breport")
+_ORDEN = re.compile(
+    rf"\W*(?:(?:{_CORTESIA}|si|dale|bueno)\W+)*(?:(?:quiero|puedes|podrias)\s+)?(?:registr|anot|apunt|report)"
+    r"(?:[ae]l[oa]s?|arl[oa]s?|[ae]\s+(?:eso|esto|(?:la|esa|esta)\s+medicion))"
+    r"(?:\W+(?:asi|ya|por favor|porfa|gracias|ahi|aqui|tambien|en (?:la plataforma|colflux|el sistema)))*\W*")
 
 
-def _plano(texto: str) -> str:
+def plano(texto: str) -> str:
     """Minúsculas, sin tildes y con los símbolos en letras: «µmol/m²» → «umol/m2», «CO₂» → «co2»."""
     texto = texto.lower().replace("\u00b5", "u").replace("\u03bc", "u")  # los dos signos de micro
     texto = texto.replace("\u2265", ">").replace("\u2264", "<")          # «≥» y «≤» no son ascii
@@ -63,13 +67,26 @@ def _plano(texto: str) -> str:
 def es_dictado_evidente(texto: str) -> bool:
     if len(texto) > MAX_CARACTERES or _INTERROGATIVA.search(unicodedata.normalize("NFC", texto).lower()):
         return False
-    plano = _plano(texto)
-    if not _PIDE_ANOTAR.search(plano) or _OTRO_PEDIDO.search(plano) \
-            or _ALGO_MAS.search(_ANOTA_QUE.sub(r"\1", plano)):
+    llano = plano(texto)
+    if not _PIDE_ANOTAR.search(llano) or _OTRO_PEDIDO.search(llano) \
+            or _ALGO_MAS.search(_ANOTA_QUE.sub(r"\1", llano)):
         return False
-    if not (_GAS.search(plano) or _UNIDAD.search(plano)):
+    if not (_GAS.search(llano) or _UNIDAD.search(llano)):
         return False
-    resto = _OTRO_NUMERO.sub(" ", _GAS.sub(" ", plano))
-    if _REPORTE.search(plano):
+    resto = _OTRO_NUMERO.sub(" ", _GAS.sub(" ", llano))
+    if _REPORTE.search(llano):
         return bool(_VALOR_CON_UNIDAD.search(resto))
     return bool(re.search(r"\d", _UNIDAD.sub(" ", resto)))
+
+
+def es_orden_de_registrar(texto: str) -> bool:
+    """El mensaje es solo el pedido de registrar lo que ya se dijo: «regístralo», «anota esa medición»."""
+    return bool(_ORDEN.fullmatch(plano(texto)))
+
+
+def inicia_registro(texto: str) -> bool:
+    """La persona quiere registrar una medición, aunque todavía no diga los datos."""
+    if es_dictado_evidente(texto) or es_orden_de_registrar(texto):
+        return True
+    llano = plano(texto)
+    return bool(_PIDE_ANOTAR.search(llano)) and not _ALGO_MAS.search(_ANOTA_QUE.sub(r"\1", llano))

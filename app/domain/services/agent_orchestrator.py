@@ -15,7 +15,7 @@ cada pregunta vive en su Turno, nunca en self."""
 
 import logging
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from typing import Any
 
@@ -27,6 +27,7 @@ from app.domain.models import Message, ModelReply, PendingConfirmation, ToolCall
 from app.domain.ports.clasificador_intencion import ClasificadorIntencion
 from app.domain.ports.conversation_repository import ConversationRepository
 from app.domain.ports.llm_provider import LLMProvider
+from app.domain.ports.user_directory import UserDirectory
 from app.domain.services.consumo import es_anonimo
 from app.domain.services.contexto import autorizacion_actual
 from app.domain.services.piezas import Servicios, construir
@@ -36,7 +37,7 @@ from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
 from app.domain.services.piezas.oferta_excel import AVISO_EXCEL, acepta_excel
 from app.domain.services.piezas.seleccion_herramientas import SeleccionHerramientas, agregar
 from app.domain.services.piezas.turno import (
-    Ajuste, ElegirRuta, PasoPrevio, Rastro, Responder, Turno, clave_consulta,
+    Ajuste, ElegirRuta, PasoPrevio, Rastro, Responder, Turno, canal_de, clave_consulta,
 )
 from app.domain.services.piezas.varios_agentes import (
     INDICACIONES_UNION, a_la_vez, con_aviso, indicaciones_agente, juntar, mensaje_union, repartir, texto_final,
@@ -91,10 +92,12 @@ class AgentOrchestrator:
         definicion: Arquitectura | None = None,
         modelos: Mapping[str, LLMProvider] | None = None,
         clasificador: ClasificadorIntencion | None = None,
+        usuarios: UserDirectory | None = None,
     ) -> None:
         """`definicion` None = el bot de hoy. `modelos` lleva el proveedor de cada agente que no
         usa `llm`. `system_prompt` None = el de la definición; la evaluación inyecta otro por corrida.
-        `clasificador` solo hace falta si la definición trae pasos que clasifican."""
+        `clasificador` solo hace falta si la definición trae pasos que clasifican, y `usuarios`, si trae
+        «excel_con_sesion»."""
         definicion = definicion or arquitectura_por_defecto(SYSTEM_PROMPT)
         entrada = definicion.entradas["texto"]
         self._nombre = definicion.nombre
@@ -114,7 +117,7 @@ class AgentOrchestrator:
         self._tools = tools
         self._conversations = conversations
         self._descargas = descargas
-        servicios = Servicios(tools, reglas, clasificador)
+        servicios = Servicios(tools, reglas, clasificador, usuarios)
         self._pasos = construir(entrada.pasos, servicios)
         self._salida = construir(entrada.salida, servicios)
         self._agentes = {nombre: _AgenteListo(agente, SeleccionHerramientas(agente.herramientas, router),
@@ -144,7 +147,8 @@ class AgentOrchestrator:
         history = self._conversations.recent_messages(external_user_id, HISTORY_TURNS, HISTORY_MINUTES)
         acepta = acepta_excel(text, history)
         pregunta = text + (AVISO_EXCEL if acepta else "")
-        turno = Turno(text, con_sesion=bool(autorizacion_actual.get()), acepta_excel=acepta, historial=history,
+        turno = Turno(text, con_sesion=bool(autorizacion_actual.get()), canal=canal_de(external_user_id),
+                      acepta_excel=acepta, historial=history,
                       sin_conversacion_propia=es_anonimo(external_user_id), texto_fuera=self._texto_fuera,
                       mensajes=[*_acotar_historial(history, HISTORY_MAX_CHARS), Message(role="user", text=pregunta)])
 
@@ -275,7 +279,7 @@ class AgentOrchestrator:
                 return None
             pieza.preparar(turno)
         # Lo que consultó una pieza ya aparece en la conversación: se declara también.
-        visibles = agregar(visibles, turno.disponibles, turno.herramientas_usadas)
+        visibles = agregar(visibles, turno.disponibles, [*turno.herramientas_usadas, *turno.declarar])
         return self._conversar(turno, agente.definicion, visibles, prompt)
 
     def _entregar(self, turno: Turno, answer: str, external_user_id: str) -> dict:
@@ -342,7 +346,15 @@ class AgentOrchestrator:
             logger.info("HERRAMIENTA %s | repetida: no se ejecuta otra vez", call.name)
             turno.agregar_resultado(call, {"nota": NOTA_REPETIDA})
             return
+        pedida, avisos = call, []
+        for ajuste in turno.ajustes:
+            argumentos, aviso = ajuste.revisar_argumentos(turno, call.name, call.arguments)
+            if aviso:
+                call = replace(call, arguments=argumentos)
+                avisos.append(aviso)
         result = self._ejecutar(turno, call)
+        if avisos and "error" not in result:
+            result["avisos"] = avisos
         encadenada = result.pop("consultar_tambien", None)
         if encadenada:
             encadenadas.append(encadenada)
@@ -363,7 +375,7 @@ class AgentOrchestrator:
             result["excel"] = (f"Incluido en el Excel: hoja «{exportar.get('titulo')}» con "
                                f"{len(exportar.get('filas') or [])} filas. El botón de descarga aparece "
                                "debajo de tu respuesta; no pegues las filas en el texto.")
-        turno.agregar_resultado(call, result)
+        turno.agregar_resultado(pedida, result)  # con lo que pidió el modelo: así se reconoce si lo repite
 
     def _ejecutar(self, turno: Turno, call: ToolCall) -> dict[str, Any]:
         """Un agente solo ejecuta lo que tiene disponible, pida lo que pida el modelo. Un

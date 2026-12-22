@@ -39,6 +39,10 @@ TEMAS = ("datos", "documentos", "campo", "carga")  # los del puerto; cada uno es
 RUTA_POR_DEFECTO = "por_defecto"
 RUTA_FUERA, RUTA_MIXTA, RUTA_CARGA = "fuera", "mixta", "carga"
 
+# ── Canales ────────────────────────────────────────────────────────────────
+# Los que se reconocen por cómo empieza el identificador que envían a /chat: «telegram-…». Lo demás es la web.
+CANALES = ("telegram",)
+
 # ── Usos: dónde trabaja un agente y qué exige ese lugar ────────────────────
 CHAT = "chat"        # conversa: prompt, herramientas, pasos previos y vueltas
 TEXTO = "texto"      # una sola llamada con texto
@@ -84,6 +88,7 @@ class Parametro:
     minimo: float | None = None
     maximo: float | None = None
     opciones: tuple[str, ...] = ()
+    vacia: bool = False  # una lista donde «ninguno» es un valor: se escribe, pero puede ser []
 
 
 LIMITES = {
@@ -111,10 +116,13 @@ class DefPieza:
     rutas: tuple[str, ...] = ()     # las que puede elegir: la entrada debe tenerlas todas
     clasifica: bool = False         # usa el clasificador de la arquitectura
     antes_de: str | None = None     # si el agente tiene las dos, esta va primero en la lista
+    en_vez_de: str | None = None    # hace lo mismo con otra regla: va una o la otra
 
 
 PIEZAS = {
     "respuestas_fijas": DefPieza("texto", "pasos", {}),
+    # Sin sesión, a un dictado le contesta que hace falta iniciarla. Va antes de clasificar.
+    "dictado_con_sesion": DefPieza("texto", "pasos", {}),
     # Rechaza si «es del tema» queda por debajo de su umbral; un tema es «sí» desde el suyo.
     "filtro_tema": DefPieza("texto", "pasos", {"umbral": Parametro(DECIMAL, 0, 0.5)},
                             rutas=(RUTA_FUERA,), clasifica=True),
@@ -123,6 +131,8 @@ PIEZAS = {
     "diccionario_previo": DefPieza("texto", "antes", _PARECIDO, "buscar_diccionario"),
     "documentos_previos": DefPieza("texto", "antes", {"parecido_minimo": Parametro(DECIMAL, 0, 1),
                                                      "max_fragmentos": Parametro(ENTERO, 1, 10)}, "buscar_documentos"),
+    "seguimiento_de_registro": DefPieza("texto", "antes", {}, HERRAMIENTA_DE_CARGA),
+    "unidad_completa": DefPieza("texto", "ajustes", {}, HERRAMIENTA_DE_CARGA),
     # Cuenta sobre el resultado completo: por eso va antes del recorte. `proyectos` son los nombres
     # que no son sitios.
     "avisos_de_lugar": DefPieza("texto", "ajustes", {"proyectos": Parametro(LISTA)},
@@ -133,7 +143,12 @@ PIEZAS = {
     "texto_plano": DefPieza("texto", "salida", {}),
     "sin_tablas_ni_citas": DefPieza("texto", "salida", {}),
     "frase_diccionario": DefPieza("texto", "salida", {}),
+    "confirmo_con_propuesta": DefPieza("texto", "salida", {}),
     "oferta_excel": DefPieza("texto", "salida", {}),
+    # La misma oferta, solo con sesión. `canales_sin_sesion`: dónde se entrega sin ella; [] es en ninguno.
+    "excel_con_sesion": DefPieza("texto", "salida",
+                                 {"canales_sin_sesion": Parametro(LISTA, opciones=CANALES, vacia=True)},
+                                 en_vez_de="oferta_excel"),
     "relacionar_diccionario": DefPieza("imagen", "despues", _PARECIDO),
     "relacionar_mediciones": DefPieza("imagen", "despues",
                                       {"gases": Parametro(LISTA, opciones=("CO2", "CH4", "N2O"))}),

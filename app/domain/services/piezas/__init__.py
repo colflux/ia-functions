@@ -11,12 +11,17 @@ from typing import Any
 
 from app.domain.arquitectura.definicion import Pieza
 from app.domain.ports.clasificador_intencion import ClasificadorIntencion
+from app.domain.ports.user_directory import UserDirectory
 from app.domain.services.piezas.avisos_de_lugar import AvisosDeLugar
 from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
 from app.domain.services.piezas.documentos_previos import DocumentosPrevios
+from app.domain.services.piezas.excel_con_sesion import ExcelConSesion
 from app.domain.services.piezas.frase_diccionario import FraseDiccionario
 from app.domain.services.piezas.intencion import ClasificarIntencion, FiltroTema
 from app.domain.services.piezas.oferta_excel import OfertaExcel
+from app.domain.services.piezas.registro import (
+    ConfirmoConPropuesta, DictadoConSesion, SeguimientoDeRegistro, UnidadCompleta,
+)
 from app.domain.services.piezas.respuestas_fijas import RespuestasFijas
 from app.domain.services.piezas.resultados_compactos import ResultadosCompactos
 from app.domain.services.piezas.sin_tablas_ni_citas import SinTablasNiCitas
@@ -30,20 +35,26 @@ class Servicios:
     tools: ToolRegistry
     reglas: Any = None
     clasificador: ClasificadorIntencion | None = None
+    usuarios: UserDirectory | None = None
 
 
 CONSTRUCTORES: dict[str, Callable[..., Any]] = {
     "respuestas_fijas": lambda servicios: RespuestasFijas(),
+    "dictado_con_sesion": lambda servicios: DictadoConSesion(),
     "filtro_tema": lambda servicios, umbral: FiltroTema(servicios.clasificador, umbral),
     "clasificar_intencion": lambda servicios, umbral: ClasificarIntencion(servicios.clasificador, umbral),
     "diccionario_previo": lambda servicios, **parametros: DiccionarioPrevio(servicios.tools, **parametros),
     "documentos_previos": lambda servicios, **parametros: DocumentosPrevios(servicios.tools, **parametros),
+    "seguimiento_de_registro": lambda servicios: SeguimientoDeRegistro(),
+    "unidad_completa": lambda servicios: UnidadCompleta(),
     "avisos_de_lugar": lambda servicios, **parametros: AvisosDeLugar(**parametros),
     "resultados_compactos": lambda servicios, **parametros: ResultadosCompactos(**parametros),
     "texto_plano": lambda servicios: TextoPlano(),
     "sin_tablas_ni_citas": lambda servicios: SinTablasNiCitas(),
     "frase_diccionario": lambda servicios: FraseDiccionario(servicios.reglas),
+    "confirmo_con_propuesta": lambda servicios: ConfirmoConPropuesta(),
     "oferta_excel": lambda servicios: OfertaExcel(),
+    "excel_con_sesion": lambda servicios, **parametros: ExcelConSesion(servicios.usuarios, **parametros),
 }
 
 

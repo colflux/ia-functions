@@ -30,6 +30,8 @@ _CLAVES_AGENTE = {
 }
 _CLAVES_VARIOS = ("agentes", "union", *cat.TOPES_VARIOS, "diccionario")
 _LISTAS_PRIMERA_VUELTA = ("siempre", "con_sesion", "si_pide_excel")
+# Los pasos que contestan sin gastar, y qué contestan.
+_SIN_CLASIFICAR = {"respuestas_fijas": "un saludo", "dictado_con_sesion": "un dictado sin sesión"}
 _QUE_ES = {cat.CHAT: "el chat", cat.TEXTO: "texto", cat.IMAGEN: "imágenes"}
 
 
@@ -175,8 +177,8 @@ class _Validador:
         return PerfilClasificador(proveedor, modelo)
 
     def _pasos(self, pasos: tuple[Pieza, ...], rutas: Any, lugar: str) -> None:
-        """Lo que piden los pasos que clasifican: tener sus rutas, ir después de las respuestas
-        fijas (un saludo no se clasifica) y que rechazar exija más seguridad que elegir un tema."""
+        """Lo que piden los pasos que clasifican: tener sus rutas, ir después de los que
+        contestan sin gastar y que rechazar exija más seguridad que elegir un tema."""
         rutas = rutas if isinstance(rutas, Mapping) else {}
         umbrales = {}
         for i, pieza in enumerate(pasos):
@@ -188,8 +190,8 @@ class _Validador:
                 continue
             self._clasifican.append(pieza.nombre)
             umbrales[pieza.nombre] = pieza.parametros.get("umbral")
-            if any(p.nombre == "respuestas_fijas" for p in pasos[i + 1:]):
-                self.error(f"{lugar}.pasos", f"«respuestas_fijas» va antes de «{pieza.nombre}»: un saludo no se "
+            for tarde in (p.nombre for p in pasos[i + 1:] if p.nombre in _SIN_CLASIFICAR):
+                self.error(f"{lugar}.pasos", f"«{tarde}» va antes de «{pieza.nombre}»: {_SIN_CLASIFICAR[tarde]} no se "
                                              "clasifica")
         filtro, intencion = umbrales.get("filtro_tema"), umbrales.get("clasificar_intencion")
         if filtro and intencion and filtro > round(1 - intencion, 9):
@@ -367,6 +369,10 @@ class _Validador:
             if tarde := next((p.nombre for p in piezas if p.nombre == definida.antes_de), None):
                 self.error(lugar, f"la pieza «{nombre}» va antes de «{tarde}»")
                 continue
+            if otra := next((p.nombre for p in piezas if p.nombre == definida.en_vez_de
+                             or cat.PIEZAS[p.nombre].en_vez_de == nombre), None):
+                self.error(lugar, f"lleva «{otra}» o «{nombre}», no las dos: hacen lo mismo con otra regla")
+                continue
             valores = self._parametros(nombre, definida, parametros, f"{lugar}.{nombre}")
             piezas.append(Pieza(nombre, MappingProxyType(valores)))
         return tuple(piezas)
@@ -390,7 +396,8 @@ class _Validador:
             if parametro.tipo in (cat.ENTERO, cat.DECIMAL):
                 valores[nombre] = self._numero(crudos, nombre, lugar, parametro)
             elif parametro.tipo == cat.LISTA:
-                valores[nombre] = self._textos(crudos, nombre, lugar, que="valor", opciones=parametro.opciones or None)
+                valores[nombre] = self._textos(crudos, nombre, lugar, vacia=parametro.vacia,
+                                               opciones=parametro.opciones or None)
             elif parametro.tipo == cat.INSTRUCCION:
                 valores[nombre] = self._texto(crudos, nombre, lugar)
         return valores
@@ -435,21 +442,26 @@ class _Validador:
             if "herramientas" in crudo:
                 herramientas = self._herramientas(crudo["herramientas"], f"{lugar}.herramientas")
             antes = self._piezas(crudo, "antes", lugar, "texto")
-            for pieza in antes:
-                necesaria = cat.PIEZAS[pieza.nombre].herramienta
-                tiene = herramientas and (herramientas.disponibles is None or necesaria in herramientas.disponibles)
-                if necesaria and not tiene:
-                    self.error(f"{lugar}.antes", f"la pieza «{pieza.nombre}» necesita la herramienta "
-                                                 f"«{necesaria}», y el agente no la tiene en herramientas.disponibles")
+            self._con_su_herramienta(antes, herramientas, f"{lugar}.antes")
             ajustes = self._piezas(crudo, "ajustes", lugar, "texto")
             if ajustes and "herramientas" not in crudo:
-                self.error(f"{lugar}.ajustes", "cambian lo que devuelven las herramientas, y el agente no tiene "
-                                               "ninguna")
+                self.error(f"{lugar}.ajustes", "cambian lo que reciben o devuelven las herramientas, y el agente no "
+                                               "tiene ninguna")
+            else:
+                self._con_su_herramienta(ajustes, herramientas, f"{lugar}.ajustes")
             opciones = self._opciones(crudo, lugar)
         topes = {limite: self._numero(crudo, limite, lugar, cat.LIMITES[limite]) for limite in limites
                  if limite in crudo}
         return Agente(nombre, modelo, fragmentos, prompt, MappingProxyType(instrucciones), herramientas, antes, ajustes,
                       **topes, **opciones)
+
+    def _con_su_herramienta(self, piezas: Iterable[Pieza], herramientas: Herramientas | None, lugar: str) -> None:
+        for pieza in piezas:
+            necesaria = cat.PIEZAS[pieza.nombre].herramienta
+            tiene = herramientas and (herramientas.disponibles is None or necesaria in herramientas.disponibles)
+            if necesaria and not tiene:
+                self.error(lugar, f"la pieza «{pieza.nombre}» necesita la herramienta «{necesaria}», y el agente no la "
+                                  "tiene en herramientas.disponibles")
 
     def _opciones(self, crudo: Mapping, lugar: str) -> dict[str, bool]:
         opciones = {opcion: self._si_o_no(crudo, opcion, lugar) for opcion in cat.OPCIONES if opcion in crudo}

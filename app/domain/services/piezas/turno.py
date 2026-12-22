@@ -8,6 +8,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.domain.arquitectura.catalogo import CANALES
 from app.domain.models import Message, PendingConfirmation, ToolCall, ToolSpec
 from app.domain.ports.clasificador_intencion import Clasificacion
 
@@ -20,20 +21,34 @@ def clave_consulta(nombre: str, argumentos: dict[str, Any]) -> tuple[str, str]:
     return nombre, json.dumps(argumentos, sort_keys=True, default=str)
 
 
+def canal_de(external_user_id: str | None) -> str | None:
+    """El canal por el que escribe la persona, según el identificador que ese canal envía a /chat
+    («telegram-…»); None: la web."""
+    return next((canal for canal in CANALES if (external_user_id or "").startswith(f"{canal}-")), None)
+
+
 class Ajuste:
-    """Pieza de `ajustes` de un agente: cambia lo que el modelo recibe de una herramienta."""
+    """Pieza de `ajustes` de un agente: cambia lo que una herramienta recibe del modelo, o lo que el
+    modelo recibe de ella."""
+
+    def revisar_argumentos(self, turno: "Turno", herramienta: str,
+                           argumentos: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+        """Los argumentos con los que se ejecuta y, si los cambió, un aviso para el modelo. Los que
+        recibe no se modifican."""
+        return argumentos, None
 
     def ajustar(self, herramienta: str, resultado: dict[str, Any],
                 argumentos: dict[str, Any] | None = None) -> dict[str, Any]:
         """El resultado para el modelo, sabiendo con qué argumentos se consultó. El que recibe no se
         modifica: devuelve otro, o el mismo."""
-        raise NotImplementedError
+        return resultado
 
 
 @dataclass
 class Turno:
     texto: str
     con_sesion: bool = False
+    canal: str | None = None    # ver canal_de; None: la web
     acepta_excel: bool = False  # dijo que sí a la oferta de Excel de la respuesta anterior
     ruta: str | None = None     # la que eligió un paso; None: por_defecto
     historial: list[Message] = field(default_factory=list)  # lo conversado antes, sin recortar
@@ -44,12 +59,14 @@ class Turno:
     disponibles: list[ToolSpec] = field(default_factory=list)  # las del agente que responde
     ajustes: tuple[Ajuste, ...] = ()                           # los del agente que responde
     mensajes: list[Message] = field(default_factory=list)      # la conversación que ve el modelo
+    declarar: list[str] = field(default_factory=list)  # las que una pieza pide desde la primera vuelta
     herramientas_usadas: list[str] = field(default_factory=list)
     fuentes: list[dict] = field(default_factory=list)
     hojas_excel: list[dict] = field(default_factory=list)
     propuesta: PendingConfirmation | None = None
     hubo_datos: bool = False                # lo anota oferta_excel
-    frase_diccionario: str | None = None    # la anota frase_diccionario
+    sin_excel: str | None = None            # lo anota excel_con_sesion: por qué no se prepara
+    frase_diccionario: str | None = None   # la anota frase_diccionario
     busqueda_diccionario: dict[str, Any] | None = None  # la previa, sin filtrar; None: no se ha hecho
     hay_terminos: bool = False  # esa búsqueda encontró en la pregunta alguna expresión del diccionario
     detenido: bool = False  # se le acabó el tiempo: nadie espera ya lo que encuentre

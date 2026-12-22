@@ -159,8 +159,8 @@ def turno_de_agente(turno: Turno, terminos: list[dict]) -> Turno:
     hay proveedores que rechazan una llamada a una herramienta que no se les declaró."""
     *previos, pregunta = turno.mensajes
     texto = _json({"pregunta": pregunta.text, "diccionario": terminos}) if terminos else pregunta.text
-    return Turno(turno.texto, con_sesion=turno.con_sesion, acepta_excel=turno.acepta_excel, historial=turno.historial,
-                 temas=turno.temas, mensajes=[*previos, Message(role="user", text=texto)],
+    return Turno(turno.texto, con_sesion=turno.con_sesion, canal=turno.canal, acepta_excel=turno.acepta_excel,
+                 historial=turno.historial, temas=turno.temas, mensajes=[*previos, Message(role="user", text=texto)],
                  busqueda_diccionario=turno.busqueda_diccionario, hay_terminos=turno.hay_terminos)
 
 
@@ -208,7 +208,7 @@ def con_aviso(respuesta: str, faltaron: Iterable[str]) -> str:
 def juntar(turno: Turno, entregaron: Iterable[Turno], fuentes_diccionario: list[dict], hay_terminos: bool) -> Turno:
     """El Turno de la respuesta unida, con lo de cada agente que entregó. Lo que alcanzó a consultar uno
     que falló no se cuenta: la respuesta no salió de ahí. Las fuentes repetidas las quita el motor."""
-    unido = Turno(turno.texto, con_sesion=turno.con_sesion, acepta_excel=turno.acepta_excel,
+    unido = Turno(turno.texto, con_sesion=turno.con_sesion, canal=turno.canal, acepta_excel=turno.acepta_excel,
                   historial=turno.historial, temas=turno.temas, fuentes=list(fuentes_diccionario))
     usadas = [HERRAMIENTA_DICCIONARIO] if hay_terminos else []
     for suyo in entregaron:
@@ -218,6 +218,7 @@ def juntar(turno: Turno, entregaron: Iterable[Turno], fuentes_diccionario: list[
             if hoja not in unido.hojas_excel:
                 unido.hojas_excel.append(hoja)
         unido.hubo_datos = unido.hubo_datos or suyo.hubo_datos
+        unido.sin_excel = unido.sin_excel or suyo.sin_excel
         unido.frase_diccionario = unido.frase_diccionario or suyo.frase_diccionario
     unido.herramientas_usadas = list(dict.fromkeys(usadas))
     return unido

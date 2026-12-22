@@ -4,6 +4,7 @@ import unicodedata
 from typing import Any
 
 from app.domain.arquitectura.catalogo import HERRAMIENTAS_EXPORTABLES
+from app.domain.services.piezas.frases import quitar_frases
 from app.domain.services.piezas.turno import PasoSalida, Turno
 
 OFERTA_EXCEL = "¿Quieres descargar estos datos en Excel o agregar otros (otro gas, otras fechas u otros sitios)?"
@@ -34,12 +35,7 @@ def _sin_ofertas_excel(texto: str) -> str:
     """Quita las frases que mencionan Excel (el modelo lo ofrecía donde no había datos)."""
     if "excel" not in texto.lower():
         return texto
-    lineas = []
-    for linea in texto.splitlines():  # línea por línea, para conservar los párrafos
-        frases = re.split(r"(?<=[.?!])\s+", linea)
-        lineas.append(" ".join(f for f in frases if "excel" not in f.lower()))
-    limpio = re.sub(r"\n{3,}", "\n\n", "\n".join(lineas)).strip()
-    return limpio or texto
+    return quitar_frases(texto, lambda frase: "excel" in frase.lower()) or texto
 
 
 class OfertaExcel(PasoSalida):

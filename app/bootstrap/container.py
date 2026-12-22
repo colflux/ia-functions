@@ -402,7 +402,8 @@ def armar_orquestador(tools: ToolRegistry | None = None, system_prompt: str | No
                              ReglasDiccionario(PgVectorStore()),
                              get_descargas(), system_prompt=system_prompt,
                              definicion=definicion, modelos=modelos,
-                             clasificador=clasificador_de(definicion))
+                             clasificador=clasificador_de(definicion),
+                             usuarios=BackendUserDirectory(settings.backend_api_base_url))
 
 
 @lru_cache

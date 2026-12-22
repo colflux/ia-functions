@@ -578,6 +578,30 @@ CASOS = {
     "opción: cierre con una sola vuelta": (
         lambda d: d["agentes"]["general"].update(cierre_obligado=True, max_vueltas=1),
         ["agentes.general.cierre_obligado", "max_vueltas: 1", "al menos 2"]),
+    # La sesión para registrar y para el Excel
+    "sesión: Excel sin decir los canales": (
+        _poner(*TEXTO, "salida", ["excel_con_sesion"]),
+        ["entradas.texto.salida.excel_con_sesion", "falta el parámetro «canales_sin_sesion»"]),
+    "sesión: canal desconocido": (
+        _poner(*TEXTO, "salida", [{"excel_con_sesion": {"canales_sin_sesion": ["whatsapp"]}}]),
+        ["entradas.texto.salida.excel_con_sesion.canales_sin_sesion", "desconocido", "whatsapp", "telegram"]),
+    "sesión: las dos ofertas de Excel": (
+        _poner(*TEXTO, "salida", ["oferta_excel", {"excel_con_sesion": {"canales_sin_sesion": []}}]),
+        ["entradas.texto.salida", "«oferta_excel» o «excel_con_sesion»", "no las dos"]),
+    "sesión: las dos ofertas al revés": (
+        _poner(*TEXTO, "salida", [{"excel_con_sesion": {"canales_sin_sesion": []}}, "oferta_excel"]),
+        ["entradas.texto.salida", "«excel_con_sesion» o «oferta_excel»", "no las dos"]),
+    "sesión: dictado después de clasificar": (
+        _clasifica(pasos=["respuestas_fijas", {"filtro_tema": {"umbral": 0.2}}, "dictado_con_sesion"]),
+        ["entradas.texto.pasos", "«dictado_con_sesion» va antes de «filtro_tema»"]),
+    "sesión: unidad sin la herramienta de registro": (
+        lambda d: d["agentes"]["general"].update(
+            herramientas={"disponibles": ["buscar_diccionario"]}, ajustes=["unidad_completa"]),
+        ["agentes.general.ajustes", "unidad_completa", "registrar_medicion"]),
+    "sesión: seguimiento sin la herramienta de registro": (
+        lambda d: d["agentes"]["general"].update(
+            herramientas={"disponibles": ["buscar_diccionario"]}, antes=["seguimiento_de_registro"]),
+        ["agentes.general.antes", "seguimiento_de_registro", "registrar_medicion"]),
 }
 
 
@@ -602,7 +626,7 @@ def test_una_sola_falla_da_un_solo_error(carpeta, datos):
                  "saludos después de clasificar", "pasos sin clasificador", "clasificador que nadie usa",
                  "clasificador sin versión fija", "ajuste desconocido", "ajuste sin uno de sus topes",
                  "ajuste en un agente sin herramientas",
-                 *(c for c in CASOS if c.startswith(("a la vez: ", "opción: ")))):
+                 *(c for c in CASOS if c.startswith(("a la vez: ", "opción: ", "sesión: ")))):
         propios = copy.deepcopy(datos)
         CASOS[caso][0](propios)
         assert len(errores_de(carpeta, propios).splitlines()) == 2, caso
@@ -623,6 +647,14 @@ def test_ajustes_bien_escritos(carpeta, datos):
     (carpeta / "actual.yaml").write_text(yaml.safe_dump(datos), encoding="utf-8")
     (ajuste,) = cargar_arquitectura("actual", carpeta).agentes["general"].ajustes
     assert (ajuste.nombre, ajuste.parametros) == ("resultados_compactos", {"max_sitios": 8, "max_filas": 5})
+
+
+@pytest.mark.parametrize("canales", [["telegram"], []])
+def test_los_canales_del_excel_se_escriben_aunque_sean_ninguno(carpeta, datos, canales):
+    datos["entradas"]["texto"]["salida"] = ["texto_plano", {"excel_con_sesion": {"canales_sin_sesion": canales}}]
+    (carpeta / "actual.yaml").write_text(yaml.safe_dump(datos), encoding="utf-8")
+    pieza = cargar_arquitectura("actual", carpeta).entradas["texto"].salida[-1]
+    assert (pieza.nombre, pieza.parametros) == ("excel_con_sesion", {"canales_sin_sesion": tuple(canales)})
 
 
 def test_opciones_apagadas_si_no_se_escriben(carpeta, datos):
