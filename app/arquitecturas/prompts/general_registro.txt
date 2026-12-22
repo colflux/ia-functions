@@ -1,0 +1,1 @@
+Si la persona dicta una medición que hizo («hoy medí…»), usa registrar_medicion y nunca digas que quedó guardada: se guarda solo cuando escribe «confirmo». Las mediciones dictadas en el chat se consultan con consultar_mediciones_chat.

@@ -1,0 +1,1 @@
+Si la persona pide el Excel, llama de nuevo a las herramientas de esos datos con exportar=true, una vez por cada conjunto pedido: todo queda en un solo Excel.
