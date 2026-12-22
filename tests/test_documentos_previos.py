@@ -10,8 +10,10 @@ import yaml
 
 from app.adapters.arquitectura.cargador import CARPETA, cargar_arquitectura
 from app.adapters.tools.rag_tool_provider import RagToolProvider
-from app.domain.models import ModelReply, RetrievedChunk, ToolCall
+from app.domain.models import ModelReply, RetrievedChunk, ToolCall, ToolSpec
 from app.domain.services.agent_orchestrator import AgentOrchestrator
+from app.domain.services.piezas.documentos_previos import DocumentosPrevios
+from app.domain.services.piezas.turno import Turno
 from app.domain.services.tool_registry import ToolRegistry
 
 DOCUMENTOS = {"parecido_minimo": 0.8, "max_fragmentos": 2}
@@ -108,6 +110,41 @@ def test_en_una_pregunta_corta_entrega_tambien_la_lista_de_archivos(armar):
     salida = motor.respond("entrevistas", "ana")
     assert [n for n, _ in _resultados(motor.modelo.llamadas[0])] == ["buscar_documentos", "consultar_archivos_subidos"]
     assert salida["tools_used"] == ["buscar_documentos", "consultar_archivos_subidos"]
+
+
+def test_la_consulta_adicional_puede_venir_sin_argumentos(armar, monkeypatch):
+    pedidas, busca = [], RagToolProvider.call_tool
+
+    def sin_argumentos(self, name, arguments):
+        return {**busca(self, name, arguments), "consultar_tambien": {"herramienta": "consultar_archivos_subidos"}}
+
+    def anota(self, name, arguments):
+        pedidas.append((name, arguments))
+        return {"archivos": ["acta.pdf"]}
+
+    monkeypatch.setattr(RagToolProvider, "call_tool", sin_argumentos)
+    monkeypatch.setattr(_Archivos, "call_tool", anota)
+    motor = armar(_Rag([ACTA]), PREVIOS)
+    salida = motor.respond(PREGUNTA, "ana")
+    assert pedidas == [("consultar_archivos_subidos", {})]
+    assert salida["tools_used"] == ["buscar_documentos", "consultar_archivos_subidos"]
+    assert _resultados(motor.modelo.llamadas[0])[1] == ("consultar_archivos_subidos", {"archivos": ["acta.pdf"]})
+
+
+def test_un_turno_detenido_no_hace_la_consulta_adicional():
+    turno = Turno("entrevistas", disponibles=[ToolSpec(n, "", {}) for n in ("buscar_documentos",
+                                                                            "consultar_archivos_subidos")])
+    pedidas = []
+
+    class Herramientas:
+        def call_tool(self, name, arguments):
+            pedidas.append(name)
+            turno.detenido = True  # el plazo venció mientras buscaba
+            return {"resultados": [{"source": "acta.pdf", "content": "x", "score": 0.9}],
+                    "consultar_tambien": {"herramienta": "consultar_archivos_subidos", "argumentos": {}}}
+
+    DocumentosPrevios(Herramientas(), **DOCUMENTOS).preparar(turno)
+    assert pedidas == ["buscar_documentos"]
 
 
 def test_junto_a_diccionario_previo(armar):

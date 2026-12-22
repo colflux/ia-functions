@@ -550,8 +550,10 @@ CASOS = {
                                    ["rutas.mixta.agentes", "tema desconocido", "clima"]),
     "a la vez: sin tiempo": (_a_la_vez(_quitar(*MIXTA, "segundos_por_agente")),
                              ["entradas.texto.rutas.mixta", "falta la clave «segundos_por_agente»"]),
-    "a la vez: tiempo fuera de rango": (_a_la_vez(_poner(*MIXTA, "segundos_por_agente", 600)),
-                                        ["rutas.mixta.segundos_por_agente", "entre 5 y 60", "600"]),
+    "a la vez: más tiempo del que cabe": (_a_la_vez(_poner(*MIXTA, "segundos_por_agente", 41)),
+                                          ["rutas.mixta.segundos_por_agente", "entre 5 y 40", "41"]),
+    "a la vez: muy poco tiempo": (_a_la_vez(_poner(*MIXTA, "segundos_por_agente", 4)),
+                                  ["rutas.mixta.segundos_por_agente", "entre 5 y 40", "4"]),
     "a la vez: diccionario sin umbral": (_a_la_vez(_quitar(*MIXTA, "diccionario", "parecido_minimo")),
                                          ["rutas.mixta.diccionario", "falta el parámetro «parecido_minimo»"]),
     "a la vez: en otra ruta": (
@@ -618,6 +620,13 @@ def test_varios_agentes_a_la_vez_bien_escritos(carpeta, datos):
     assert dict(varios.diccionario) == {"parecido_minimo": 0.86, "max_terminos": 2}
     assert sorted(texto.rutas["mixta"].agentes) == ["campo", "datos", "documentos", "union"]
     assert sorted(texto.agentes) == ["campo", "datos", "documentos", "general", "union"]
+
+
+@pytest.mark.parametrize("segundos", [5, 40])
+def test_segundos_por_agente_admite_sus_extremos(carpeta, datos, segundos):
+    _a_la_vez(_poner(*MIXTA, "segundos_por_agente", segundos))(datos)
+    (carpeta / "actual.yaml").write_text(yaml.safe_dump(datos), encoding="utf-8")
+    assert cargar_arquitectura("actual", carpeta).entradas["texto"].rutas["mixta"].varios.segundos_por_agente == segundos
 
 
 def test_perfil_de_gemini_sin_respaldo_sirve_para_imagenes(carpeta, datos):

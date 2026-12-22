@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     # lo usan, y la versión de JEV va en su YAML. El juez de la evaluación lee la misma variable.
     typesafe_api_key: str = ""
 
-    embedding_model: str ="sentence-transformers/all-MiniLM-L6-v2"
+    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
 
     database_url: str = "postgresql://colflux:colflux@db:5432/colflux_ia"
 

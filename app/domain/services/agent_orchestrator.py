@@ -218,14 +218,16 @@ class AgentOrchestrator:
             logger.warning("ARQUITECTURA %s | la ruta %s no tiene agente para todos los temas", self._nombre,
                            ruta.nombre)
             return None
-        rastro.agentes += tuple(reparto)
-        self._registrar_ruta(ruta.nombre, ", ".join(reparto))
 
         turnos = {nombre: turno_de_agente(turno, terminos) for nombre in reparto}
         for suyo in turnos.values():
             suyo.sin_conversacion_propia = turno.sin_conversacion_propia
         textos = a_la_vez({nombre: partial(self._investigar, turnos[nombre], self._agentes[nombre], temas)
                            for nombre, temas in reparto.items()}, varios.segundos_por_agente)
+        if textos is None:  # no hubo cupo
+            return None
+        rastro.agentes += tuple(reparto)
+        self._registrar_ruta(ruta.nombre, ", ".join(reparto))
         fallaron = [nombre for nombre, texto in textos.items() if texto is None]
         for nombre in fallaron:
             turnos[nombre].detenido = True
@@ -236,10 +238,12 @@ class AgentOrchestrator:
         faltaron = [tema for nombre in fallaron for tema in reparto[nombre]]
         mensaje = mensaje_union(turno.texto, terminos, {reparto[n]: t for n, t in textos.items() if t is not None},
                                 faltaron)
+        unida = a_la_vez({varios.union: partial(self._unir, mensaje, varios.union)}, varios.segundos_por_agente)
+        if unida is None:
+            return None
         rastro.agentes += (varios.union,)
         self._registrar_ruta(ruta.nombre, varios.union)
-        respuesta = a_la_vez({varios.union: partial(self._unir, mensaje, varios.union)},
-                             varios.segundos_por_agente)[varios.union]
+        respuesta = unida[varios.union]
         if respuesta is None:
             rastro.fallaron += (varios.union,)
             return None
@@ -263,6 +267,8 @@ class AgentOrchestrator:
         turno.ajustes = agente.ajustes
         visibles = agente.seleccion.primera_vuelta(turno)
         for pieza in antes:
+            if turno.detenido:
+                return None
             pieza.preparar(turno)
         # Lo que consultó una pieza ya aparece en la conversación: se declara también.
         visibles = agregar(visibles, turno.disponibles, turno.herramientas_usadas)
@@ -302,11 +308,15 @@ class AgentOrchestrator:
             # probo y se descarto: con el historial lleno de llamadas el modelo
             # imitaba el protocolo en texto plano e inventaba resultados.
             reply = llm.converse(turno.mensajes, visibles if vuelta == 0 else turno.disponibles, prompt)
+            if turno.detenido:  # el plazo venció mientras respondía: lo que pidió ya no se ejecuta
+                return None
             if not reply.tool_calls:
                 break
             turno.mensajes.append(Message(role="assistant", text=reply.text, tool_calls=reply.tool_calls))
             encadenadas: list[dict] = []
             for call in reply.tool_calls:
+                if turno.detenido:
+                    return None
                 self._atender_llamada(turno, call, encadenadas)
             self._encadenar(turno, encadenadas)
         return reply
@@ -389,6 +399,8 @@ class AgentOrchestrator:
         disponibles = {t.name for t in turno.disponibles}
         hechas: set[tuple[str, str]] = set()
         for pedido in encadenadas:
+            if turno.detenido:
+                return
             nombre = pedido.get("herramienta")
             argumentos = pedido.get("argumentos") or {}
             clave = (nombre, json.dumps(argumentos, sort_keys=True))

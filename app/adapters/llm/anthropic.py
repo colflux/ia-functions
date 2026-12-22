@@ -5,9 +5,20 @@ import anthropic
 
 from app.adapters.llm.consumo import construir_consumo
 from app.adapters.llm.errores import ErrorProveedor, causa
+from app.adapters.llm.openai_compatible import TIEMPO_MAXIMO
 from app.config import settings
 from app.domain.models import Message, ModelReply, ToolCall, ToolSpec
-from app.domain.ports.llm_provider import LLMProvider
+from app.domain.ports.llm_provider import LLMProvider, ProveedorNoDisponible
+
+
+class AnthropicNoDisponible(ErrorProveedor, ProveedorNoDisponible):
+    """No contestó a tiempo, está caído o sin cuota: otro proveedor sí puede atender la llamada."""
+
+
+def _no_disponible(exc: anthropic.APIError) -> bool:
+    if isinstance(exc, anthropic.APIConnectionError):  # incluye el plazo vencido
+        return True
+    return isinstance(exc, anthropic.APIStatusError) and (exc.status_code == 429 or exc.status_code >= 500)
 
 
 def _to_anthropic_messages(messages: list[Message]) -> list[dict]:
@@ -46,7 +57,8 @@ def _to_anthropic_tools(tools: list[ToolSpec]) -> list[dict]:
 
 class AnthropicProvider(LLMProvider):
     def __init__(self, modelo: str | None = None) -> None:
-        self._client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
+        # Sin reintentos, como los demás: la librería repite también el plazo vencido, y serían tres.
+        self._client = anthropic.Anthropic(api_key=settings.anthropic_api_key, timeout=TIEMPO_MAXIMO, max_retries=0)
         self._model = modelo or settings.anthropic_model
 
     def converse(
@@ -69,7 +81,8 @@ class AnthropicProvider(LLMProvider):
                 **kwargs,
             )
         except anthropic.APIError as exc:
-            raise ErrorProveedor(f"anthropic: {causa(exc)}") from None
+            error = AnthropicNoDisponible if _no_disponible(exc) else ErrorProveedor
+            raise error(f"anthropic: {causa(exc)}") from None
 
         text = "".join(b.text for b in response.content if b.type == "text")
         tool_calls = [

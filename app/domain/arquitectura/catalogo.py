@@ -138,9 +138,14 @@ TEMAS_A_LA_VEZ = tuple(t for t in TEMAS if t != RUTA_CARGA)
 MIN_AGENTES_A_LA_VEZ = 2
 TOPES_VARIOS = {
     "max_agentes": Parametro(ENTERO, MIN_AGENTES_A_LA_VEZ, 3),
-    # Corre a la vez para todos y otra vez para la unión. Nginx corta la petición a los 120 s.
-    "segundos_por_agente": Parametro(ENTERO, 5, 60),
+    # Corre a la vez para todos y otra vez para la unión: hasta 80 s. Nginx corta la petición a los
+    # 120 s, y si no hubo respuesta todavía tiene que darla el general.
+    "segundos_por_agente": Parametro(ENTERO, 5, 40),
 }
+# Agentes trabajando a la vez en todo el servicio, contando la unión y los que siguen ocupados después
+# de vencido su plazo. Cada uno es un hilo y una llamada al modelo: caben cuatro preguntas mixtas de
+# tres agentes, y las que no caben las atiende el general.
+MAX_AGENTES_DEL_SERVICIO = 12
 DICCIONARIO_COMUN = _PARECIDO  # la búsqueda que hace el código antes de repartir
 
 

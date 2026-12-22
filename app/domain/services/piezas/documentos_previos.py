@@ -39,11 +39,12 @@ class DocumentosPrevios(PasoPrevio):
             # Lo que la búsqueda pide consultar además (la lista de archivos, ante «entrevistas»):
             # sin esto, el modelo ya no vuelve a buscar y responde solo con los fragmentos.
             tambien = resultado.get("consultar_tambien")
-            if tambien and tambien["herramienta"] in disponibles:
-                extra = self._tools.call_tool(tambien["herramienta"], tambien["argumentos"])
+            if tambien and not turno.detenido and tambien["herramienta"] in disponibles:
+                argumentos = tambien.get("argumentos") or {}
+                extra = self._tools.call_tool(tambien["herramienta"], argumentos)
                 if "error" not in extra:
                     fuentes = extra.pop("sources", None) or []
-                    self._anotar(turno, tambien["herramienta"], tambien["argumentos"], extra, fuentes)
+                    self._anotar(turno, tambien["herramienta"], argumentos, extra, fuentes)
         except Exception:  # sin documentos la pregunta se atiende igual
             logger.exception("DOCUMENTOS PREVIOS falló")
 
