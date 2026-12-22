@@ -112,6 +112,8 @@ PIEZAS = {
     "clasificar_intencion": DefPieza("texto", "pasos", {"umbral": Parametro(DECIMAL, 0.05, 0.95)},
                                      rutas=(*TEMAS, RUTA_MIXTA), clasifica=True),
     "diccionario_previo": DefPieza("texto", "antes", _PARECIDO, "buscar_diccionario"),
+    "documentos_previos": DefPieza("texto", "antes", {"parecido_minimo": Parametro(DECIMAL, 0, 1),
+                                                     "max_fragmentos": Parametro(ENTERO, 1, 10)}, "buscar_documentos"),
     "texto_plano": DefPieza("texto", "salida", {}),
     "sin_tablas_ni_citas": DefPieza("texto", "salida", {}),
     "frase_diccionario": DefPieza("texto", "salida", {}),

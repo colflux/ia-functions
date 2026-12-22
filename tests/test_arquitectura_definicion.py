@@ -404,6 +404,20 @@ CASOS = {
         ["primera_vuelta.siempre", "listar_sitios", "no está en las disponibles"]),
     "diccionario previo sin su herramienta": (_quitar(*GENERAL, "herramientas"),
                                               ["agentes.general.antes", "diccionario_previo", "buscar_diccionario"]),
+    "documentos previos sin su herramienta": (
+        lambda d: d["agentes"]["general"].update(
+            herramientas={"disponibles": ["buscar_diccionario"]},
+            antes=[{"documentos_previos": {"parecido_minimo": 0.8, "max_fragmentos": 3}}]),
+        ["agentes.general.antes", "documentos_previos", "buscar_documentos"]),
+    "documentos previos sin parecido_minimo": (
+        _poner(*GENERAL, "antes", [{"documentos_previos": {"max_fragmentos": 3}}]),
+        ["agentes.general.antes.documentos_previos", "parecido_minimo"]),
+    "documentos previos sin max_fragmentos": (
+        _poner(*GENERAL, "antes", [{"documentos_previos": {"parecido_minimo": 0.8}}]),
+        ["agentes.general.antes.documentos_previos", "max_fragmentos"]),
+    "documentos previos sin parámetros": (
+        _poner(*GENERAL, "antes", ["documentos_previos"]),
+        ["agentes.general.antes.documentos_previos", "parecido_minimo"]),
     "agente sin modelo": (_quitar(*GENERAL, "modelo"), ["agentes.general", "falta la clave «modelo»"]),
     "perfil inexistente": (_poner(*GENERAL, "modelo", "rapido"), ["agentes.general.modelo", "rapido", "no existe"]),
     "perfil con nombre reservado": (_poner("modelos", {"env_texto": {"proveedor": "groq", "modelo": "m"}}),
