@@ -1,5 +1,7 @@
 """Las cuatro arquitecturas con filtro de tema y agentes por intención, por /chat.
 
+Todas llevan además las mejoras de actual-mejorada, que se prueban en test_actual_mejorada.py.
+
 El container, el motor, el registro de mediciones, el Excel y las piezas son los de verdad. Los
 modelos, JEV, las demás herramientas y la base son dobles: sin red y sin gasto. Los umbrales no se
 prueban aquí: se midieron aparte (ver los comentarios de cada YAML)."""
@@ -20,7 +22,9 @@ from app.config import Settings, settings
 from app.domain.arquitectura.catalogo import HERRAMIENTAS
 from app.domain.models import Message, PendingConfirmation, ToolSpec
 from app.domain.ports.clasificador_intencion import TEMAS, Clasificacion
+from app.domain.services.piezas.excel_con_sesion import SIN_SESION
 from app.domain.services.piezas.oferta_excel import OFERTA_EXCEL
+from app.domain.services.piezas.registro import AVISO_SESION
 from app.domain.services.tool_registry import ToolRegistry
 from evaluacion.chequeos import detectar_negativa
 
@@ -38,7 +42,7 @@ SUYAS = {
     "general": set(HERRAMIENTAS),
 }
 SESION = "sesion-de-prueba"
-DICTADO = "hoy medí 3,2 umol de CO2 en el sitio 105"
+DICTADO = "hoy medí 3,2 umol/m2/s de CO2 en el sitio 105"
 NADA_PENDIENTE = "No hay ninguna propuesta pendiente de confirmar."
 NO_ES_DE_AQUI = "receta de ajiaco"
 
@@ -113,13 +117,16 @@ class Chat:
     def __init__(self, nombre):
         self.definicion = cargar_arquitectura(nombre)
         self.guiones, self.llamadas = {}, []
+        self.envios = []  # todo lo que recibió el modelo, sin borrarse entre preguntas
         self.clasificacion, self.clasificadas = jev(), []
         self.herramientas, self.conversaciones, self.base = Herramientas(), Conversaciones(), Base()
 
     # el modelo de texto: se sabe qué agente llama por el prompt que manda
-    def converse(self, mensajes, herramientas, prompt=None):
+    def converse(self, mensajes, herramientas, prompt=None, solo_texto=False):
         (agente,) = [n for n, a in self.definicion.agentes.items() if a.prompt and prompt.startswith(a.prompt)]
         self.llamadas.append((agente, {t.name for t in herramientas}, list(mensajes)))
+        self.envios.append({"agente": agente, "prompt": prompt, "herramientas": list(herramientas),
+                            "mensajes": list(mensajes), "solo_texto": solo_texto})
         assert self.guiones.get(agente), f"no se esperaba esta llamada a {agente}"
         return self.guiones[agente].pop(0)
 
@@ -150,8 +157,9 @@ def abrir(monkeypatch, tmp_path):
         monkeypatch.setattr(settings, "arquitectura", nombre)
         monkeypatch.setattr(settings, "typesafe_api_key", "llave-inventada")
         usuarios = MagicMock(**{"usuario_por_token.return_value": {"id": 7, "nivel": "reportador", "nombre": "Ana"}})
-        sitios = MagicMock(**{"sitios.return_value": [{"id": 105, "nombre": "Laguna Verde", "latitud": 4.9,
-                                                       "longitud": -73.8}]})
+        sitios = MagicMock(**{"sitios.return_value": [
+            {"id": 105, "nombre": "Laguna Verde", "latitud": 4.9, "longitud": -73.8},
+            {"id": 7, "nombre": "Lagunaseca", "latitud": 4.8, "longitud": -73.7}]})
         registro = ToolRegistry([chat.herramientas, mediciones_chat.MedicionesChatToolProvider(usuarios, sitios)])
         monkeypatch.setattr(mediciones_chat, "get_connection", lambda: chat.base)
         embeddings = MagicMock(**{"embed.side_effect": lambda textos, tipo: [[1.0, 0.0] for _ in textos]})
@@ -161,6 +169,9 @@ def abrir(monkeypatch, tmp_path):
             monkeypatch.setattr(c, funcion, lambda doble=doble: doble)
         monkeypatch.setattr(c, "get_clasificador", lambda perfil: clasificador or chat)
         monkeypatch.setattr(c, "PgVectorStore", MagicMock())
+        # El backend solo reconoce esta sesión.
+        monkeypatch.setattr(c, "BackendUserDirectory", lambda *a, **k: MagicMock(**{
+            "usuario_por_token.side_effect": lambda token: {"id": 7} if token == f"Token {SESION}" else None}))
         monkeypatch.setattr(routes, "get_asignador_conversaciones", lambda: MagicMock(**{"asignar.return_value": None}))
         car._limpiar_caches()
         return chat
@@ -186,14 +197,35 @@ def test_arranca_solo_con_cambiar_la_variable(abrir, nombre, caplog):
 
 
 @pytest.mark.parametrize("nombre", NUEVAS)
-def test_lo_que_no_es_el_chat_es_igual_a_actual(nombre):
-    """Archivos, imágenes y grupos, con sus agentes, prompts y límites; y el agente general."""
-    nueva, actual = cargar_arquitectura(nombre), cargar_arquitectura("actual")
-    for entrada in set(actual.entradas) - {"texto"}:
-        assert nueva.entradas[entrada] == actual.entradas[entrada], entrada
-    for agente, definido in actual.agentes.items():
+def test_el_general_y_lo_que_no_es_el_chat_son_los_de_actual_mejorada(nombre):
+    """Archivos, imágenes y grupos, con sus agentes, prompts y límites; el general y la salida del chat."""
+    nueva, mejorada = cargar_arquitectura(nombre), cargar_arquitectura("actual-mejorada")
+    for entrada in set(mejorada.entradas) - {"texto"}:
+        assert nueva.entradas[entrada] == mejorada.entradas[entrada], entrada
+    for agente, definido in mejorada.agentes.items():
         assert nueva.agentes[agente] == definido, agente
-    assert nueva.entradas["texto"].salida == actual.entradas["texto"].salida
+    assert nueva.entradas["texto"].salida == mejorada.entradas["texto"].salida
+
+
+COMPACTOS, AVISOS = "resultados_compactos", "avisos_de_lugar"
+AJUSTES = {"datos": [AVISOS, COMPACTOS], "documentos": [COMPACTOS], "campo": [COMPACTOS],
+           "carga": ["unidad_completa", COMPACTOS], "mixto": [AVISOS, COMPACTOS],
+           "general": ["unidad_completa", AVISOS, COMPACTOS]}
+
+
+@pytest.mark.parametrize("nombre", NUEVAS)
+def test_cada_agente_lleva_las_mejoras_que_le_sirven(nombre):
+    """avisos_de_lugar manda a consultar_datos_campo: no va en quien no la tiene."""
+    definidos = cargar_arquitectura(nombre).agentes
+    for agente in (a for a in definidos.values() if a.herramientas):
+        assert [p.nombre for p in agente.ajustes] == AJUSTES[agente.nombre], agente.nombre
+        assert (agente.no_repetir_consultas, agente.cierre_obligado, agente.max_vueltas) == (True, True, 5)
+        assert agente.herramientas.archivo_descripciones == "cortas"
+        previas = {p.nombre for p in agente.antes}
+        assert ("seguimiento_de_registro" in previas) == ("registrar_medicion" in SUYAS[agente.nombre])
+    for agente in definidos.values():  # todo el que le escribe a la persona
+        assert (agente.fragmentos[-1:] == ("lenguaje_sencillo",)) == (bool(agente.herramientas) or
+                                                                      agente.nombre == "union"), agente.nombre
 
 
 @pytest.mark.parametrize("nombre", NUEVAS)
@@ -201,7 +233,7 @@ def test_los_umbrales_son_los_medidos(nombre):
     a = cargar_arquitectura(nombre)
     pasos = {p.nombre: p.parametros.get("umbral") for p in a.entradas["texto"].pasos}
     intencion = {} if nombre == "filtro-tema" else {"clasificar_intencion": 0.35}
-    assert pasos == {"respuestas_fijas": None, "filtro_tema": 0.05, **intencion}
+    assert pasos == {"respuestas_fijas_cortas": None, "dictado_con_sesion": None, "filtro_tema": 0.05, **intencion}
     assert a.clasificador.modelo == "jev-1.13.0" and {x.modelo for x in a.agentes.values()} == {
         "env_texto", "env_imagenes"}
 
@@ -281,17 +313,46 @@ def test_con_jev_caido_responde_el_general(abrir, nombre):
     assert chat.preguntar(NO_ES_DE_AQUI)["answer"] == "Contesto yo."
 
 
-def test_la_busqueda_previa_en_documentos_solo_va_en_agentes_busqueda(abrir):
-    filas = [fuente("cerca.pdf", 0.85), fuente("lejos.pdf", 0.79)]
-    for nombre in CON_AGENTES:
-        chat = abrir(nombre)
-        chat.clasificacion = jev("documentos")
-        chat.herramientas.resultados["buscar_documentos"] = {"resultados": filas, "sources": filas}
-        chat.guion(documentos=[dice("Según el informe.")])
-        r = chat.preguntar("¿qué objetivos tiene el proyecto?")
-        esperadas = ["cerca.pdf"] if nombre == "agentes-busqueda" else []
-        assert [f["source"] for f in r["sources"]] == esperadas, nombre
-        assert [m.role for m in chat.llamadas[0][2]] == ["user", *["assistant", "tool"] * len(esperadas)]
+CON_BUSQUEDA = ("agentes-busqueda", "agentes-union")
+FILAS = [fuente("cerca.pdf", 0.85), fuente("lejos.pdf", 0.79)]
+
+
+@pytest.mark.parametrize("nombre", CON_AGENTES)
+def test_la_busqueda_previa_en_la_ruta_de_documentos(abrir, nombre):
+    chat = abrir(nombre)
+    chat.clasificacion = jev("documentos")
+    chat.herramientas.resultados["buscar_documentos"] = {"resultados": FILAS, "sources": FILAS}
+    chat.guion(documentos=[dice("Según el informe.")])
+    r = chat.preguntar("¿qué objetivos tiene el proyecto?")
+    esperadas = ["cerca.pdf"] if nombre in CON_BUSQUEDA else []
+    assert [f["source"] for f in r["sources"]] == esperadas
+    assert [m.role for m in chat.llamadas[0][2]] == ["user", *["assistant", "tool"] * len(esperadas)]
+
+
+def test_la_busqueda_previa_dentro_de_una_mixta(abrir):
+    """El de documentos la recibe antes de contestar, el de datos no, y la fuente llega con la respuesta."""
+    chat = abrir("agentes-union")
+    chat.clasificacion = jev("datos", "documentos")
+    chat.herramientas.resultados["buscar_documentos"] = {"resultados": FILAS, "sources": FILAS}
+    chat.guion(datos=[dice("Hay 2.")], documentos=[dice("Según el informe.")], union=[dice("Las dos cosas.")])
+    pregunta = "¿cuánto metano hay en el 105 y qué objetivos tiene el proyecto?"
+    r = chat.preguntar(pregunta)
+    assert r["answer"] == "Las dos cosas." and [f["source"] for f in r["sources"]] == ["cerca.pdf"]
+    assert chat.herramientas.llamadas == [("buscar_diccionario", {"texto": pregunta}),
+                                          ("buscar_documentos", {"texto": pregunta})]
+    recibio = {agente: mensajes for agente, _, mensajes in chat.llamadas}
+    assert [m.role for m in recibio["documentos"]] == ["user", "assistant", "tool"]
+    assert [f["source"] for f in recibio["documentos"][-1].tool_result["resultados"]] == ["cerca.pdf"]
+    assert [m.role for m in recibio["datos"]] == ["user"]
+    # Quienes investigan no le hablan a la persona: el lenguaje sencillo lo aplica la unión.
+    aparte = "son para quien escribe la respuesta: tú copia cada valor y su unidad como vienen"
+    assert {e["agente"]: aparte in e["prompt"] for e in chat.envios} == {
+        "datos": True, "documentos": True, "union": False}
+
+
+def test_agentes_busqueda_y_agentes_union_buscan_igual():
+    una, otra = (cargar_arquitectura(n).agentes["documentos"] for n in CON_BUSQUEDA)
+    assert una == otra and [p.nombre for p in una.antes] == ["documentos_previos"]
 
 
 @pytest.mark.parametrize("nombre", ("agentes", "agentes-busqueda"))
@@ -337,7 +398,7 @@ def test_un_seguimiento_no_se_rechaza_y_llega_con_su_contexto(abrir, nombre):
 def test_una_medicion_dictada_se_guarda_una_sola_vez_y_solo_con_confirmo(abrir, nombre):
     chat = abrir(nombre)
     agente = "general" if nombre == "filtro-tema" else "carga"
-    dicho = {"sitio": "105", "fecha": "hoy", "gas": "CO2", "valor": 3.2, "unidad": "umol"}
+    dicho = {"sitio": "105", "fecha": "hoy", "gas": "CO2", "valor": 3.2, "unidad": "umol_m2_s"}
 
     chat.guion(**{agente: [pide(("registrar_medicion", dicho)), dice("¿Fue de día o de noche?")]})
     r = chat.preguntar(DICTADO, SESION)
@@ -358,13 +419,22 @@ def test_una_medicion_dictada_se_guarda_una_sola_vez_y_solo_con_confirmo(abrir, 
     assert len(chat.base.filas) == 1 and not chat.llamadas
 
 
-@pytest.mark.parametrize("nombre", CON_AGENTES)
+@pytest.mark.parametrize("nombre", NUEVAS)
 def test_sin_sesion_no_se_propone_ni_se_guarda(abrir, nombre):
     chat = abrir(nombre)
-    chat.guion(carga=[pide(("registrar_medicion", {"valor": 3.2})), dice("Para registrar, inicia sesión.")])
-    assert chat.preguntar(DICTADO)["pendiente_de_confirmacion"] is None
-    assert "inicia sesión" in chat.llamadas[1][2][-1].tool_result["error"]
+    r = chat.preguntar(DICTADO)
+    assert (r["answer"], r["pendiente_de_confirmacion"]) == (AVISO_SESION, None)
+    assert not chat.llamadas and not chat.clasificadas  # sin gastar
     assert chat.preguntar("confirmo")["answer"] == NADA_PENDIENTE and chat.base.filas == []
+
+
+@pytest.mark.parametrize("nombre", CON_AGENTES)
+def test_un_dictado_que_el_codigo_no_reconoce_tampoco_se_propone_sin_sesion(abrir, nombre):
+    chat = abrir(nombre)
+    chat.clasificacion = jev("carga")
+    chat.guion(carga=[pide(("registrar_medicion", {"valor": 3.2})), dice("Para registrar, inicia sesión.")])
+    assert chat.preguntar("quiero dejar una medición mía")["pendiente_de_confirmacion"] is None
+    assert "inicia sesión" in chat.llamadas[1][2][-1].tool_result["error"] and chat.base.filas == []
 
 
 def test_el_agente_de_carga_tiene_prohibido_decir_que_guardo():
@@ -386,12 +456,12 @@ def test_el_excel_se_ofrece_y_se_acepta(abrir, nombre):
     agente = "general" if nombre == "filtro-tema" else "datos"
     chat.clasificacion = jev("datos")
     chat.guion(**{agente: [pide(("consultar_mediciones", {"gas": "CH4"})), dice("Hay 2 registros.")]})
-    r = chat.preguntar("mediciones de CH4 en el sitio 105")
+    r = chat.preguntar("mediciones de CH4 en el sitio 105", SESION)
     assert r["answer"] == f"Hay 2 registros.\n\n{OFERTA_EXCEL}" and r["descargas"] == []
 
     clasificadas = len(chat.clasificadas)
     chat.guion(general=[pide(("consultar_mediciones", {"gas": "CH4", "exportar": True})), dice("Ahí va.")])
-    r = chat.preguntar("sí, dale")
+    r = chat.preguntar("sí, dale", SESION)
     assert r["answer"] == "Ahí va." and [d["filas"] for d in r["descargas"]] == [2]
     assert "exportar=true" in chat.llamadas[0][2][-1].text and len(chat.clasificadas) == clasificadas
 
@@ -401,8 +471,12 @@ def test_el_excel_se_pide_directamente(abrir, nombre):
     chat = abrir(nombre)
     con_mediciones(chat)
     chat.guion(general=[pide(("consultar_mediciones", {"gas": "CH4", "exportar": True})), dice("Ahí va.")])
-    r = chat.preguntar("dame el CH4 del sitio 105 en Excel")
+    r = chat.preguntar("dame el CH4 del sitio 105 en Excel", SESION)
     assert [d["filas"] for d in r["descargas"]] == [2] and not chat.clasificadas
+
+    chat.guion(general=[pide(("consultar_mediciones", {"gas": "CH4", "exportar": True})), dice("Hay 2 registros.")])
+    r = chat.preguntar("dame el CH4 del sitio 105 en Excel")  # sin sesión, los datos y cómo descargarlos
+    assert (r["answer"], r["descargas"]) == (f"Hay 2 registros.\n\n{SIN_SESION}", [])
 
 
 def test_el_excel_de_una_mixta_llega_con_la_respuesta_unida(abrir):
@@ -412,5 +486,5 @@ def test_el_excel_de_una_mixta_llega_con_la_respuesta_unida(abrir):
     chat.clasificacion = jev("datos", "documentos")
     chat.guion(datos=[pide(("consultar_mediciones", {"exportar": True})), dice("Hay 2.")],
                documentos=[dice("Hay un informe.")], union=[dice("Las dos cosas.")])
-    r = chat.preguntar("quiero descargar las mediciones de metano y saber qué dice el informe de ellas")
+    r = chat.preguntar("quiero descargar las mediciones de metano y saber qué dice el informe de ellas", SESION)
     assert r["answer"] == "Las dos cosas." and [d["filas"] for d in r["descargas"]] == [2]

@@ -1,8 +1,11 @@
-# Filtro de tema y un agente por intención; en las mixtas trabajan varios a la vez y otro une.
-# Las demás entradas y el agente general son los de actual.yaml. El formato y las reglas de cada
-# prompt están en specs/arquitectura-modular.md. Aquí nunca van llaves de proveedores.
+# Reúne todos los cambios: el filtro de tema, un agente por intención, varios a la vez en las mixtas y
+# otro que une, la búsqueda previa en documentos y las mejoras del chat. Es la que se mide contra la
+# línea base.
+# Las mejoras del chat y el agente general son los de actual-mejorada.yaml; las demás entradas, las de
+# actual.yaml. El formato y las reglas de cada prompt están en specs/arquitectura-modular.md. Aquí nunca
+# van llaves de proveedores.
 nombre: agentes-union
-descripcion: Un agente por intención; en las mixtas trabajan varios a la vez y otro une
+descripcion: Todos los cambios juntos; un agente por intención, y en las mixtas varios a la vez y otro une
 
 # Umbrales medidos el 21 de diciembre de 2026 con jev-1.13.0 y las 304 preguntas propias
 # (evaluacion/intencion/). Cambiar el modelo o los textos de prompts/clasificador/ obliga a medir de
@@ -17,7 +20,8 @@ respuestas:
 entradas:
   texto:                       # chat web y chat de Telegram
     pasos:
-      - respuestas_fijas
+      - respuestas_fijas_cortas
+      - dictado_con_sesion
       - filtro_tema: { umbral: 0.05 }              # por debajo, no es del tema
       - clasificar_intencion: { umbral: 0.35 }     # desde aquí, la pregunta toca ese tema
     rutas:
@@ -33,7 +37,12 @@ entradas:
         diccionario: { parecido_minimo: 0.86, max_terminos: 2 }   # una sola búsqueda para todos
       fuera: { respuesta: fuera_de_tema }
       por_defecto: { agente: general }   # lo dudoso, pedir el Excel (lo decide el código) y si JEV falla
-    salida: [texto_plano, sin_tablas_ni_citas, frase_diccionario, oferta_excel]
+    salida:
+      - texto_plano
+      - sin_tablas_ni_citas
+      - frase_diccionario
+      - confirmo_con_propuesta
+      - excel_con_sesion: { canales_sin_sesion: [telegram] }   # mientras Telegram no tenga inicio de sesión
   descripcion_de_archivo:      # «qué vas a subir», antes del archivo
     agente: revisor_descripcion
   imagen:                      # foto subida en la web
@@ -59,39 +68,67 @@ entradas:
 agentes:
   datos:
     modelo: env_texto
-    prompt: [base, datos]
+    prompt: [base, datos, lenguaje_sencillo]
     herramientas:
       disponibles: [listar_sitios, consultar_mediciones, consultar_ultima_medicion, consultar_promedio, consultar_datos_campo, consultar_archivos_subidos, consultar_mediciones_chat]
+      descripciones: cortas
       primera_vuelta:
         mas_parecidas: 3
         siempre: [listar_sitios]
-    max_vueltas: 7
+    ajustes:
+      - avisos_de_lugar: { proyectos: [SWAMP, IDEAM] }
+      - resultados_compactos: { max_sitios: 10, max_filas: 10 }
+    no_repetir_consultas: true
+    cierre_obligado: true
+    max_vueltas: 5
   documentos:
     modelo: env_texto
-    prompt: [base, documentos]
+    prompt: [base, documentos, lenguaje_sencillo]
     herramientas:
       disponibles: [buscar_documentos, consultar_archivos_subidos, consultar_observaciones_grupo, buscar_diccionario]
+      descripciones: cortas
+    antes:                     # también cuando trabaja en una mixta
+      # Sin medir todavía. Los fragmentos son de unos 900 caracteres; el mínimo está apenas por
+      # encima del 0.78 con el que ya filtra la búsqueda en producción (RETRIEVAL_MIN_SCORE).
+      - documentos_previos: { parecido_minimo: 0.8, max_fragmentos: 4 }
+    ajustes:
+      - resultados_compactos: { max_sitios: 10, max_filas: 10 }
+    no_repetir_consultas: true
+    cierre_obligado: true
     max_vueltas: 5
   campo:
     modelo: env_texto
-    prompt: [base, campo]
+    prompt: [base, campo, lenguaje_sencillo]
     herramientas:
       disponibles: [buscar_diccionario, buscar_documentos]
+      descripciones: cortas
     antes:
       - diccionario_previo: { parecido_minimo: 0.86, max_terminos: 2 }
+    ajustes:
+      - resultados_compactos: { max_sitios: 10, max_filas: 10 }
+    no_repetir_consultas: true
+    cierre_obligado: true
     max_vueltas: 5
   carga:                       # propone la medición; la guarda el código tras «confirmo»
     modelo: env_texto
-    prompt: [base, carga]
+    prompt: [base, carga, lenguaje_sencillo]
     herramientas:
       disponibles: [registrar_medicion, listar_sitios, consultar_mediciones_chat]
+      descripciones: cortas
+    antes: [seguimiento_de_registro]
+    ajustes:
+      - unidad_completa
+      - resultados_compactos: { max_sitios: 10, max_filas: 10 }
+    no_repetir_consultas: true
+    cierre_obligado: true
     max_vueltas: 5
-  union: { modelo: env_texto, prompt: [base, union] }   # sin herramientas
+  union: { modelo: env_texto, prompt: [base, union, lenguaje_sencillo] }   # sin herramientas
   general:
     modelo: env_texto
-    prompt: [general]
+    prompt: [general, lenguaje_sencillo]
     herramientas:
       disponibles: todas
+      descripciones: cortas
       primera_vuelta:          # desde la segunda vuelta van todas las disponibles
         mas_parecidas: 3
         siempre: [listar_sitios]
@@ -99,7 +136,14 @@ agentes:
         si_pide_excel: [consultar_mediciones, consultar_datos_campo, consultar_mediciones_chat, consultar_observaciones_grupo]
     antes:
       - diccionario_previo: { parecido_minimo: 0.86, max_terminos: 2 }
-    max_vueltas: 7
+      - seguimiento_de_registro
+    ajustes:
+      - unidad_completa
+      - avisos_de_lugar: { proyectos: [SWAMP, IDEAM] }
+      - resultados_compactos: { max_sitios: 10, max_filas: 10 }
+    no_repetir_consultas: true
+    cierre_obligado: true
+    max_vueltas: 5
   revisor_descripcion:  { modelo: env_texto, prompt: [revisar_descripcion] }
   revisor_documentos:   { modelo: env_texto, prompt: [revisar_documento], max_caracteres: 6000 }
   validador_datos:      { modelo: env_texto, prompt: [validar_datos], max_lineas: 15 }

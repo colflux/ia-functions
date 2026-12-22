@@ -116,11 +116,13 @@ class DefPieza:
     rutas: tuple[str, ...] = ()     # las que puede elegir: la entrada debe tenerlas todas
     clasifica: bool = False         # usa el clasificador de la arquitectura
     antes_de: str | None = None     # si el agente tiene las dos, esta va primero en la lista
-    en_vez_de: str | None = None    # hace lo mismo con otra regla: va una o la otra
+    en_vez_de: str | None = None    # hace lo mismo de otra forma: va una o la otra
 
 
 PIEZAS = {
     "respuestas_fijas": DefPieza("texto", "pasos", {}),
+    # En los mismos casos, con textos de máximo 150 palabras.
+    "respuestas_fijas_cortas": DefPieza("texto", "pasos", {}, en_vez_de="respuestas_fijas"),
     # Sin sesión, a un dictado le contesta que hace falta iniciarla. Va antes de clasificar.
     "dictado_con_sesion": DefPieza("texto", "pasos", {}),
     # Rechaza si «es del tema» queda por debajo de su umbral; un tema es «sí» desde el suyo.

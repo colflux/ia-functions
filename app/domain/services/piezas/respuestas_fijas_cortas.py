@@ -1,0 +1,40 @@
+"""Las mismas respuestas fijas, con textos cortos: máximo 150 palabras cada uno.
+
+Cuándo se contesta cada una lo decide `respuesta_fija`, igual que en `respuestas_fijas`; aquí solo cambia
+lo que lee la persona. GET /bienvenida, lo que muestra el chat al abrirse, sigue siendo el texto largo."""
+from app.domain.services.bienvenida import BIENVENIDA, COMO_SUBIR
+from app.domain.services.piezas.respuestas_fijas import RespuestasFijas
+from app.domain.services.piezas.turno import Responder, Turno
+
+BIENVENIDA_CORTA = (
+    "Hola, soy el asistente de COLFLUX, el proyecto que estudia el carbono en los páramos, humedales, sabanas "
+    "inundables y morichales de Colombia.\n\n"
+    "Puedes preguntarme por:\n"
+    "- Mediciones de gases, como CO2 y CH4: fecha, valor y unidad.\n"
+    "- Carbono del suelo, biomasa (las plantas y sus raíces) y materia orgánica muerta (hojas y restos secos).\n"
+    "- Temperatura del suelo y del aire, humedad, presión y nivel de agua.\n"
+    "- Los sitios de monitoreo, su ubicación y sus coordenadas.\n"
+    "- Lo que significa una expresión de campo, como «el suelo está respirando fuerte».\n\n"
+    "Dime un lugar y un dato, o un término que no conozcas."
+)
+
+COMO_SUBIR_CORTA = (
+    "Sí. Para subir archivos tienes que iniciar sesión con una cuenta de nivel reportador. Si todavía no lo tienes, "
+    "pídeselo a un administrador de la plataforma.\n\n"
+    "1. Inicia sesión: se activa el botón 📎, junto a la caja de texto.\n"
+    "2. Toca 📎 y cuéntame qué tipo de archivo es y de qué trata.\n"
+    "3. Toca 📎 otra vez (ahora en verde) y elige el archivo.\n"
+    "4. Lo reviso. Si trae datos y le falta algo, como la unidad o las coordenadas, te lo pregunto aquí; puedes "
+    "responder o escribir «cancelar».\n\n"
+    "Sirven entrevistas, términos del diccionario, datos, documentos e imágenes que tengan relación con COLFLUX. "
+    "Formatos: PDF, Word, Excel, CSV, texto, JPG, PNG o WebP. Tamaño máximo: 25 MB; las imágenes, 15 MB."
+)
+
+# La de cómo descargar ya es corta y va igual.
+_CORTAS = {BIENVENIDA: BIENVENIDA_CORTA, COMO_SUBIR: COMO_SUBIR_CORTA}
+
+
+class RespuestasFijasCortas(RespuestasFijas):
+    def decidir(self, turno: Turno) -> Responder | None:
+        fija = super().decidir(turno)
+        return Responder(_CORTAS.get(fija.texto, fija.texto)) if fija else None

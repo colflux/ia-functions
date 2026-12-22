@@ -23,6 +23,7 @@ from app.domain.services.piezas.registro import (
     ConfirmoConPropuesta, DictadoConSesion, SeguimientoDeRegistro, UnidadCompleta,
 )
 from app.domain.services.piezas.respuestas_fijas import RespuestasFijas
+from app.domain.services.piezas.respuestas_fijas_cortas import RespuestasFijasCortas
 from app.domain.services.piezas.resultados_compactos import ResultadosCompactos
 from app.domain.services.piezas.sin_tablas_ni_citas import SinTablasNiCitas
 from app.domain.services.piezas.texto_plano import TextoPlano
@@ -40,6 +41,7 @@ class Servicios:
 
 CONSTRUCTORES: dict[str, Callable[..., Any]] = {
     "respuestas_fijas": lambda servicios: RespuestasFijas(),
+    "respuestas_fijas_cortas": lambda servicios: RespuestasFijasCortas(),
     "dictado_con_sesion": lambda servicios: DictadoConSesion(),
     "filtro_tema": lambda servicios, umbral: FiltroTema(servicios.clasificador, umbral),
     "clasificar_intencion": lambda servicios, umbral: ClasificarIntencion(servicios.clasificador, umbral),

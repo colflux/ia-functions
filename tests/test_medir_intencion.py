@@ -6,6 +6,7 @@ import json
 import random
 import shutil
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 import test_orquestador_caracterizacion as car
@@ -330,7 +331,8 @@ def test_decide_la_misma_ruta_que_los_pasos_del_motor(tmp_path, filtro, intencio
     guion, azar = _Guion(), random.Random(7)
     conversaciones = car._Conversaciones([], None)
     motor = AgentOrchestrator(_Modelo(), ToolRegistry([car._Herramientas({})]), conversaciones,
-                              definicion=cargar_arquitectura("agentes", carpeta), clasificador=guion)
+                              definicion=cargar_arquitectura("agentes", carpeta), clasificador=guion,
+                              usuarios=MagicMock())
 
     def cerca(umbral: float) -> float:
         return azar.choice([0.0, umbral - 0.001, umbral, umbral + 0.001, 1.0])
@@ -344,7 +346,8 @@ def test_decide_la_misma_ruta_que_los_pasos_del_motor(tmp_path, filtro, intencio
             fila = {"es_del_tema": cerca(filtro), "temas": {t: cerca(intencion) for t in TEMAS}}
             guion.respuesta = Clasificacion(fila["es_del_tema"], fila["temas"])
             rastro = Rastro()
-            motor.respond(caso.texto, "ana", rastro=rastro)
+            # Con sesión: sin ella, a un dictado se le contesta que la inicie y no llega a «carga».
+            motor.respond(caso.texto, "ana", "Token sesion-de-prueba", rastro=rastro)
             if caso.id in por_codigo:
                 assert (rastro.ruta, rastro.clasificada) == (RUTA_SIN_CLASIFICAR[por_codigo[caso.id]], False), caso.id
                 continue

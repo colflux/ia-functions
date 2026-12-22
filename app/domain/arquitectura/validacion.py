@@ -31,7 +31,8 @@ _CLAVES_AGENTE = {
 _CLAVES_VARIOS = ("agentes", "union", *cat.TOPES_VARIOS, "diccionario")
 _LISTAS_PRIMERA_VUELTA = ("siempre", "con_sesion", "si_pide_excel")
 # Los pasos que contestan sin gastar, y qué contestan.
-_SIN_CLASIFICAR = {"respuestas_fijas": "un saludo", "dictado_con_sesion": "un dictado sin sesión"}
+_SIN_CLASIFICAR = {"respuestas_fijas": "un saludo", "respuestas_fijas_cortas": "un saludo",
+                   "dictado_con_sesion": "un dictado sin sesión"}
 _QUE_ES = {cat.CHAT: "el chat", cat.TEXTO: "texto", cat.IMAGEN: "imágenes"}
 
 
@@ -371,7 +372,7 @@ class _Validador:
                 continue
             if otra := next((p.nombre for p in piezas if p.nombre == definida.en_vez_de
                              or cat.PIEZAS[p.nombre].en_vez_de == nombre), None):
-                self.error(lugar, f"lleva «{otra}» o «{nombre}», no las dos: hacen lo mismo con otra regla")
+                self.error(lugar, f"lleva «{otra}» o «{nombre}», no las dos: hacen lo mismo de otra forma")
                 continue
             valores = self._parametros(nombre, definida, parametros, f"{lugar}.{nombre}")
             piezas.append(Pieza(nombre, MappingProxyType(valores)))

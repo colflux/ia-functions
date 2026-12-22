@@ -197,7 +197,7 @@ def test_sin_conversacion_propia_la_intencion_no_recibe_la_anterior(armar):
 def test_los_agentes_de_una_mixta_saben_si_la_conversacion_es_propia(monkeypatch, usuario, sin_propia):
     motor = AgentOrchestrator(Agente("general"), ToolRegistry([car._Herramientas({})]), car._Conversaciones([], None),
                               definicion=cargar_arquitectura("agentes-union"),
-                              clasificador=Clasificador(dice(datos=0.9, documentos=0.9)))
+                              clasificador=Clasificador(dice(datos=0.9, documentos=0.9)), usuarios=MagicMock())
     vistos = []
     monkeypatch.setattr(motor, "_investigar", lambda turno, *_: vistos.append(turno.sin_conversacion_propia))
     motor.respond("cuanto metano hay y que dice el protocolo", usuario)

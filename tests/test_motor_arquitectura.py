@@ -24,13 +24,16 @@ from app.domain.models import Message, ModelReply, PendingConfirmation, ToolCall
 from app.domain.ports.clasificador_intencion import Clasificacion, ClasificadorIntencion
 from app.domain.services import piezas
 from app.domain.services.agent_orchestrator import SYSTEM_PROMPT, AgentOrchestrator
-from app.domain.services.bienvenida import BIENVENIDA
+from app.domain.services.bienvenida import BIENVENIDA, COMO_DESCARGAR, COMO_SUBIR
 from app.domain.services.contexto import autorizacion_actual
 from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
 from app.domain.services.piezas.frase_diccionario import FraseDiccionario
 from app.domain.services.piezas.intencion import ClasificarIntencion
 from app.domain.services.piezas.oferta_excel import OFERTA_EXCEL, OfertaExcel, acepta_excel
 from app.domain.services.piezas.respuestas_fijas import RespuestasFijas
+from app.domain.services.piezas.respuestas_fijas_cortas import (
+    BIENVENIDA_CORTA, COMO_SUBIR_CORTA, RespuestasFijasCortas,
+)
 from app.domain.services.piezas.seleccion_herramientas import SeleccionHerramientas
 from app.domain.services.piezas.sin_tablas_ni_citas import SinTablasNiCitas
 from app.domain.services.piezas.texto_plano import TextoPlano
@@ -161,6 +164,17 @@ def test_pieza_respuestas_fijas():
     assert RespuestasFijas().decidir(Turno("¿cuánto CH4 hay en el 105?")) is None
     assert isinstance(RespuestasFijas().decidir(Turno("descárgalos")), Responder)
     assert RespuestasFijas().decidir(Turno("descárgalos", acepta_excel=True)) is None
+
+
+def test_pieza_respuestas_fijas_cortas_contesta_en_los_mismos_casos():
+    cortas = {BIENVENIDA: BIENVENIDA_CORTA, COMO_SUBIR: COMO_SUBIR_CORTA, COMO_DESCARGAR: COMO_DESCARGAR}
+    vistas = set()
+    for turno in (Turno("hola"), Turno("¿qué puedes hacer?"), Turno("quiero subir unas fotos"), Turno("descárgalos"),
+                  Turno("descárgalos", acepta_excel=True), Turno("¿cuánto CH4 hay en el 105?"), Turno("")):
+        larga, corta = RespuestasFijas().decidir(turno), RespuestasFijasCortas().decidir(turno)
+        assert corta == (larga and Responder(cortas[larga.texto])), turno.texto
+        vistas.add(larga and larga.texto)
+    assert vistas == {None, *cortas}
 
 
 def specs(*nombres):

@@ -509,6 +509,12 @@ CASOS = {
                                         ["filtro_tema.umbral", "0.4", "máximo 0.3"]),
     "saludos después de clasificar": (_clasifica(pasos=[{"filtro_tema": {"umbral": 0.2}}, "respuestas_fijas"]),
                                       ["entradas.texto.pasos", "respuestas_fijas", "antes de «filtro_tema»"]),
+    "saludos cortos después de clasificar": (
+        _clasifica(pasos=[{"filtro_tema": {"umbral": 0.2}}, "respuestas_fijas_cortas"]),
+        ["entradas.texto.pasos", "respuestas_fijas_cortas", "antes de «filtro_tema»"]),
+    "saludos largos y cortos": (
+        _poner(*TEXTO, "pasos", ["respuestas_fijas", "respuestas_fijas_cortas"]),
+        ["entradas.texto.pasos", "«respuestas_fijas» o «respuestas_fijas_cortas»", "no las dos"]),
     "pasos sin clasificador": (_clasifica(clasificador=None),
                                ["archivo", "clasificador", "filtro_tema, clasificar_intencion"]),
     "clasificador que nadie usa": (_poner("clasificador", JEV), ["clasificador", "ningún paso lo usa"]),
