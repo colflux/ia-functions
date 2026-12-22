@@ -7,6 +7,10 @@ descargan y leen aparte. Cada página y cada PDF queda
 en el índice con su URL como fuente, en la colección de documentos, así que
 buscar_documentos los encuentra junto a los archivos subidos.
 
+Cada fragmento empieza con el título de su página. Los de requisitos/ y
+roadmap/ llevan además la marca de planeado, para que no se presenten como
+funciones que ya existen.
+
 Se sincroniza como mucho una vez cada `intervalo` segundos, en segundo plano:
 solo se recalculan las páginas cuyo texto cambió, y las que desaparecieron de
 la wiki se retiran del índice. Si la wiki no responde, no se borra nada.
@@ -28,7 +32,16 @@ logger = logging.getLogger("uvicorn.error")
 
 INDICE = "search/search_index.json"
 INTERVALO = 24 * 3600
+SECCIONES_PLANEADAS = ("requisitos/", "roadmap/")
+MARCA_PLANEADO = ("PLANEADO (requisitos o roadmap): es lo que se quiere construir; "
+                  "no des por hecho que ya existe en la plataforma.")
 BLOQUES = {"p", "li", "tr", "br", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "div"}
+
+
+@dataclass
+class Documento:
+    encabezado: str  # va al comienzo de cada fragmento
+    cuerpo: str
 
 
 @dataclass
@@ -78,8 +91,19 @@ def _plano(html: str) -> tuple[str, list[str]]:
     return lector.texto(), lector.pdfs
 
 
-def paginas_del_indice(indice: dict, url_base: str) -> dict[str, str]:
-    """Texto de cada página: {url: texto}."""
+def _es_planeada(url: str, url_base: str) -> bool:
+    return url.startswith(tuple(url_base + s for s in SECCIONES_PLANEADAS))
+
+
+def _encabezado(titulo: str, url: str, planeado: bool) -> str:
+    lineas = [f"Wiki de COLFLUX — {titulo}", url]
+    if planeado:
+        lineas.append(MARCA_PLANEADO)
+    return "\n".join(lineas)
+
+
+def paginas_del_indice(indice: dict, url_base: str) -> tuple[dict[str, str], dict[str, Documento]]:
+    """Título y documento de cada página: ({url: título}, {url: documento})."""
     titulos: dict[str, str] = {}
     secciones: dict[str, list[str]] = {}
     for doc in indice.get("docs", []):
@@ -96,9 +120,9 @@ def paginas_del_indice(indice: dict, url_base: str) -> dict[str, str]:
     for url, partes in secciones.items():
         cuerpo = "\n\n".join(p for p in partes if p)
         if cuerpo:
-            titulo = titulos.get(url) or url
-            paginas[url] = f"Wiki de COLFLUX — {titulo}\n{url}\n\n{cuerpo}"
-    return paginas
+            titulos[url] = titulos.get(url) or url
+            paginas[url] = Documento(_encabezado(titulos[url], url, _es_planeada(url, url_base)), cuerpo)
+    return titulos, paginas
 
 
 class SincronizadorWiki:
@@ -129,11 +153,11 @@ class SincronizadorWiki:
     def sincronizar(self) -> Resumen:
         resumen = Resumen()
         indice = json.loads(self._descargar(self._url_base + INDICE))
-        paginas = paginas_del_indice(indice, self._url_base)
+        titulos, paginas = paginas_del_indice(indice, self._url_base)
         if not paginas:
             raise ValueError("el índice de la wiki no trae páginas")
         documentos = dict(paginas)
-        pdfs: dict[str, str] = {}  # url del PDF → página que lo enlaza
+        pdfs: dict[str, list[str]] = {}  # url del PDF → páginas que lo enlazan
         paginas_leidas = True
         for url in paginas:
             try:
@@ -143,20 +167,24 @@ class SincronizadorWiki:
                 paginas_leidas = False
                 continue
             for enlace in enlaces:
-                pdfs.setdefault(urljoin(url, enlace), url)
-        for url_pdf, url_pagina in pdfs.items():
+                pdfs.setdefault(urljoin(url, enlace), []).append(url)
+        for url_pdf, enlazan in pdfs.items():
             try:
                 texto = extraer_texto(url_pdf.rsplit("/", 1)[-1], self._descargar(url_pdf)).strip()
             except (FormatoNoSoportado, OSError, ValueError) as exc:
                 resumen.errores.append(f"{url_pdf}: {exc}")
                 continue
             if texto:
-                documentos[url_pdf] = f"Wiki de COLFLUX — PDF enlazado desde {url_pagina}\n{url_pdf}\n\n{texto}"
+                # Si también lo enlaza una página que no es de planes, no se marca.
+                planeado = _es_planeada(url_pdf, self._url_base) or all(
+                    _es_planeada(p, self._url_base) for p in enlazan)
+                titulo = f"PDF enlazado desde «{titulos[enlazan[0]]}» ({enlazan[0]})"
+                documentos[url_pdf] = Documento(_encabezado(titulo, url_pdf, planeado), texto)
                 resumen.pdfs += 1
         resumen.paginas = len(paginas)
 
-        for url, texto in documentos.items():
-            if self._rag.actualizar_fuente(url, texto) is not None:
+        for url, doc in documentos.items():
+            if self._rag.actualizar_fuente(url, doc.cuerpo, encabezado=doc.encabezado) is not None:
                 resumen.actualizadas.append(url)
         # Un fallo de descarga no debe borrar lo que ya estaba indexado: un PDF
         # que no se pudo leer sigue vigente mientras esté enlazado, y si alguna

@@ -18,10 +18,12 @@ class RagService:
         embeddings = self._embeddings.embed(chunks)
         return self._vector_store.upsert(source, chunks, embeddings, collection)
 
-    def actualizar_fuente(self, source: str, text: str, collection: str = DEFAULT_COLLECTION) -> int | None:
+    def actualizar_fuente(self, source: str, text: str, collection: str = DEFAULT_COLLECTION,
+                          encabezado: str = "") -> int | None:
         """Reemplaza los fragmentos de `source` por los de `text` en una sola
-        transacción. Si el texto no cambió no recalcula nada y devuelve None."""
-        chunks = chunk_text(text)
+        transacción. `encabezado` se repite al comienzo de cada fragmento. Si los
+        fragmentos no cambiaron no recalcula nada y devuelve None."""
+        chunks = chunk_text(text, encabezado)
         if chunks == self._vector_store.fragmentos(source):
             return None
         embeddings = self._embeddings.embed(chunks) if chunks else []

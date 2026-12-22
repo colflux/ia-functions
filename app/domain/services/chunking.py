@@ -5,6 +5,9 @@ Agrupa párrafos completos hasta un tamaño objetivo; solo parte por frases
 grande. Cada fragmento arrastra la cola de frases completas del anterior,
 para que una idea partida en el límite siga siendo encontrable desde ambos
 lados.
+
+Con `encabezado`, todos los fragmentos empiezan por él: así cada uno dice de
+dónde sale, no solo el primero.
 """
 
 import re
@@ -41,7 +44,7 @@ def _tail(text: str, length: int = OVERLAP) -> str:
     return snippet[cut.end():].strip() if cut else snippet.strip()
 
 
-def chunk_text(text: str) -> list[str]:
+def chunk_text(text: str, encabezado: str = "") -> list[str]:
     if not text or not text.strip():
         return []
 
@@ -66,4 +69,6 @@ def chunk_text(text: str) -> list[str]:
     if current.strip():
         chunks.append(current.strip())
 
+    if encabezado:
+        chunks = [f"{encabezado}\n\n{c}" for c in chunks]
     return [c for c in chunks if len(c) >= MIN_USEFUL]
