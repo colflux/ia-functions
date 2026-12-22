@@ -617,6 +617,20 @@ CASOS = {
     "opción: cierre con una sola vuelta": (
         lambda d: d["agentes"]["general"].update(cierre_obligado=True, max_vueltas=1),
         ["agentes.general.cierre_obligado", "max_vueltas: 1", "al menos 2"]),
+    "consultas a la vez: true en vez del tope": (
+        _poner(*GENERAL, "consultas_a_la_vez", True),
+        ["agentes.general.consultas_a_la_vez", "número entero", "un sí/no"]),
+    "consultas a la vez: una": (_poner(*GENERAL, "consultas_a_la_vez", 1),
+                                ["agentes.general.consultas_a_la_vez", "entre 2 y 8", "1"]),
+    "consultas a la vez: demasiadas": (_poner(*GENERAL, "consultas_a_la_vez", 9),
+                                       ["agentes.general.consultas_a_la_vez", "entre 2 y 8", "9"]),
+    "consultas a la vez: en un agente que no conversa": (
+        _poner("agentes", "revisor_documentos", "consultas_a_la_vez", 4),
+        ["agentes.revisor_documentos", "clave desconocida", "consultas_a_la_vez"]),
+    "consultas a la vez: en un agente sin herramientas": (
+        lambda d: (_quitar(*GENERAL, "herramientas")(d), _quitar(*GENERAL, "antes")(d),
+                   _poner(*GENERAL, "consultas_a_la_vez", 4)(d)),
+        ["agentes.general.consultas_a_la_vez", "no tiene ninguna"]),
     # La sesión para registrar y para el Excel
     "sesión: Excel sin decir los canales": (
         _poner(*TEXTO, "salida", ["excel_con_sesion"]),
@@ -831,6 +845,15 @@ def test_opciones_apagadas_si_no_se_escriben(carpeta, datos):
     assert leer() == (True, False)
     datos["agentes"]["general"].update(no_repetir_consultas=False, cierre_obligado=True)
     assert leer() == (False, True)
+
+
+@pytest.mark.parametrize("tope", [None, 2, 8])
+def test_consultas_a_la_vez_admite_sus_extremos_y_se_puede_omitir(carpeta, datos, tope):
+    assert "consultas_a_la_vez" not in datos["agentes"]["general"]  # el bot de hoy
+    if tope:
+        datos["agentes"]["general"]["consultas_a_la_vez"] = tope
+    (carpeta / "actual.yaml").write_text(yaml.safe_dump(datos), encoding="utf-8")
+    assert cargar_arquitectura("actual", carpeta).agentes["general"].consultas_a_la_vez == tope
 
 
 def test_varios_agentes_a_la_vez_bien_escritos(carpeta, datos):

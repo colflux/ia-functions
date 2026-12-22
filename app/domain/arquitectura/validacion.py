@@ -24,7 +24,8 @@ _MODELO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}")
 
 _CLAVES_RAIZ = ("nombre", "descripcion", "modelos", "clasificador", "entradas", "respuestas", "agentes")
 _CLAVES_AGENTE = {
-    cat.CHAT: ("modelo", "prompt", cat.OPCION_PROMPT, "herramientas", *cat.PARTES_DE_AGENTE, *cat.OPCIONES),
+    cat.CHAT: ("modelo", "prompt", cat.OPCION_PROMPT, "herramientas", *cat.PARTES_DE_AGENTE, *cat.OPCIONES,
+               cat.OPCION_CONSULTAS),
     cat.TEXTO: ("modelo", "prompt"),
     cat.IMAGEN: ("modelo", "instrucciones"),
 }
@@ -495,8 +496,11 @@ class _Validador:
                 self.error(lugar, f"la pieza «{pieza.nombre}» necesita la herramienta «{necesaria}», y el agente no la "
                                   "tiene en herramientas.disponibles")
 
-    def _opciones(self, crudo: Mapping, lugar: str) -> dict[str, bool]:
-        opciones = {opcion: self._si_o_no(crudo, opcion, lugar) for opcion in cat.OPCIONES if opcion in crudo}
+    def _opciones(self, crudo: Mapping, lugar: str) -> dict[str, bool | int]:
+        opciones: dict[str, bool | int] = {opcion: self._si_o_no(crudo, opcion, lugar)
+                                           for opcion in cat.OPCIONES if opcion in crudo}
+        if cat.OPCION_CONSULTAS in crudo:
+            opciones[cat.OPCION_CONSULTAS] = self._numero(crudo, cat.OPCION_CONSULTAS, lugar, cat.CONSULTAS_A_LA_VEZ)
         for opcion in (o for o, encendida in opciones.items() if encendida):
             if "herramientas" not in crudo:
                 self.error(f"{lugar}.{opcion}", "es para agentes con herramientas, y este no tiene ninguna")

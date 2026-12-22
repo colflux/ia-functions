@@ -11,16 +11,26 @@ hace antes y después lo dice la definición; cada parte es una pieza de
 ejecución de herramientas y las fuentes sin repetir.
 
 El orquestador es una sola instancia para todo el servicio: lo que cambia en
-cada pregunta vive en su Turno, nunca en self."""
+cada pregunta vive en su Turno, nunca en self.
+
+Con `consultas_a_la_vez`, lo que el modelo pide en una vuelta se ejecuta en varios hilos. En ellos solo
+corre la herramienta: el Turno, los ajustes y las piezas se tocan antes y después, en orden y en el hilo
+de la pregunta."""
 
 import logging
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from concurrent.futures import Future
+from contextvars import copy_context
+from dataclasses import dataclass, field, replace
 from functools import partial
+from threading import Thread
 from typing import Any
 
 from app.arquitecturas import PROMPT_GENERAL as SYSTEM_PROMPT
-from app.domain.arquitectura.catalogo import RUTA_FUERA, RUTA_POR_DEFECTO
+from app.domain.arquitectura.catalogo import (
+    HERRAMIENTA_DE_CARGA, MAX_CONSULTAS_DE_APOYO, RUTA_FUERA, RUTA_POR_DEFECTO,
+)
 from app.domain.arquitectura.definicion import Agente, Arquitectura, Ruta
 from app.domain.arquitectura.por_defecto import arquitectura_por_defecto
 from app.domain.models import Message, ModelReply, PendingConfirmation, ToolCall
@@ -41,8 +51,8 @@ from app.domain.services.piezas.turno import (
     Ajuste, ElegirRuta, PasoPrevio, Rastro, Responder, Turno, canal_de, clave_consulta,
 )
 from app.domain.services.piezas.varios_agentes import (
-    INDICACIONES_UNION, a_la_vez, con_aviso, indicaciones_agente, juntar, mensaje_union, repartir, texto_final,
-    turno_de_agente,
+    INDICACIONES_UNION, Cupo, a_la_vez, con_aviso, indicaciones_agente, juntar, mensaje_union, repartir,
+    texto_final, turno_de_agente,
 )
 from app.domain.services.tool_registry import ToolRegistry
 
@@ -69,6 +79,58 @@ def _acotar_historial(mensajes: list[Message], tope: int) -> list[Message]:
         acumulado += largo
         recortado.append(m)
     return list(reversed(recortado))
+
+
+_APOYO = Cupo(MAX_CONSULTAS_DE_APOYO)  # uno para todas las preguntas del servicio
+
+
+def _ejecutar_a_la_vez(tareas: list[Callable[[], Any]], tope: int) -> list[Any]:
+    """El resultado de cada tarea, en su orden. Trabajan el hilo de la pregunta y hasta `tope` - 1 de apoyo;
+    si el servicio no tiene libres, las hace todas el de la pregunta. Lo que una lance se lanza aquí.
+
+    Cada hilo de apoyo corre con una copia del contexto de quien llama: ahí van la sesión de la persona y
+    la conversación a la que se carga el consumo."""
+    futuros: list[Future] = [Future() for _ in tareas]
+    pendientes = deque(zip(futuros, tareas))
+    cupo = _APOYO
+
+    def atender() -> None:
+        while True:
+            try:
+                futuro, tarea = pendientes.popleft()
+            except IndexError:  # ya no queda ninguna
+                return
+            try:
+                futuro.set_result(tarea())
+            except BaseException as exc:
+                futuro.set_exception(exc)
+
+    def apoyar() -> None:
+        try:
+            atender()
+        finally:
+            cupo.devolver()
+
+    for _ in range(min(tope, len(tareas)) - 1):
+        if not cupo.tomar(1):
+            break
+        try:
+            Thread(target=copy_context().run, args=(apoyar,), name="consulta", daemon=True).start()
+        except RuntimeError:  # no se pudo crear: su parte la hacen los demás
+            cupo.devolver()
+            break
+    atender()
+    return [futuro.result() for futuro in futuros]
+
+
+@dataclass
+class _Consulta:
+    """Una herramienta que pidió el modelo."""
+    pedida: ToolCall  # como la pidió: así se reconoce si la repite
+    call: ToolCall    # como se ejecuta, revisada por los ajustes
+    avisos: list[str] = field(default_factory=list)
+    repetida: bool = False  # el modelo ya tiene su resultado, o lo recibe en esta misma vuelta
+    permitida: bool = True  # el agente la tiene disponible
 
 
 @dataclass(frozen=True)
@@ -316,6 +378,7 @@ class AgentOrchestrator:
         última respuesta si se le acabaron las vueltas. Con cierre_obligado, en la última ya no las
         puede pedir, y lo que no sea una respuesta no sale de aquí (None)."""
         llm = self._modelos.get(agente.nombre, self._llm)
+        tope = agente.consultas_a_la_vez or 1
         reply = None
         for vuelta in range(agente.max_vueltas):
             if turno.detenido:  # ya nadie espera la respuesta: no se gasta otra llamada
@@ -342,10 +405,10 @@ class AgentOrchestrator:
                 break
             turno.mensajes.append(Message(role="assistant", text=reply.text, tool_calls=reply.tool_calls))
             encadenadas: list[dict] = []
-            for call in reply.tool_calls:
+            for tanda in self._tandas(reply.tool_calls, tope):
                 if turno.detenido:
                     return None
-                self._atender_llamada(turno, call, encadenadas)
+                self._atender_tanda(turno, tanda, tope, encadenadas)
             self._encadenar(turno, encadenadas)
         if agente.cierre_obligado and not es_respuesta(reply, turno.disponibles):
             # Sin el texto: puede traer lo que escribió la persona.
@@ -353,18 +416,75 @@ class AgentOrchestrator:
             return None
         return reply
 
-    def _atender_llamada(self, turno: Turno, call: ToolCall, encadenadas: list[dict]) -> None:
-        if turno.ya_entregada(call.name, call.arguments):
-            logger.info("HERRAMIENTA %s | repetida: no se ejecuta otra vez", call.name)
-            turno.agregar_resultado(call, {"nota": NOTA_REPETIDA})
-            return
-        pedida, avisos = call, []
-        for ajuste in turno.ajustes:
-            argumentos, aviso = ajuste.revisar_argumentos(turno, call.name, call.arguments)
-            if aviso:
-                call = replace(call, arguments=argumentos)
-                avisos.append(aviso)
-        result = self._ejecutar(turno, call)
+    @staticmethod
+    def _tandas(llamadas: list[ToolCall], tope: int) -> Iterator[list[ToolCall]]:
+        """Las llamadas de una vuelta en grupos que se pueden ejecutar a la vez, en orden. Registrar una
+        medición va siempre sola: empieza cuando terminó lo anterior, y lo siguiente la espera."""
+        tanda: list[ToolCall] = []
+        for call in llamadas:
+            sola = tope == 1 or call.name == HERRAMIENTA_DE_CARGA
+            if sola and tanda:
+                yield tanda
+                tanda = []
+            tanda.append(call)
+            if sola:
+                yield tanda
+                tanda = []
+        if tanda:
+            yield tanda
+
+    def _atender_tanda(self, turno: Turno, llamadas: list[ToolCall], tope: int, encadenadas: list[dict]) -> None:
+        """Ejecuta las llamadas y entrega los resultados en el orden en que se pidieron, como si hubieran
+        ido una por una."""
+        consultas = self._preparar(turno, llamadas)
+        resultados = iter(_ejecutar_a_la_vez(
+            [partial(self._llamar, turno, c.call) for c in consultas if c.permitida and not c.repetida], tope))
+        for consulta in consultas:
+            call = consulta.call
+            if consulta.repetida:
+                logger.info("HERRAMIENTA %s | repetida: no se ejecuta otra vez", call.name)
+                turno.agregar_resultado(consulta.pedida, {"nota": NOTA_REPETIDA})
+                continue
+            if consulta.permitida:
+                result = next(resultados)
+                if result is None and turno.detenido:  # no se alcanzó a ejecutar, y ya nadie la espera
+                    return
+                turno.herramientas_usadas.append(call.name)
+                logger.info("HERRAMIENTA %s | args=%s | resultado=%s", call.name, call.arguments, str(result)[:400])
+            else:
+                logger.warning("HERRAMIENTA %s no está disponible para el agente: no se ejecuta", call.name)
+                result = {"error": f"Herramienta no disponible: {call.name}"}
+            self._entregar_resultado(turno, consulta, result, encadenadas)
+
+    def _preparar(self, turno: Turno, llamadas: list[ToolCall]) -> list[_Consulta]:
+        """Decide qué se ejecuta y con qué argumentos. Un agente solo ejecuta lo que tiene disponible, pida
+        lo que pida el modelo. Un nombre que no existe sigue al registro, que contesta que no la conoce."""
+        disponibles = {t.name for t in turno.disponibles}
+        consultas: list[_Consulta] = []
+        vistas: set[tuple[str, str]] = set()
+        for pedida in llamadas:
+            consulta = _Consulta(pedida, pedida)
+            consultas.append(consulta)
+            clave = clave_consulta(pedida.name, pedida.arguments)
+            if clave in vistas or turno.ya_entregada(pedida.name, pedida.arguments):
+                consulta.repetida = True
+                continue
+            vistas.add(clave)
+            for ajuste in turno.ajustes:
+                argumentos, aviso = ajuste.revisar_argumentos(turno, pedida.name, consulta.call.arguments)
+                if aviso:
+                    consulta.call = replace(consulta.call, arguments=argumentos)
+                    consulta.avisos.append(aviso)
+            consulta.permitida = pedida.name in disponibles or not self._tools.tiene(pedida.name)
+        return consultas
+
+    def _llamar(self, turno: Turno, call: ToolCall) -> dict[str, Any] | None:
+        """Lo único que corre en los hilos de apoyo: no cambia el Turno. None si ya nadie espera."""
+        return None if turno.detenido else self._tools.call_tool(call.name, call.arguments)
+
+    def _entregar_resultado(self, turno: Turno, consulta: _Consulta, result: dict[str, Any],
+                            encadenadas: list[dict]) -> None:
+        call, avisos = consulta.call, consulta.avisos
         if avisos and "error" not in result:
             result["avisos"] = avisos
         encadenada = result.pop("consultar_tambien", None)
@@ -387,18 +507,7 @@ class AgentOrchestrator:
             result["excel"] = (f"Incluido en el Excel: hoja «{exportar.get('titulo')}» con "
                                f"{len(exportar.get('filas') or [])} filas. El botón de descarga aparece "
                                "debajo de tu respuesta; no pegues las filas en el texto.")
-        turno.agregar_resultado(pedida, result)  # con lo que pidió el modelo: así se reconoce si lo repite
-
-    def _ejecutar(self, turno: Turno, call: ToolCall) -> dict[str, Any]:
-        """Un agente solo ejecuta lo que tiene disponible, pida lo que pida el modelo. Un
-        nombre que no existe sigue al registro, que contesta que no la conoce."""
-        if call.name not in {t.name for t in turno.disponibles} and self._tools.tiene(call.name):
-            logger.warning("HERRAMIENTA %s no está disponible para el agente: no se ejecuta", call.name)
-            return {"error": f"Herramienta no disponible: {call.name}"}
-        turno.herramientas_usadas.append(call.name)
-        result = self._tools.call_tool(call.name, call.arguments)
-        logger.info("HERRAMIENTA %s | args=%s | resultado=%s", call.name, call.arguments, str(result)[:400])
-        return result
+        turno.agregar_resultado(consulta.pedida, result)
 
     def _preparar_excel(self, turno: Turno) -> list[dict]:
         if not turno.hojas_excel or not self._descargas:

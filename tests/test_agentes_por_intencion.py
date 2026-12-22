@@ -214,7 +214,8 @@ PROPIO_DE_UN_AGENTE = {"ajustes": {"lugar_consultado": "resultados_compactos"}} 
 @pytest.mark.parametrize("nombre", NUEVAS)
 def test_el_general_y_lo_que_no_es_el_chat_son_los_de_actual_mejorada(nombre):
     """Archivos, imágenes y grupos, con sus agentes, prompts y límites; el general y la salida del chat.
-    En un-agente, el general cambia en cómo elige las herramientas y en cómo arma el prompt, y en nada más."""
+    En un-agente, el general cambia en cómo elige las herramientas, en cómo arma el prompt y en que hace a la
+    vez las consultas de una vuelta, y en nada más."""
     nueva, mejorada = cargar_arquitectura(nombre), cargar_arquitectura("actual-mejorada")
     for entrada in set(mejorada.entradas) - {"texto"}:
         assert nueva.entradas[entrada] == mejorada.entradas[entrada], entrada
@@ -222,6 +223,7 @@ def test_el_general_y_lo_que_no_es_el_chat_son_los_de_actual_mejorada(nombre):
         suyo = nueva.agentes[agente]
         if (nombre, agente) == ("un-agente", "general"):
             suyo = replace(suyo, prompt=definido.prompt, fragmentos=definido.fragmentos, prompt_por_pregunta=None,
+                           consultas_a_la_vez=None,
                            ajustes=tuple(p for p in suyo.ajustes if p.nombre not in PROPIO_DE_UN_AGENTE["ajustes"]),
                            herramientas=replace(suyo.herramientas,
                                                 primera_vuelta=definido.herramientas.primera_vuelta))

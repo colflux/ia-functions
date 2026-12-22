@@ -101,6 +101,14 @@ MAS_PARECIDAS = Parametro(ENTERO, 1, 30)
 # agente trabaja como siempre.
 OPCION_CIERRE = "cierre_obligado"
 OPCIONES = ("no_repetir_consultas", OPCION_CIERRE)
+# También opcional y de un agente de chat: cuántas de las consultas que el modelo pide en una misma
+# vuelta se ejecutan a la vez. Sin ella, una por una.
+OPCION_CONSULTAS = "consultas_a_la_vez"
+CONSULTAS_A_LA_VEZ = Parametro(ENTERO, 2, 8)
+# Hilos de apoyo para esas consultas en todo el servicio, aparte del que ya atiende cada pregunta. Cada
+# uno puede abrir una conexión a la base, y Postgres admite 100 de fábrica. Si no queda ninguno libre,
+# la pregunta hace sus consultas una por una, sin esperar.
+MAX_CONSULTAS_DE_APOYO = 24
 # También opcional y de un agente de chat: qué bloques del prompt van en la primera vuelta.
 OPCION_PROMPT = "prompt_por_pregunta"
 

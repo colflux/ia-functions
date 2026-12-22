@@ -89,6 +89,7 @@ agentes:
       - lugar_consultado: { max_opciones: 5 }
       - resultados_compactos: { max_sitios: 10, max_filas: 10 }
     no_repetir_consultas: true
+    consultas_a_la_vez: 4      # tope de las que pide en una vuelta (2 a 8); sin esta línea, una por una
     cierre_obligado: true
     max_vueltas: 5
   carga:                       # propone la medición; la guarda el código tras «confirmo»
