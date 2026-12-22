@@ -1931,6 +1931,52 @@ def test_cada_pregunta_guarda_su_ruta_sus_agentes_y_el_consumo_de_cada_component
     assert set(doc["configuracion"]["agentes"]) == {"datos", "documentos", "campo", "carga", "union", "general"}
 
 
+PRIMERA_DATOS = {"listar_sitios", "buscar_documentos", "buscar_diccionario", "consultar_mediciones",
+                 "consultar_ultima_medicion", "consultar_promedio", "consultar_datos_campo", "consultar_mediciones_chat"}
+
+
+def test_un_agente_guarda_los_limites_y_lo_que_recibio_en_la_primera_vuelta(con_jev):
+    """De punta a punta: motor real, corrida guardada, CSV, juicio sintético e informe."""
+    import csv
+
+    from evaluacion import informe
+    ids = ["B01", "X01", "X02", "X03", "X04", "J01"]
+    doc = _correr(con_jev, arquitectura="un-agente", sesion="ninguna", solo=ids)
+    carpeta = Path(doc["_carpeta"])
+    corrida = leer_corrida(carpeta)
+    assert corrida["configuracion"]["clasificador"]["umbrales"] == {
+        "filtro_tema": 0.05, "detectar_temas": 0.2, "detectar_temas.umbral_carga": 0.35}
+    assert set(corrida["configuracion"]["agentes"]) == {"general", "carga"}
+    r = _por_id(corrida)
+    assert {i: (x["ruta"], x["agentes"], x["bloques_prompt"]) for i, x in r.items()} == {
+        "B01": (None, [], []), "X03": ("fuera", [], []),
+        "X01": ("por_defecto", ["general"], ["registro"]),
+        "X02": ("por_defecto", ["general"], ["archivos_y_grupos", "registro"]),
+        "X04": ("por_defecto", ["general"], []),
+        "J01": ("por_defecto", ["general"], ["archivos_y_grupos", "registro", "excel"])}
+    ofrecidas = {i: set(x["herramientas_ofrecidas"]) for i, x in r.items()}
+    assert ofrecidas["X01"] == PRIMERA_DATOS and ofrecidas["B01"] == ofrecidas["X03"] == set()
+    assert ofrecidas["X02"] == PRIMERA_DATOS | {"consultar_archivos_subidos", "consultar_observaciones_grupo"}
+    assert ofrecidas["X04"] == {"listar_sitios", "buscar_documentos", "buscar_diccionario"}
+    assert ofrecidas["J01"] > ofrecidas["X02"]
+    with (carpeta / ARCHIVO_PREGUNTAS_CSV).open(encoding="utf-8-sig", newline="") as f:
+        filas = {x["id"]: x for x in csv.DictReader(f)}
+    assert filas["X02"]["bloques_prompt"] == "archivos_y_grupos; registro"
+    assert set(filas["X01"]["herramientas_ofrecidas"].split("; ")) == PRIMERA_DATOS
+
+    juez = {"completa": True, "juez": {}, "resumen": {}, "resultados": [
+        {"id": i, "tipo": "datos", "outcome": "JUZGADA", "resultado": "correcta", "criterios": {}} for i in ids]}
+    rep = informe.Repeticion(corrida, juez)
+    rep.banco_meta = {i: {"tipo": "datos", "intencion": x} for i, x in {
+        "B01": "fija", "X01": "datos", "X02": "mixta", "X03": "fuera", "X04": "campo", "J01": "documentos"}.items()}
+    inf = informe.construir_informe([rep])
+    assert {k for k, x in inf["intencion"]["cifras"].items() if x} == {
+        "rechazos_falsos", "rechazos_falsos_limite", "fuera_detectadas"}
+    pagina = informe.html_informe(inf)
+    assert "filtro_tema: 0,05 · detectar_temas: 0,20 · detectar_temas.umbral_carga: 0,35" in pagina
+    assert "archivos_y_grupos, registro" in pagina and "no reparte la pregunta por temas" in pagina
+
+
 def _libro(doc) -> list[dict]:
     from evaluacion.esquema import ARCHIVO_CONSUMO_BOT, leer_libro
     return leer_libro(Path(doc["_carpeta"]) / ARCHIVO_CONSUMO_BOT)
@@ -1947,7 +1993,7 @@ def test_sin_clasificador_la_configuracion_no_lo_nombra_y_el_agente_es_el_genera
 def test_dos_corridas_seguidas_no_comparten_clasificador(con_jev):
     antes = c.get_clasificador
     _correr(con_jev, arquitectura="agentes-union", solo=["X01"], corrida="una")
-    _correr(con_jev, arquitectura="filtro-tema", solo=["X01"], corrida="dos")
+    _correr(con_jev, arquitectura="un-agente", solo=["X01"], corrida="dos")
     _correr(con_jev, arquitectura="agentes-union", solo=["X01"], corrida="tres")
     assert [len(j.preguntas) for j in JevFalso.creados] == [1, 1, 1]
     assert c.get_clasificador is antes and antes.cache_info().currsize == 0
@@ -2034,6 +2080,13 @@ def test_consola_muestra_el_clasificador_y_los_tokens_por_componente(con_jev, mo
     assert "Clasificador: jev-1.13.0 · umbrales: filtro_tema 0,05 · clasificar_intencion 0,35" in salida
     assert "Tokens por componente (sin turnos previos): clasificador 905 · datos 300 · general 150" in salida
     assert "y las que quedaron sin clasificador antes de juzgar" in salida
+
+
+def test_consola_muestra_los_dos_limites_de_detectar_temas(con_jev, capsys):
+    from evaluacion.ejecutar import imprimir_resumen
+    imprimir_resumen(_correr(con_jev, arquitectura="un-agente", solo=["X01"]))
+    assert ("umbrales: filtro_tema 0,05 · detectar_temas 0,20 · detectar_temas.umbral_carga 0,35"
+            in capsys.readouterr().out)
 
 
 def test_el_informe_lee_la_corrida_con_sus_rutas_y_componentes(con_jev):

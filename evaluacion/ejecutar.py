@@ -24,7 +24,8 @@ una pregunta, la atiende el agente general y queda anotado (``fallas_clasificado
 --repetir-saturadas). Si pasa en ``CLASIFICADOR_SEGUIDAS`` seguidas o en muchas, la corrida se
 detiene: seguir mediría el agente general y no la arquitectura.
 
-De cada pregunta queda por qué ruta fue, qué agentes la atendieron y el consumo de cada componente
+De cada pregunta queda por qué ruta fue, qué agentes la atendieron, qué herramientas y bloques del
+prompt recibió el que respondió en la primera vuelta, y el consumo de cada componente
 (clasificador, cada agente y la unión): lo deja el motor en su ``Rastro``.
 
 Uso: ver ``AYUDA`` (lo que muestra --help). Guía completa: evaluacion/GUIA_CORRIDA.txt.
@@ -524,6 +525,7 @@ def _como_se_atendio(r: ResultadoPregunta, rastro: Rastro) -> None:
     r.ruta, r.temas, r.clasificada = rastro.ruta, list(rastro.temas), rastro.clasificada
     r.agentes, r.agentes_fallaron = list(rastro.agentes), list(rastro.fallaron)
     r.es_del_tema, r.probabilidades = rastro.es_del_tema, dict(rastro.probabilidades)
+    r.herramientas_ofrecidas, r.bloques_prompt = list(rastro.ofrecidas), list(rastro.bloques)
 
 
 def _consumo(r: ResultadoPregunta, llamadas) -> None:
@@ -599,7 +601,8 @@ def _configuracion(op: Opciones, texto_prompt: str | None, registro: dict[str, A
     inyecciones es la línea base A0: el prompt, el top_k y el modelo de producción.
 
     ``prompt_sha256`` es la del prompt que usó el agente de chat; con varios, la de sus huellas.
-    ``clasificador`` solo está si la arquitectura clasifica, con el umbral de cada paso que lo usa."""
+    ``clasificador`` solo está si la arquitectura clasifica, con los umbrales de cada paso que lo usa:
+    ``umbral`` con el nombre del paso y los demás como ``paso.umbral_…``."""
     from app.config import settings
     from app.domain.services.agent_orchestrator import SYSTEM_PROMPT
 
@@ -609,8 +612,9 @@ def _configuracion(op: Opciones, texto_prompt: str | None, registro: dict[str, A
     origen = "produccion" if set(efectivos.values()) <= {SYSTEM_PROMPT} else "arquitectura"
     corpus = registro.get("corpus") or {}
     clasificador = proc.definicion.clasificador
-    umbrales = {p.nombre: p.parametros["umbral"] for p in proc.definicion.entradas["texto"].pasos
-                if "umbral" in p.parametros}
+    umbrales = {p.nombre if nombre == "umbral" else f"{p.nombre}.{nombre}": valor
+                for p in proc.definicion.entradas["texto"].pasos
+                for nombre, valor in p.parametros.items() if nombre.startswith("umbral")}
     return {
         "arquitectura": proc.definicion.nombre,
         "arquitectura_sha256": proc.huella,

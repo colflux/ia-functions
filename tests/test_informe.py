@@ -2916,6 +2916,47 @@ def test_solo_con_el_filtro_no_hay_cifras_de_intencion():
     assert {k for k, c in m["cifras"].items() if c} == {"rechazos_falsos", "rechazos_falsos_limite", "fuera_detectadas"}
 
 
+UN_AGENTE = {**CLASIFICADOR, "umbrales": {"filtro_tema": 0.05, "detectar_temas": 0.2,
+                                          "detectar_temas.umbral_carga": 0.35}}
+
+
+def test_detectar_temas_no_se_presenta_como_reparto_entre_agentes():
+    casos = [("D01", "datos", "datos", "por_defecto", ["datos"]), ("L01", "limite", "campo", "fuera", []),
+             ("M01", "mixta", "mixta", "por_defecto", ["datos", "documentos"])]
+    inf = _con_agentes(clasificador=UN_AGENTE, casos=casos)
+    m = inf["intencion"]
+    assert {k for k, c in m["cifras"].items() if c} == {"rechazos_falsos", "rechazos_falsos_limite", "fuera_detectadas"}
+    seccion = _seccion_intencion(inf)
+    assert "Esta arquitectura no reparte la pregunta por temas" in seccion
+    assert not [k for k in ("exactitud", "al_general", "falta_tema", "tema_de_mas")
+                if informe.CIFRAS_INTENCION[k] in seccion]
+    # Las que sí reparten no lo dicen.
+    assert "no reparte la pregunta por temas" not in _seccion_intencion(_con_agentes())
+
+
+def test_la_tarjeta_muestra_lo_que_recibio_en_la_primera_vuelta_y_una_corrida_vieja_se_lee(monkeypatch):
+    titulo = "Qué recibió el agente en la primera vuelta"
+    # Una corrida sin esos dos campos: se arma igual y no aparece la tabla.
+    assert titulo not in informe.html_informe(_con_agentes())
+    recibio = {"D01": (["listar_sitios", "consultar_promedio"], ["registro"]), "D03": (["listar_sitios"], []),
+               "M01": ([], []), "F01": ([], [])}
+    de_antes = _fila_atendida
+
+    def con_primera_vuelta(i, *resto):
+        ofrecidas, bloques = recibio.get(i, (None, None))
+        return {**de_antes(i, *resto), "herramientas_ofrecidas": ofrecidas, "bloques_prompt": bloques}
+    monkeypatch.setitem(globals(), "_fila_atendida", con_primera_vuelta)
+    pagina = informe.html_informe(_con_agentes())
+
+    def tabla(i):
+        tarjeta = _tarjeta_de(pagina, i)
+        return tarjeta[tarjeta.index(titulo):].split("</table>")[0]
+    assert "listar_sitios, consultar_promedio" in tabla("D01") and ">registro<" in tabla("D01")
+    assert "listar_sitios" in tabla("D03") and "ninguno" in tabla("D03")
+    assert "respondieron varios agentes" in tabla("M01") and "ninguna" in tabla("F01")
+    assert titulo not in _tarjeta_de(pagina, "D02")
+
+
 def test_la_mixta_del_banco_se_mide_como_en_medir_intencion():
     from evaluacion.medir_intencion import Caso, _correcta
     for esperada, temas_banco in (("mixta", None), ("fuera", frozenset()), ("datos", frozenset({"datos"}))):

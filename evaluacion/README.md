@@ -70,8 +70,9 @@ imágenes y los grupos no se evalúan.
 
 ### Medir el clasificador y las arquitecturas por intención
 
-`filtro-tema`, `agentes`, `agentes-busqueda` y `agentes-union` clasifican cada pregunta del chat con JEV
-(TypeSafe). Antes de medir una de ellas, en este orden:
+`un-agente`, `agentes`, `agentes-busqueda` y `agentes-union` clasifican cada pregunta del chat con JEV
+(TypeSafe). En `un-agente` los temas no reparten la pregunta entre agentes: eligen las herramientas y los
+bloques del prompt de la primera vuelta. Antes de medir una de ellas, en este orden:
 
 1. **Revisar el banco contra la copia de la API** (no gasta):
    `.venv/bin/python -m evaluacion.revisar_banco --copia evaluacion/datos/copia_api.json`.
@@ -103,6 +104,9 @@ Lo que cada corrida guarda por pregunta, en `preguntas.csv`, para comparar arqui
   `por_defecto`), o vacía si la contestó un texto fijo antes de elegirla.
 - `agentes` y `agentes_fallaron`: los que se llamaron, en orden, y los que no entregaron (de una mixta).
 - `temas`, `clasificada`, `es_del_tema`, `probabilidades` (una por tema) y `fallas_clasificador`.
+- `herramientas_ofrecidas` y `bloques_prompt`: lo que recibió en la primera vuelta el agente que respondió.
+  Vacíos si la contestó un texto fijo o respondieron varios agentes; una corrida anterior no los trae y
+  el informe dice «sin dato» o no muestra esa tabla.
 - `consumo_por_componente`: el consumo del turno separado por parte (tokens, llamadas y espera), en el
   orden en que empezaron. Las esperas de agentes que trabajan a la vez se traslapan.
 

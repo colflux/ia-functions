@@ -10,8 +10,9 @@ Una corrida deja, en su carpeta de ``evaluacion/resultados/<corrida>/``:
   el proveedor respondió 401, 402, 403 o 404, o ``{"causa", "pregunta", "preguntas", "motivo"}`` si
   el servidor MCP falló en varias preguntas seguidas (``infraestructura_mcp``) o el clasificador no
   respondió en muchas (``clasificador``).
-  Por pregunta trae también cómo la atendió el motor (ruta, agentes, temas, probabilidades) y su
-  consumo por componente; una corrida anterior no los tiene, y eso es «sin dato», no cero.
+  Por pregunta trae también cómo la atendió el motor (ruta, agentes, temas, probabilidades,
+  herramientas de la primera vuelta y bloques del prompt) y su consumo por componente; una corrida
+  anterior no los tiene, y eso es «sin dato», no cero.
 - ``preguntas.csv``: una fila por pregunta ejecutada, columnas ``COLUMNAS_PREGUNTA``.
 - ``resumen.csv``: una fila por ámbito (global, cada categoría, provisionales), columnas
   ``COLUMNAS_RESUMEN``.
@@ -282,6 +283,10 @@ class ResultadoPregunta:
     clasificada: bool = False  # se le preguntó al clasificador
     es_del_tema: float | None = None  # None: no se clasificó o el clasificador no respondió
     probabilidades: dict[str, float] = field(default_factory=dict)  # tema → probabilidad
+    # Lo que recibió en la primera vuelta el agente que respondió. None: sin dato (corrida anterior);
+    # lista vacía: lo contestó un texto fijo o respondieron varios agentes.
+    herramientas_ofrecidas: list[str] | None = None
+    bloques_prompt: list[str] | None = None  # los de ``prompt_por_pregunta``; vacía también si no lo usa
     # Por qué no respondió el clasificador en cada turno en que falló («turno previo: …» si no es el
     # medido). La pregunta la atendió el agente general.
     fallas_clasificador: list[str] = field(default_factory=list)
@@ -306,7 +311,8 @@ COLUMNAS_PREGUNTA = [
     "propuesta_pendiente", "falta_insumo", "llamadas_llm_previas", "tokens_entrada_previos",
     "tokens_salida_previos", "fallo_bot", "causa_saturado", "consumo_perdido",
     "intento", "sin_respuesta_a_tiempo", "ruta", "agentes", "agentes_fallaron", "temas", "clasificada",
-    "es_del_tema", "probabilidades", "fallas_clasificador", "consumo_por_componente",
+    "es_del_tema", "probabilidades", "herramientas_ofrecidas", "bloques_prompt", "fallas_clasificador",
+    "consumo_por_componente",
 ]
 
 METRICAS = [

@@ -61,8 +61,9 @@ Intención y agentes: por qué ruta fue cada pregunta frente a la intención del
 mixtas detectadas, al agente general, rechazos falsos, «falta un tema o es otro» (meta: máximo 5 %) y
 «tema de más» (sin meta), como las define medir_intencion.evaluar, cada cifra con su número
 de casos), y los tokens, el costo y la espera de cada componente (clasificador, cada agente y la
-unión) y de cada intención. Sale de lo que guarda la corrida; una corrida anterior no lo tiene y se
-muestra «sin dato», no cero.
+unión) y de cada intención. Si los temas no reparten la pregunta sino que eligen las herramientas
+(``detectar_temas``), no hay cifras de reparto y se dice por qué. Sale de lo que guarda la corrida; una
+corrida anterior no lo tiene y se muestra «sin dato», no cero.
 
 Con --comparar-con va además la regla de decisión del 9 de diciembre de 2026, punto por punto
 (``regla_decision``), con las preguntas que están en los dos informes. La decisión es de las personas.
@@ -1993,7 +1994,9 @@ def _atencion(fila: dict[str, Any] | None) -> dict[str, Any] | None:
     return {"ruta": fila.get("ruta"), "agentes": list(fila["agentes"]),
             "agentes_fallaron": list(fila.get("agentes_fallaron") or []), "temas": list(fila.get("temas") or []),
             "clasificada": clasificada, "sin_clasificador": clasificada and tema is None, "es_del_tema": tema,
-            "probabilidades": dict(fila.get("probabilidades") or {})}
+            "probabilidades": dict(fila.get("probabilidades") or {}),
+            # None: la corrida es anterior a estos dos datos.
+            "herramientas_ofrecidas": fila.get("herramientas_ofrecidas"), "bloques_prompt": fila.get("bloques_prompt")}
 
 
 def _medido(fila: dict[str, Any] | None, modelo: str | None) -> dict[str, Any] | None:
@@ -2045,12 +2048,13 @@ def medidas_intencion(preguntas: list[dict[str, Any]], clasificador: dict[str, A
     aquellas en las que el clasificador no respondió.
 
     ``estado``: ``con_dato``, ``sin_dato`` (corrida anterior a este registro) o ``no_aplica`` (la
-    arquitectura no clasifica). Una cifra en None no aplica: ningún paso de la arquitectura la decide."""
+    arquitectura no clasifica). Una cifra en None no aplica: ningún paso de la arquitectura la decide.
+    ``temas_eligen_herramientas``: los temas no reparten la pregunta entre agentes (``detectar_temas``)."""
     casos = [(q, a) for q in preguntas if q.get("intencion") not in (None, "", "fija")
              for a in (x.get("atencion") for x in q["por_repeticion"])]
     con = [(q, a) for q, a in casos if a]
     base = {"estado": "con_dato", "casos_sin_dato": len(casos) - len(con), "cifras": {}, "sin_clasificador": None,
-            "por_codigo": None, "mixtas_al_general": None}
+            "por_codigo": None, "mixtas_al_general": None, "temas_eligen_herramientas": False}
     if not con:
         return {**base, "estado": "sin_dato"}
     if not clasificador:
@@ -2084,7 +2088,7 @@ def medidas_intencion(preguntas: list[dict[str, Any]], clasificador: dict[str, A
         "fuera_detectadas": _cifra_de(fuera, reconocidas, [x for x in fuera if x not in reconocidas]) if filtra else None,
     }
     return {**base, "cifras": cifras, "casos": len(medidos), "sin_clasificador": _cifra_de(con, sin_jev),
-            "por_codigo": _cifra_de(con, codigo),
+            "por_codigo": _cifra_de(con, codigo), "temas_eligen_herramientas": "detectar_temas" in umbrales,
             "mixtas_al_general": len([x for x in general if x in vistas])}
 
 
@@ -3813,7 +3817,10 @@ def _glosario(inf: dict[str, Any]) -> str:
         ("Ruta y agente", "La ruta es a dónde mandó el bot la pregunta según sus temas: al agente de ese tema, a varios "
          "si es mixta, a un rechazo cortés si no es del tema, o al agente general si no estaba claro. Cada agente "
          "tiene sus instrucciones y herramientas; en algunas arquitecturas, la «unión» redacta una sola respuesta "
-         "con lo que encontraron varios."),
+         "con lo que encontraron varios. En otras responde un solo agente y los temas no reparten la pregunta: "
+         "eligen lo que recibe en la primera vuelta."),
+        ("Primera vuelta", "La primera vez que el bot le pasa la pregunta al modelo. Puede llevar solo algunas "
+         "herramientas y algunos bloques de las instrucciones, según los temas; desde la segunda van todos."),
         ("Clasificador", "El modelo que, antes de responder, da la probabilidad de que la pregunta sea del proyecto y "
          "de que toque cada tema."),
         ("Etiqueta", "Un tema transversal para filtrar, del vocabulario cerrado del banco"
@@ -4422,6 +4429,10 @@ def _tarjeta(q: dict[str, Any], nombres: list[str], precios: dict[str, list[floa
                     f" <strong>(no terminó: {_e(', '.join(a['agentes_fallaron']))})</strong>"
                     if a["agentes_fallaron"] else ""),
                 _e(", ".join(a["temas"]) or "ninguno"), _e(_probabilidades(a))])] for k, a in enumerate(atenciones)]))
+    if any(a and a["herramientas_ofrecidas"] is not None for a in atenciones):
+        partes.append("<h3>Qué recibió el agente en la primera vuelta</h3>" + _tabla(
+            ["Repetición", "Herramientas", "Bloques del prompt"],
+            [[nombres[k], *_primera_vuelta(a)] for k, a in enumerate(atenciones)]))
     # En qué falló y la respuesta del bot, juntos por repetición (abierta si no fue correcta)
     bloques = []
     alguna_falla = False
@@ -4625,6 +4636,16 @@ def _nombre_ruta(ruta: str | None) -> str:
     return "texto fijo" if ruta is None else NOMBRE_RUTA.get(ruta, ruta)
 
 
+def _primera_vuelta(a: dict[str, Any] | None) -> list[str]:
+    """Las herramientas y los bloques del prompt que recibió el agente que respondió."""
+    if a is None or a["herramientas_ofrecidas"] is None:
+        return ["<span class=suave>sin dato</span>"] * 2
+    if not a["herramientas_ofrecidas"]:
+        return [f"<span class=suave>{'respondieron varios agentes' if len(a['agentes']) > 1 else 'ninguna'}</span>",
+                "<span class=suave>—</span>"]
+    return [_e(", ".join(a["herramientas_ofrecidas"])), _e(", ".join(a["bloques_prompt"] or []) or "ninguno")]
+
+
 def _probabilidades(a: dict[str, Any]) -> str:
     if a["es_del_tema"] is None:
         return "el clasificador no respondió" if a["sin_clasificador"] else "no se clasificó"
@@ -4655,6 +4676,11 @@ def intencion_html(inf: dict[str, Any]) -> str:
         partes.append(f"<p class=suave>Sobre {_plural(m['casos'], 'caso')} (una pregunta en una repetición), según la "
                       "intención que tiene en el banco. Cuentan también las que están en prueba o sin calificar: la "
                       "ruta no depende del juez.</p>")
+        if m["temas_eligen_herramientas"]:
+            partes.append("<p>Esta arquitectura no reparte la pregunta por temas: responde un solo agente, y los temas "
+                          "eligen las herramientas y los bloques del prompt que recibe en la primera vuelta. Solo el "
+                          "registro de una medición va a otro agente. Por eso aquí no hay cifras de reparto; lo que "
+                          "recibió en cada pregunta está en el detalle por pregunta.</p>")
         fallan = {"exactitud", "mixtas_detectadas", "fuera_detectadas"}
         notas = {"falta_tema": f"Meta: máximo {round(META_FALTA_TEMA * 100)}\u00a0%",
                  "tema_de_mas": "Sin meta: la atiende el agente mixto, que gasta más", "al_general": m["mixtas_al_general"]

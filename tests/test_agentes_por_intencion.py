@@ -1,4 +1,5 @@
-"""Las cuatro arquitecturas con filtro de tema y agentes por intención, por /chat.
+"""Las cuatro arquitecturas que clasifican la pregunta, por /chat. Lo propio de un-agente está en
+test_un_agente.py.
 
 Todas llevan además las mejoras de actual-mejorada, que se prueban en test_actual_mejorada.py.
 
@@ -7,6 +8,7 @@ modelos, JEV, las demás herramientas y la base son dobles: sin red y sin gasto.
 prueban aquí: se midieron aparte (ver los comentarios de cada YAML)."""
 
 import re
+from dataclasses import replace
 from unittest.mock import MagicMock
 
 import pytest
@@ -29,7 +31,7 @@ from app.domain.services.tool_registry import ToolRegistry
 from evaluacion.chequeos import detectar_negativa
 
 CON_AGENTES = ("agentes", "agentes-busqueda", "agentes-union")
-NUEVAS = ("filtro-tema", *CON_AGENTES)
+NUEVAS = ("un-agente", *CON_AGENTES)
 DATOS = {"listar_sitios", "consultar_mediciones", "consultar_ultima_medicion", "consultar_promedio",
          "consultar_datos_campo", "consultar_archivos_subidos", "consultar_mediciones_chat"}
 SUYAS = {
@@ -111,6 +113,13 @@ class Base:
         return MagicMock(**{"fetchone.return_value": None})  # nunca avisa que está repetida
 
 
+def quien_llama(definicion, prompt) -> str:
+    """El agente que manda ese prompt. Con prompt_por_pregunta, la primera vuelta solo trae seguro la base."""
+    (agente,) = [n for n, a in definicion.agentes.items() if a.prompt and prompt.startswith(
+        a.prompt_por_pregunta.base if a.prompt_por_pregunta else a.prompt)]
+    return agente
+
+
 class Chat:
     """El servicio con una arquitectura. Cada agente contesta con su guion; el que no tiene, falla."""
 
@@ -123,7 +132,7 @@ class Chat:
 
     # el modelo de texto: se sabe qué agente llama por el prompt que manda
     def converse(self, mensajes, herramientas, prompt=None, solo_texto=False):
-        (agente,) = [n for n, a in self.definicion.agentes.items() if a.prompt and prompt.startswith(a.prompt)]
+        agente = quien_llama(self.definicion, prompt)
         self.llamadas.append((agente, {t.name for t in herramientas}, list(mensajes)))
         self.envios.append({"agente": agente, "prompt": prompt, "herramientas": list(herramientas),
                             "mensajes": list(mensajes), "solo_texto": solo_texto})
@@ -198,12 +207,18 @@ def test_arranca_solo_con_cambiar_la_variable(abrir, nombre, caplog):
 
 @pytest.mark.parametrize("nombre", NUEVAS)
 def test_el_general_y_lo_que_no_es_el_chat_son_los_de_actual_mejorada(nombre):
-    """Archivos, imágenes y grupos, con sus agentes, prompts y límites; el general y la salida del chat."""
+    """Archivos, imágenes y grupos, con sus agentes, prompts y límites; el general y la salida del chat.
+    En un-agente, el general cambia en cómo elige las herramientas y en cómo arma el prompt, y en nada más."""
     nueva, mejorada = cargar_arquitectura(nombre), cargar_arquitectura("actual-mejorada")
     for entrada in set(mejorada.entradas) - {"texto"}:
         assert nueva.entradas[entrada] == mejorada.entradas[entrada], entrada
     for agente, definido in mejorada.agentes.items():
-        assert nueva.agentes[agente] == definido, agente
+        suyo = nueva.agentes[agente]
+        if (nombre, agente) == ("un-agente", "general"):
+            suyo = replace(suyo, prompt=definido.prompt, fragmentos=definido.fragmentos, prompt_por_pregunta=None,
+                           herramientas=replace(suyo.herramientas,
+                                                primera_vuelta=definido.herramientas.primera_vuelta))
+        assert suyo == definido, agente
     assert nueva.entradas["texto"].salida == mejorada.entradas["texto"].salida
 
 
@@ -224,16 +239,17 @@ def test_cada_agente_lleva_las_mejoras_que_le_sirven(nombre):
         previas = {p.nombre for p in agente.antes}
         assert ("seguimiento_de_registro" in previas) == ("registrar_medicion" in SUYAS[agente.nombre])
     for agente in definidos.values():  # todo el que le escribe a la persona
-        assert (agente.fragmentos[-1:] == ("lenguaje_sencillo",)) == (bool(agente.herramientas) or
-                                                                      agente.nombre == "union"), agente.nombre
+        assert ("lenguaje_sencillo" in agente.fragmentos) == (bool(agente.herramientas) or
+                                                              agente.nombre == "union"), agente.nombre
 
 
 @pytest.mark.parametrize("nombre", NUEVAS)
 def test_los_umbrales_son_los_medidos(nombre):
     a = cargar_arquitectura(nombre)
-    pasos = {p.nombre: p.parametros.get("umbral") for p in a.entradas["texto"].pasos}
-    intencion = {} if nombre == "filtro-tema" else {"clasificar_intencion": 0.35}
-    assert pasos == {"respuestas_fijas_cortas": None, "dictado_con_sesion": None, "filtro_tema": 0.05, **intencion}
+    pasos = {p.nombre: dict(p.parametros) for p in a.entradas["texto"].pasos}
+    temas = ({"detectar_temas": {"umbral": 0.2, "umbral_carga": 0.35}} if nombre == "un-agente"
+             else {"clasificar_intencion": {"umbral": 0.35}})
+    assert pasos == {"respuestas_fijas_cortas": {}, "dictado_con_sesion": {}, "filtro_tema": {"umbral": 0.05}, **temas}
     assert a.clasificador.modelo == "jev-1.13.0" and {x.modelo for x in a.agentes.values()} == {
         "env_texto", "env_imagenes"}
 
@@ -412,7 +428,7 @@ def test_un_seguimiento_no_se_rechaza_y_llega_con_su_contexto(abrir, nombre):
 @pytest.mark.parametrize("nombre", NUEVAS)
 def test_una_medicion_dictada_se_guarda_una_sola_vez_y_solo_con_confirmo(abrir, nombre):
     chat = abrir(nombre)
-    agente = "general" if nombre == "filtro-tema" else "carga"
+    agente = "carga"
     dicho = {"sitio": "105", "fecha": "hoy", "gas": "CO2", "valor": 3.2, "unidad": "umol_m2_s"}
 
     chat.guion(**{agente: [pide(("registrar_medicion", dicho)), dice("¿Fue de día o de noche?")]})
@@ -468,7 +484,7 @@ def con_mediciones(chat):
 def test_el_excel_se_ofrece_y_se_acepta(abrir, nombre):
     chat = abrir(nombre)
     con_mediciones(chat)
-    agente = "general" if nombre == "filtro-tema" else "datos"
+    agente = "general" if nombre == "un-agente" else "datos"
     chat.clasificacion = jev("datos")
     chat.guion(**{agente: [pide(("consultar_mediciones", {"gas": "CH4"})), dice("Hay 2 registros.")]})
     r = chat.preguntar("mediciones de CH4 en el sitio 105", SESION)

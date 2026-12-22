@@ -454,7 +454,7 @@ d. Verificar la copia (paso 11). Juzgar la repetición (paso 12). GASTA: TypeSaf
    Las cifras nuevas del informe, en «Intención y agentes», son «Falta un tema o es otro» (meta: máximo
    5 %) y «Tema de más» (sin meta). Los precios y --fecha-precios del paso 14 valen igual.
 
-Las demás arquitecturas (filtro-tema, agentes, agentes-busqueda, actual-mejorada) siguen disponibles con
+Las demás arquitecturas (un-agente, agentes, agentes-busqueda, actual-mejorada) siguen disponibles con
 --arquitectura. No se miden una por una: sirven si después hace falta saber qué cambio causó una
 diferencia, y entonces se miden con el mismo procedimiento.
 

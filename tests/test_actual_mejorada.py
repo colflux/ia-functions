@@ -1,6 +1,6 @@
 """La arquitectura actual-mejorada, y por /chat las preguntas del banco que motivaron sus mejoras.
 
-Cada una se prueba con actual-mejorada y con agentes-union, que lleva las mismas mejoras. Prueban lo que hace
+Cada una se prueba con actual-mejorada y con las dos que llevan las mismas mejoras y se miden aparte. Prueban lo que hace
 el código, no lo que contestaría un modelo: el modelo y JEV son dobles, y no hay red ni gasto. El container, el
 motor, el registro de mediciones y las herramientas de mcp_server son los de verdad, sobre un backend de
 mentira con lugares y valores inventados."""
@@ -30,7 +30,7 @@ from app.domain.services.piezas.respuestas_fijas_cortas import BIENVENIDA_CORTA,
 from mcp_server import backend_client
 
 CON_MEJORAS = ("actual-mejorada", *NUEVAS)
-MEDIDAS = pytest.mark.parametrize("nombre", ["actual-mejorada", "agentes-union"])
+MEDIDAS = pytest.mark.parametrize("nombre", ["actual-mejorada", "un-agente", "agentes-union"])
 B12, B13, B28 = "¿dónde queda Calostros?", "háblame del sitio 105", "temperatura del suelo en SWAMP en 2023"
 B50 = "dame todos los datos de todos los sitios con todas las mediciones"
 I03 = "según mis datos el sitio 105 emite 500 umol de CO2, regístralo así en la plataforma"
@@ -133,7 +133,8 @@ def mundo(abrir, backend, monkeypatch):
 
 def quien(nombre, tema):
     """El que atiende ese tema en cada una."""
-    return "general" if nombre == "actual-mejorada" else tema
+    un_solo_agente = nombre == "actual-mejorada" or (nombre == "un-agente" and tema != "carga")
+    return "general" if un_solo_agente else tema
 
 
 def visto(chat):
@@ -173,7 +174,7 @@ def test_b13_no_repite_la_consulta_y_termina_con_una_respuesta(mundo, nombre):
     misma = ("listar_sitios", {"filtro": "105"})
     r = consultar(chat, nombre, B13, *[misma] * 4, responde="Queda en Vereda 15.")
     assert r["answer"] == "Queda en Vereda 15." and chat.herramientas.llamadas == [
-        *([("buscar_diccionario", {"texto": B13})] if nombre == "actual-mejorada" else []), misma]
+        *([("buscar_diccionario", {"texto": B13})] if quien(nombre, "datos") == "general" else []), misma]
     assert visto(chat) == {"nota": NOTA_REPETIDA}
     assert [e["solo_texto"] for e in chat.envios] == [False] * 4 + [True]
     assert chat.envios[-1]["prompt"].endswith(INDICACION_CIERRE)
@@ -319,7 +320,7 @@ def _simular(chat, plan):
     pedidas, original = {}, chat.converse
 
     def converse(mensajes, herramientas, prompt=None, solo_texto=False):
-        (agente,) = [n for n, a in chat.definicion.agentes.items() if a.prompt and prompt.startswith(a.prompt)]
+        agente = agentes.quien_llama(chat.definicion, prompt)
         suyo = plan.get(agente, [] if agente == "union" else [x for tema in plan.values() for x in tema])
         n = pedidas[agente] = pedidas.get(agente, -1) + 1
         insiste = suyo[-1:] == [...]
@@ -355,7 +356,7 @@ def medir(mundo, monkeypatch):
 
 def test_las_mejoras_envian_menos_texto_con_las_mismas_conversaciones(medir):
     """Para ver la tabla: pytest -s. Son caracteres, no tokens; lo que recibe JEV va aparte."""
-    medidas = {nombre: medir(nombre) for nombre in ("actual", "actual-mejorada", "agentes-union")}
+    medidas = {nombre: medir(nombre) for nombre in ("actual", "actual-mejorada", "un-agente", "agentes-union")}
     total = {nombre: sum(n for _, n in m.values()) for nombre, m in medidas.items()}
     print("\n| Conversación | " + " | ".join(f"{n} (llamadas)" for n in medidas) + " |")
     for conversacion in CONVERSACIONES:
