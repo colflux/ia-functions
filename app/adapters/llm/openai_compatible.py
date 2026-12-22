@@ -15,7 +15,8 @@ import json
 import logging
 import time
 
-from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
+import httpx
+from openai import APIConnectionError, APIStatusError, APITimeoutError, DefaultHttpxClient, OpenAI
 
 from app.adapters.llm.consumo import construir_consumo
 from app.adapters.llm.errores import causa
@@ -32,11 +33,20 @@ logger = logging.getLogger("uvicorn.error")
 
 TIEMPO_MAXIMO = 45  # segundos por llamada; Nginx corta a los 120 y puede haber varias vueltas
 PAUSA_CUOTA = 20    # segundos sin usar un proveedor tras un 429 que no dice cuánto esperar
+# httpx cierra una conexión ociosa a los 5 s por defecto. Con 30 s, dos llamadas separadas unos
+# segundos reusan la conexión y se ahorra el apretón TLS. Si el proveedor la cerró antes, httpcore
+# la detecta al reusarla y abre otra: no hace falta reintentar.
+CONEXION_OCIOSA_S = 30.0
 
 
 class OpenAICompatibleProvider(LLMProvider):
     def __init__(self, api_key: str, base_url: str, model: str, nombre: str = "") -> None:
-        self._client = OpenAI(api_key=api_key, base_url=base_url, max_retries=0, timeout=TIEMPO_MAXIMO)
+        # DefaultHttpxClient trae los valores de la librería (límites y cabeceras); solo cambia la
+        # duración de las conexiones ociosas.
+        http = DefaultHttpxClient(timeout=TIEMPO_MAXIMO, limits=httpx.Limits(
+            max_connections=1000, max_keepalive_connections=100, keepalive_expiry=CONEXION_OCIOSA_S))
+        self._client = OpenAI(api_key=api_key, base_url=base_url, max_retries=0, timeout=TIEMPO_MAXIMO,
+                              http_client=http)
         self._model = model
         self.nombre = nombre or model
 

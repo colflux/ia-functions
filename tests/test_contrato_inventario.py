@@ -42,6 +42,8 @@ LISTA_BLANCA = {
 EXCLUIDOS = {
     "app/adapters/llm/ollama.py": "POST /api/chat va a Ollama, no al backend",
     "app/adapters/web/descarga_publica.py": "URLs prefirmadas públicas del bucket, no el backend",
+    "app/adapters/llm/openai_compatible.py": "provee el LLM (API OpenAI-compatible del proveedor), no el backend; "
+                                             "importa httpx solo para fijar el plazo de conexiones ociosas",
 }
 MODULOS_HTTP = {"httpx", "requests", "aiohttp", "urllib3"}
 SUBMODULOS_HTTP = {"urllib.request", "http.client"}  # urllib.parse no hace peticiones

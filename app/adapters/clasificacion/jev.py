@@ -21,6 +21,7 @@ from importlib.resources import files
 from types import MappingProxyType
 from typing import Any
 
+import httpx2
 from typesafe_sdk import (
     Noul, RetryPolicy, SystemOneResponse, TypeSafeAPIConnectionError, TypeSafeAPIError,
     TypeSafeAPIResponseValidationError, TypeSafeClient,
@@ -36,6 +37,10 @@ ES_DEL_TEMA = "es_del_tema"
 PREGUNTAS = (ES_DEL_TEMA, *TEMAS)
 
 PLAZO_S = 3.0           # espera total de una pregunta, con conexión incluida
+# La librería cierra una conexión ociosa a los 5 s (valor de httpx2). Con 30 s, dos preguntas
+# separadas por unos segundos reusan la conexión y se ahorra el apretón TLS. Una conexión que el
+# servidor cierra antes la detecta httpcore2 al reusarla y abre otra: no hace falta reintentar.
+CONEXION_OCIOSA_S = 30.0
 FALLAS_SEGUIDAS = 3     # tras estas se deja de llamar
 PAUSA_S = 60.0          # y este rato después se prueba con una sola pregunta
 MAX_PREGUNTA = 2000     # caracteres que se mandan; un mensaje más largo se clasifica por su comienzo
@@ -131,8 +136,10 @@ class ClasificadorJev(ClasificadorIntencion):
 
     def _crear_cliente(self, api_key: str) -> TypeSafeClient | None:
         try:
+            http = httpx2.Client(timeout=self._plazo_s, limits=httpx2.Limits(
+                max_connections=100, max_keepalive_connections=20, keepalive_expiry=CONEXION_OCIOSA_S))
             return TypeSafeClient(api_key=api_key, model=self._modelo, timeout=self._plazo_s,
-                                  retry=RetryPolicy(max_retries=0))
+                                  retry=RetryPolicy(max_retries=0), http_client=http)
         except Exception as exc:  # p. ej. una llave con espacios o caracteres raros
             logger.warning("CLASIFICADOR no se pudo preparar: %s", causa(exc))
             return None
