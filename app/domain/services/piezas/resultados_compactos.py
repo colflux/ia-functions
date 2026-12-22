@@ -18,7 +18,8 @@ class ResultadosCompactos(Ajuste):
         self._max_sitios = max_sitios
         self._max_filas = max_filas
 
-    def ajustar(self, herramienta: str, resultado: dict[str, Any]) -> dict[str, Any]:
+    def ajustar(self, herramienta: str, resultado: dict[str, Any],
+                argumentos: dict[str, Any] | None = None) -> dict[str, Any]:
         return compactar(herramienta, resultado, self._max_sitios, self._max_filas)
 
 

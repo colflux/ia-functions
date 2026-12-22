@@ -110,6 +110,7 @@ class DefPieza:
     herramienta: str | None = None  # la que el agente debe tener para que la pieza sirva
     rutas: tuple[str, ...] = ()     # las que puede elegir: la entrada debe tenerlas todas
     clasifica: bool = False         # usa el clasificador de la arquitectura
+    antes_de: str | None = None     # si el agente tiene las dos, esta va primero en la lista
 
 
 PIEZAS = {
@@ -122,6 +123,10 @@ PIEZAS = {
     "diccionario_previo": DefPieza("texto", "antes", _PARECIDO, "buscar_diccionario"),
     "documentos_previos": DefPieza("texto", "antes", {"parecido_minimo": Parametro(DECIMAL, 0, 1),
                                                      "max_fragmentos": Parametro(ENTERO, 1, 10)}, "buscar_documentos"),
+    # Cuenta sobre el resultado completo: por eso va antes del recorte. `proyectos` son los nombres
+    # que no son sitios.
+    "avisos_de_lugar": DefPieza("texto", "ajustes", {"proyectos": Parametro(LISTA)},
+                                antes_de="resultados_compactos"),
     # Topes de lo que ve el modelo: el Excel, las fuentes y las piezas de salida usan el resultado completo.
     "resultados_compactos": DefPieza("texto", "ajustes", {"max_sitios": Parametro(ENTERO, 1, 50),
                                                          "max_filas": Parametro(ENTERO, 1, 30)}),

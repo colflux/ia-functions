@@ -11,6 +11,7 @@ from typing import Any
 
 from app.domain.arquitectura.definicion import Pieza
 from app.domain.ports.clasificador_intencion import ClasificadorIntencion
+from app.domain.services.piezas.avisos_de_lugar import AvisosDeLugar
 from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
 from app.domain.services.piezas.documentos_previos import DocumentosPrevios
 from app.domain.services.piezas.frase_diccionario import FraseDiccionario
@@ -37,6 +38,7 @@ CONSTRUCTORES: dict[str, Callable[..., Any]] = {
     "clasificar_intencion": lambda servicios, umbral: ClasificarIntencion(servicios.clasificador, umbral),
     "diccionario_previo": lambda servicios, **parametros: DiccionarioPrevio(servicios.tools, **parametros),
     "documentos_previos": lambda servicios, **parametros: DocumentosPrevios(servicios.tools, **parametros),
+    "avisos_de_lugar": lambda servicios, **parametros: AvisosDeLugar(**parametros),
     "resultados_compactos": lambda servicios, **parametros: ResultadosCompactos(**parametros),
     "texto_plano": lambda servicios: TextoPlano(),
     "sin_tablas_ni_citas": lambda servicios: SinTablasNiCitas(),

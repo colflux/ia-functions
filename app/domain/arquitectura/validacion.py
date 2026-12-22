@@ -364,6 +364,9 @@ class _Validador:
             if any(p.nombre == nombre for p in piezas):
                 self.error(lugar, f"la pieza «{nombre}» está repetida")
                 continue
+            if tarde := next((p.nombre for p in piezas if p.nombre == definida.antes_de), None):
+                self.error(lugar, f"la pieza «{nombre}» va antes de «{tarde}»")
+                continue
             valores = self._parametros(nombre, definida, parametros, f"{lugar}.{nombre}")
             piezas.append(Pieza(nombre, MappingProxyType(valores)))
         return tuple(piezas)
@@ -387,7 +390,7 @@ class _Validador:
             if parametro.tipo in (cat.ENTERO, cat.DECIMAL):
                 valores[nombre] = self._numero(crudos, nombre, lugar, parametro)
             elif parametro.tipo == cat.LISTA:
-                valores[nombre] = self._textos(crudos, nombre, lugar, que="valor", opciones=parametro.opciones)
+                valores[nombre] = self._textos(crudos, nombre, lugar, que="valor", opciones=parametro.opciones or None)
             elif parametro.tipo == cat.INSTRUCCION:
                 valores[nombre] = self._texto(crudos, nombre, lugar)
         return valores
