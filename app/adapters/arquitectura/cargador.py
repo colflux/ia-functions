@@ -1,5 +1,6 @@
-"""Lee las arquitecturas de app/arquitecturas/<nombre>.yaml y sus fragmentos de
-prompt (app/arquitecturas/prompts/<fragmento>.txt), y las entrega ya validadas.
+"""Lee las arquitecturas de app/arquitecturas/<nombre>.yaml, sus fragmentos de
+prompt (app/arquitecturas/prompts/<fragmento>.txt) y sus descripciones de
+herramientas (app/arquitecturas/herramientas/<archivo>.yaml), y las entrega ya validadas.
 
 El archivo se trata como no confiable: se lee con el cargador seguro de PyYAML
 (una etiqueta que pida crear objetos de Python es un error, no se ejecuta), sin
@@ -19,6 +20,7 @@ from app.domain.arquitectura.validacion import (
 
 CARPETA = Path(__file__).resolve().parents[2] / "arquitecturas"
 PROMPTS = "prompts"
+HERRAMIENTAS = "herramientas"
 
 
 def cargar_arquitectura(nombre: str, carpeta: Path = CARPETA) -> Arquitectura:
@@ -32,12 +34,8 @@ def cargar_arquitectura(nombre: str, carpeta: Path = CARPETA) -> Arquitectura:
     if texto is None:
         disponibles = ", ".join(arquitecturas_disponibles(carpeta)) or "ninguna"
         raise ErrorArquitectura(archivo, [f"archivo: no existe; arquitecturas disponibles: {disponibles}"])
-    datos, errores = _interpretar(texto, archivo)
-    if not lugares_con_llaves(datos):
-        # Una llave en un comentario no llega a los datos, pero igual queda publicada.
-        errores += [f"línea {n}: hay un valor con aspecto de llave de proveedor. Las llaves van solo en el .env"
-                    for n, linea in enumerate(texto.splitlines(), 1) if parece_llave(linea)]
-    return validar(datos, archivo, _fragmentos(carpeta), nombre, errores)
+    datos, errores = _datos(texto, archivo)
+    return validar(datos, archivo, _fragmentos(carpeta), nombre, errores, _descripciones(carpeta))
 
 
 def arquitecturas_disponibles(carpeta: Path = CARPETA) -> list[str]:
@@ -64,6 +62,33 @@ def _fragmentos(carpeta: Path) -> dict[str, str]:
             if texto is not None:
                 fragmentos[ruta.stem] = texto.removesuffix("\n")
     return fragmentos
+
+
+def _descripciones(carpeta: Path) -> dict[str, tuple[Any, list[str]]]:
+    """Cada archivo de herramientas/ por nombre, con sus datos y lo que falló al leerlo. Un archivo
+    dañado solo detiene a la arquitectura que lo pide."""
+    archivos = {}
+    for ruta in sorted((carpeta / HERRAMIENTAS).glob("*.yaml")):
+        if not IDENTIFICADOR.fullmatch(ruta.stem):
+            continue
+        archivo = f"{carpeta.name}/{HERRAMIENTAS}/{ruta.name}"
+        try:
+            texto = _leer(ruta, archivo)
+            if texto is not None:
+                archivos[ruta.stem] = _datos(texto, archivo)
+        except ErrorArquitectura as exc:
+            archivos[ruta.stem] = (None, list(exc.errores))
+    return archivos
+
+
+def _datos(texto: str, archivo: str) -> tuple[Any, list[str]]:
+    """Los datos del YAML y los problemas de sus claves y de sus comentarios."""
+    datos, errores = _interpretar(texto, archivo)
+    if not lugares_con_llaves(datos):
+        # Una llave en un comentario no llega a los datos, pero igual queda publicada.
+        errores += [f"línea {n}: hay un valor con aspecto de llave de proveedor. Las llaves van solo en el .env"
+                    for n, linea in enumerate(texto.splitlines(), 1) if parece_llave(linea)]
+    return datos, errores
 
 
 class _Cargador(yaml.SafeLoader):

@@ -45,9 +45,19 @@ class PrimeraVuelta:
 
 
 @dataclass(frozen=True)
+class DescripcionCorta:
+    """El texto con el que se le declara una herramienta al modelo en vez del suyo. En `parametros`,
+    solo los que cambian; uno vacío se declara sin descripción."""
+    descripcion: str
+    parametros: Mapping[str, str] = field(default_factory=lambda: _VACIO)
+
+
+@dataclass(frozen=True)
 class Herramientas:
     disponibles: tuple[str, ...] | None  # None: todas las que haya registradas
     primera_vuelta: PrimeraVuelta | None = None  # None: todas las disponibles desde el principio
+    archivo_descripciones: str | None = None  # el de herramientas/ con las descripciones cortas
+    descripciones: Mapping[str, DescripcionCorta] | None = None  # None: se declaran las originales
 
 
 @dataclass(frozen=True)

@@ -7,7 +7,9 @@ import threading
 import time
 from functools import lru_cache
 
-from app.adapters.arquitectura.cargador import CARPETA, PROMPTS, arquitecturas_disponibles, cargar_arquitectura
+from app.adapters.arquitectura.cargador import (
+    CARPETA, HERRAMIENTAS, PROMPTS, arquitecturas_disponibles, cargar_arquitectura,
+)
 from app.adapters.auth.backend_user_directory import BackendUserDirectory
 from app.adapters.backend.data_model import BackendDataModel
 from app.adapters.clasificacion.consumo import ClasificadorConConsumo
@@ -222,11 +224,14 @@ def get_arquitectura(nombre: str | None = None) -> Arquitectura:
 
 
 def huella_arquitectura(definicion: Arquitectura) -> str:
-    """sha256 del YAML, de los fragmentos de prompt que usan sus agentes y, si clasifica, de los
-    textos del clasificador."""
+    """sha256 del YAML, de los fragmentos de prompt que usan sus agentes, de las descripciones de
+    herramientas que piden y, si clasifica, de los textos del clasificador."""
     fragmentos = {f for a in definicion.agentes.values() for f in (*a.fragmentos, *a.instrucciones)}
     archivos = [CARPETA / f"{definicion.nombre}.yaml",
                 *(CARPETA / PROMPTS / f"{f}.txt" for f in sorted(fragmentos))]
+    cortas = {a.herramientas.archivo_descripciones for a in definicion.agentes.values()
+              if a.herramientas and a.herramientas.archivo_descripciones}
+    archivos += [CARPETA / HERRAMIENTAS / f"{f}.yaml" for f in sorted(cortas)]
     if definicion.clasificador:
         archivos += sorted((CARPETA / PROMPTS / "clasificador").glob("*.txt"))
     huella = hashlib.sha256()

@@ -31,6 +31,7 @@ from app.domain.services.consumo import es_anonimo
 from app.domain.services.contexto import autorizacion_actual
 from app.domain.services.piezas import Servicios, construir
 from app.domain.services.piezas.cierre import INDICACION_CIERRE, NOTA_REPETIDA, es_respuesta
+from app.domain.services.piezas.declaraciones import declarar
 from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
 from app.domain.services.piezas.oferta_excel import AVISO_EXCEL, acepta_excel
 from app.domain.services.piezas.seleccion_herramientas import SeleccionHerramientas, agregar
@@ -312,7 +313,8 @@ class AgentOrchestrator:
             # probo y se descarto: con el historial lleno de llamadas el modelo
             # imitaba el protocolo en texto plano e inventaba resultados. Por eso
             # en el cierre siguen declaradas y es el proveedor quien las prohibe.
-            declaradas = visibles if vuelta == 0 else turno.disponibles
+            # Solo cambia lo que lee el modelo: el enrutador ya eligió con las originales.
+            declaradas = declarar(visibles if vuelta == 0 else turno.disponibles, agente.herramientas)
             cierre = agente.cierre_obligado and vuelta == agente.max_vueltas - 1
             if cierre:
                 reply = llm.converse(turno.mensajes, declaradas, f"{prompt}\n\n{INDICACION_CIERRE}", solo_texto=True)

@@ -1,4 +1,5 @@
-"""Los datos del asistente: las arquitecturas (.yaml) y los textos de sus prompts (prompts/*.txt).
+"""Los datos del asistente: las arquitecturas (.yaml), los textos de sus prompts (prompts/*.txt) y las
+descripciones cortas de las herramientas (herramientas/*.yaml).
 
 Este paquete es dueño de sus archivos y ofrece como constantes los textos que el código usa sin
 pasar por una arquitectura. Así cada prompt vive solo en su archivo de prompts/ y el dominio lo

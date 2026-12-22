@@ -12,8 +12,8 @@ from typing import Any
 
 from app.domain.arquitectura import catalogo as cat
 from app.domain.arquitectura.definicion import (
-    Agente, Arquitectura, Entrada, ErrorArquitectura, Herramientas, PerfilClasificador, PerfilModelo, Pieza,
-    PrimeraVuelta, Ruta, VariosAgentes,
+    Agente, Arquitectura, DescripcionCorta, Entrada, ErrorArquitectura, Herramientas, PerfilClasificador,
+    PerfilModelo, Pieza, PrimeraVuelta, Ruta, VariosAgentes,
 )
 from app.domain.arquitectura.llaves import parece_llave, visible
 from app.domain.arquitectura.prompts import huecos, unir
@@ -34,11 +34,14 @@ _QUE_ES = {cat.CHAT: "el chat", cat.TEXTO: "texto", cat.IMAGEN: "imágenes"}
 
 
 def validar(datos: Any, archivo: str, fragmentos: Mapping[str, str], nombre: str | None = None,
-            previos: Iterable[str] = ()) -> Arquitectura:
+            previos: Iterable[str] = (),
+            descripciones: Mapping[str, tuple[Any, list[str]]] | None = None) -> Arquitectura:
     """La arquitectura lista para usar, o ErrorArquitectura con todos los problemas.
     `nombre` es el que debe declarar el archivo; `previos`, errores que quien lo leyó ya
-    encontró (claves repetidas, por ejemplo) y que se informan junto con los demás."""
-    validador = _Validador(fragmentos)
+    encontró (claves repetidas, por ejemplo) y que se informan junto con los demás.
+    `descripciones`: por cada archivo de herramientas/, sus datos y los errores al leerlo;
+    solo se revisan los que algún agente pide."""
+    validador = _Validador(fragmentos, descripciones or {})
     validador.errores.extend(previos)
     arquitectura = validador.arquitectura(datos, nombre)
     if validador.errores:
@@ -70,7 +73,9 @@ def _lista(nombres: Iterable[str]) -> str:
 
 
 class _Validador:
-    def __init__(self, fragmentos: Mapping[str, str]) -> None:
+    def __init__(self, fragmentos: Mapping[str, str],
+                 descripciones: Mapping[str, tuple[Any, list[str]]]) -> None:
+        self._descripciones = descripciones
         self.errores: list[str] = []
         self._fragmentos = fragmentos
         self._agentes: Mapping[str, Any] = {}
@@ -539,7 +544,7 @@ class _Validador:
     def _herramientas(self, crudas: Any, lugar: str) -> Herramientas | None:
         if not self._mapa(crudas, lugar):
             return None
-        self._claves(crudas, lugar, ("disponibles", "primera_vuelta"), ("disponibles",))
+        self._claves(crudas, lugar, ("disponibles", "primera_vuelta", "descripciones"), ("disponibles",))
         disponibles = None
         if crudas.get("disponibles") != cat.TODAS:
             disponibles = self._nombres_herramientas(crudas, "disponibles", lugar)
@@ -556,7 +561,46 @@ class _Validador:
             mas_parecidas = self._numero(cruda, "mas_parecidas", suyo, cat.MAS_PARECIDAS) \
                 if "mas_parecidas" in cruda else 0
             primera = PrimeraVuelta(mas_parecidas, **listas)
-        return Herramientas(disponibles, primera)
+        archivo, cortas = None, None
+        if "descripciones" in crudas:
+            archivo = self._texto(crudas, "descripciones", lugar)
+            cortas = self._cortas(archivo, f"{lugar}.descripciones") if archivo else None
+        return Herramientas(disponibles, primera, archivo, cortas)
+
+    def _cortas(self, nombre: str, lugar: str) -> Mapping[str, DescripcionCorta] | None:
+        """Las descripciones cortas del archivo pedido. Que falte una herramienta no es un error
+        (se declara con la original y se avisa); que sobre un nombre sí: está mal escrito."""
+        if nombre not in self._descripciones:
+            self.error(lugar, f"no existe el archivo de descripciones {visible(nombre)}; "
+                              f"archivos: {_lista(sorted(self._descripciones))}")
+            return None
+        datos, previos = self._descripciones[nombre]
+        lugar = f"herramientas/{nombre}.yaml"
+        for previo in previos:
+            self.error(lugar, previo)
+        if previos and datos is None:
+            return None
+        con_llaves = lugares_con_llaves(datos)
+        for donde in con_llaves:
+            self.error(lugar, f"{donde}: hay un valor con aspecto de llave de proveedor. Las llaves van solo en el .env")
+        if con_llaves or not self._mapa(datos, lugar):
+            return None
+        cortas = {}
+        for herramienta, cruda in datos.items():
+            suyo = _dentro(lugar, herramienta)
+            if herramienta not in cat.HERRAMIENTAS:
+                self.error(lugar, f"herramienta desconocida {visible(herramienta)}; opciones: {_lista(cat.HERRAMIENTAS)}")
+            elif self._mapa(cruda, suyo):
+                self._claves(cruda, suyo, ("descripcion", "parametros"), ("descripcion",))
+                descripcion = self._texto(cruda, "descripcion", suyo) if "descripcion" in cruda else ""
+                parametros = cruda.get("parametros", {})
+                if not self._mapa(parametros, f"{suyo}.parametros"):
+                    parametros = {}
+                for parametro, texto in parametros.items():
+                    if not isinstance(parametro, str) or not isinstance(texto, str):
+                        self.error(f"{suyo}.parametros", f"{visible(parametro)} debe ser un nombre con un texto")
+                cortas[herramienta] = DescripcionCorta(descripcion, MappingProxyType(dict(parametros)))
+        return MappingProxyType(cortas)
 
     def _nombres_herramientas(self, crudo: Mapping, clave: str, lugar: str, vacia: bool = False) -> tuple[str, ...]:
         nombres = self._textos(crudo, clave, lugar, vacia=vacia, que="herramienta",

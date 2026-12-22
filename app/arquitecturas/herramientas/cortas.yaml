@@ -1,0 +1,87 @@
+# Descripciones cortas de las herramientas. Un agente las pide con `herramientas.descripciones: cortas`.
+# Solo cambian lo que lee el modelo: el enrutador sigue comparando la pregunta con la descripción
+# original de cada herramienta. En `parametros` van los que cambian; "" deja el parámetro sin texto.
+# Al agregar una herramienta, agrega aquí la suya (una prueba lo exige).
+
+buscar_documentos:
+  descripcion: >-
+    Entrevistas, informes, notas de campo y wiki de COLFLUX (qué es, equipo, objetivos, roadmap,
+    funcionalidades, arquitectura, medición del carbono, diplomado, territorios, noticias, preguntas
+    frecuentes). Da fragmentos con su fuente.
+  parametros: { texto: "" }
+
+buscar_diccionario:
+  descripcion: >-
+    Diccionario de campo: olores, colores, texturas y frases («el suelo respira fuerte», «el humedal
+    hierve»). Úsala si la pregunta trae una, antes de consultar mediciones.
+  parametros: { texto: "La observación tal como se dijo." }
+
+consultar_archivos_subidos:
+  descripcion: >-
+    Archivos subidos desde el chat; sin argumentos, los lista. Úsala si preguntan por algo subido,
+    piden descargarlo o la plataforma no tiene el dato.
+  parametros:
+    archivo: "Nombre o parte: da su contenido."
+    terminos: "Textos exactos: fecha AAAA-MM-DD, coordenada con punto decimal, sitio, gas, persona."
+
+registrar_medicion:
+  descripcion: >-
+    Registra una medición de gases dictada. Pasa todo lo dicho, también en turnos anteriores. Da lo que
+    falta preguntar o un resumen para confirmar.
+  parametros:
+    sitio: "Nombre o número"
+    fecha: "AAAA-MM-DD, «hoy» o «ayer»"
+
+consultar_mediciones_chat:
+  descripcion: >-
+    Mediciones dictadas en el chat, sin validar (no están en los mapas). exportar=true: Excel.
+
+consultar_observaciones_grupo:
+  descripcion: >-
+    Fotos, textos y audios de los grupos de Telegram (lo subido por el chat: consultar_archivos_subidos).
+    Sin 'foto', lista breve; con 'foto' o ultima=true, descripciones, lo que ve la IA e imagen. Sin
+    argumentos, también los grupos (p. ej. Chingaza-Calostros). exportar=true: Excel. Requiere sesión.
+  parametros:
+    sitio: "Grupo o sitio"
+    foto: "Número de foto"
+    ultima: ""
+
+listar_sitios:
+  descripcion: >-
+    Sitios por niveles: sin argumentos, departamentos con recuento; con departamento, municipios; con
+    municipio, veredas; con vereda, sitios. filtro: nombre, vereda, municipio o id. latitud y longitud:
+    los más cercanos.
+
+consultar_mediciones:
+  descripcion: >-
+    Mediciones individuales de un gas (CO2, CH4, N2O) con fecha, unidad y sitio; no promedia. latitud y
+    longitud: sitios a radio_m metros o el más cercano. Da el sitio más alto de cada unidad («dónde hay
+    más», «qué sitio emite más»). No mezcles unidades. exportar=true: Excel.
+  parametros:
+    sitio: "Nombre o id"
+    desde: "AAAA-MM-DD"
+    hasta: "AAAA-MM-DD"
+
+consultar_datos_campo:
+  descripcion: >-
+    Materia orgánica muerta (mom: hojarasca, restos vegetales) o clima (temperatura de suelo y aire,
+    presión, humedad, rocío, nivel de agua). Sin rangos de fechas ni filtro por vereda, municipio o
+    departamento. exportar=true: Excel.
+  parametros:
+    tipo: "mom o clima"
+    proyecto: "Proyecto (SWAMP, IDEAM), no el sitio"
+    sitio: "Nombre o número"
+    fecha: "2021, 2021-10 o 2021-10-05"
+
+consultar_promedio:
+  descripcion: >-
+    Promedio, mínimo y máximo. categoria: flujos (variable CO2, CH4 o N2O), biomasa, cos o produccion
+    (biomasa producida, g). Vereda y municipio solo en flujos; las demás ignoran variable y agrupan por
+    departamento. No mezcles unidades.
+  parametros:
+    desde: "AAAA-MM-DD"
+    hasta: "AAAA-MM-DD"
+
+consultar_ultima_medicion:
+  descripcion: >-
+    Medición más reciente, con su unidad. categoria: flujos (variable CO2, CH4 o N2O), biomasa o cos.
