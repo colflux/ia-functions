@@ -29,13 +29,15 @@ from app.adapters.arquitectura import cargador  # noqa: E402
 from app.bootstrap import container as c  # noqa: E402
 from app.config import Settings, settings  # noqa: E402
 from app.domain.models import Consumo, ModelReply  # noqa: E402
+from app.domain.ports.clasificador_intencion import Clasificacion  # noqa: E402
 from app.domain.services.piezas.turno import ElegirRuta  # noqa: E402
 from app.domain.services.tool_registry import ToolRegistry  # noqa: E402
 
 # Con aspecto de llave, para comprobar que no aparece en ningún lado. No son reales.
 LLAVES = {"cerebras_api_key": "csk-" + "falsa1234" * 3, "groq_api_key": "gsk_" + "falsa5678" * 3,
           "gemini_api_key": "AIza" + "Falsa9012" * 3}
-_CACHES = ("_cargar", "get_llm_perfil", "get_llm_provider", "get_orchestrator")
+LLAVE_JEV = "clave-falsa-" + "jev0123" * 4
+_CACHES = ("_cargar", "get_llm_perfil", "get_llm_provider", "get_clasificador", "get_orchestrator")
 
 DOS_PERFILES = """\
 modelos:
@@ -227,6 +229,124 @@ def test_ninguna_llave_en_el_log(monkeypatch, carpeta, llamadas, sin_base, caplo
         main.on_startup()
     assert "agente proyecto | modelo liviano: gemini/modelo-b" in caplog.text
     assert not any(llave in caplog.text for llave in LLAVES.values())
+
+
+# ── el clasificador ────────────────────────────────────────────────────────
+
+@pytest.fixture
+def jev_creados(monkeypatch):
+    """Sustituye ClasificadorJev por un doble y anota con qué se creó."""
+    creados = []
+
+    class Falso:
+        def __init__(self, api_key, modelo):
+            creados.append((api_key, modelo))
+
+        def clasificar(self, pregunta, anterior=None):
+            return Clasificacion(0.9, {"datos": 0.1}, consumo=Consumo("typesafe", "jev-1.13.0", 10, 1, 0.1, 0.0, False))
+
+    monkeypatch.setattr(c, "ClasificadorJev", Falso)
+    monkeypatch.setattr(settings, "typesafe_api_key", LLAVE_JEV)
+    return creados
+
+
+def con_filtro(carpeta):
+    variante(carpeta, "filtro",
+             ("    pasos: [respuestas_fijas]\n    agente: general\n",
+              "    pasos: [respuestas_fijas, filtro_tema: { umbral: 0.2 }]\n    rutas:\n"
+              "      fuera: { respuesta: fuera }\n      por_defecto: { agente: general }\n"),
+             modelos="respuestas: { fuera: Solo COLFLUX. }\nclasificador: { proveedor: jev, modelo: jev-1.13.0 }\n")
+
+
+@pytest.fixture
+def para_armar(monkeypatch):
+    repo = MagicMock()
+    repo.recent_messages.return_value = []
+    monkeypatch.setattr(c, "get_conversation_repository", lambda: repo)
+    for nombre in ("get_embedding_provider", "PgVectorStore", "get_descargas"):
+        monkeypatch.setattr(c, nombre, MagicMock())
+
+
+def test_actual_no_crea_el_clasificador_ni_pide_su_llave(monkeypatch, jev_creados, para_armar, llamadas, consumo,
+                                                         sin_base):
+    monkeypatch.setattr(settings, "typesafe_api_key", "")
+    main.on_startup()
+    c.armar_orquestador(ToolRegistry([]))
+    assert jev_creados == [] and c.clasificador_de(c.get_arquitectura()) is None
+
+
+@pytest.mark.parametrize("llave", ["", "  ", "COMPLETAR"])
+def test_sin_la_llave_del_clasificador_no_arranca(monkeypatch, carpeta, jev_creados, llamadas, sin_base, llave):
+    con_filtro(carpeta)
+    monkeypatch.setattr(settings, "arquitectura", "filtro")
+    monkeypatch.setattr(settings, "typesafe_api_key", llave)
+    with pytest.raises(RuntimeError) as error:
+        main.on_startup()
+    assert "clasificador: falta TYPESAFE_API_KEY" in str(error.value) and "arquitecturas/filtro.yaml" in str(error.value)
+    assert "COMPLETAR" not in str(error.value)
+    assert jev_creados == [] and sin_base.mock_calls == []
+    with pytest.raises(ValueError, match="Falta TYPESAFE_API_KEY"):  # la evaluación no pasa por el arranque
+        c.clasificador_de(c.get_arquitectura())
+
+
+def test_sin_las_rutas_del_paso_no_arranca(monkeypatch, carpeta, jev_creados, sin_base):
+    con_filtro(carpeta)
+    ruta = carpeta / "filtro.yaml"
+    ruta.write_text(ruta.read_text(encoding="utf-8").replace("      fuera: { respuesta: fuera }\n", ""),
+                    encoding="utf-8")
+    monkeypatch.setattr(settings, "arquitectura", "filtro")
+    with pytest.raises(RuntimeError, match="«filtro_tema» necesita rutas que faltan: fuera"):
+        main.on_startup()
+    assert jev_creados == [] and sin_base.mock_calls == []
+
+
+def test_arranque_y_chat_con_clasificador(monkeypatch, carpeta, jev_creados, para_armar, llamadas, consumo, sin_base,
+                                          caplog):
+    con_filtro(carpeta)
+    monkeypatch.setattr(settings, "arquitectura", "filtro")
+    with caplog.at_level(logging.DEBUG):
+        main.on_startup()
+        orquestador = c.armar_orquestador(ToolRegistry([]))
+        orquestador.respond("cuéntame del proyecto", "u")
+    assert jev_creados == [(LLAVE_JEV, "jev-1.13.0")]  # uno para todo el servicio
+    assert [a.args[0].componente for a in consumo.registrar.call_args_list] == ["clasificador", "orquestador"]
+    assert "ARQUITECTURA filtro | clasificador jev: jev-1.13.0" in caplog.text and LLAVE_JEV not in caplog.text
+
+
+@pytest.mark.parametrize("estado,es_del_tema,respuesta,componentes", [
+    (200, 0.02, "Solo COLFLUX.", ["clasificador"]),
+    (200, 0.9, "listo", ["clasificador", "orquestador"]),
+    (503, 0.02, "listo", ["clasificador", "orquestador"]),
+], ids=["fuera", "del tema", "JEV caído"])
+def test_con_el_cliente_de_verdad_y_http_simulado(monkeypatch, carpeta, para_armar, llamadas, consumo, estado,
+                                                  es_del_tema, respuesta, componentes):
+    httpx2 = pytest.importorskip("httpx2")
+    con_filtro(carpeta)
+    monkeypatch.setattr(settings, "typesafe_api_key", LLAVE_JEV)
+    peticiones = []
+
+    def enviar(self, peticion, **_):
+        peticiones.append(peticion)
+        probabilidades = {"es_del_tema": es_del_tema, "datos": 0.1, "documentos": 0.1, "campo": 0.1, "carga": 0.1}
+        return httpx2.Response(estado, request=peticion, json={
+            "model": "jev-1.13.0", "usage": {"input_tokens": 10, "output_tokens": 5},
+            "answers": {n: {"type": "noul", "noul": p} for n, p in probabilidades.items()}})
+
+    monkeypatch.setattr(httpx2.Client, "send", enviar)
+    orquestador = c.armar_orquestador(ToolRegistry([]), arquitectura="filtro")
+    assert orquestador.respond("receta de ajiaco", "u")["answer"] == respuesta
+    assert len(peticiones) == 1
+    assert [a.args[0].componente for a in consumo.registrar.call_args_list] == componentes
+
+
+def test_la_huella_incluye_los_textos_del_clasificador_solo_si_se_usa(carpeta):
+    con_filtro(carpeta)
+    definiciones = [c.get_arquitectura(n) for n in ("actual", "filtro")]
+    antes = [c.huella_arquitectura(d) for d in definiciones]
+    texto = carpeta / "prompts" / "clasificador" / "datos.txt"
+    texto.write_text(texto.read_text(encoding="utf-8") + "cambio", encoding="utf-8")
+    despues = [c.huella_arquitectura(d) for d in definiciones]
+    assert antes[0] == despues[0] and antes[1] != despues[1]
 
 
 def test_servidor_mcp_caido(monkeypatch, sin_base, caplog):

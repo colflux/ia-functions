@@ -10,6 +10,8 @@ from functools import lru_cache
 from app.adapters.arquitectura.cargador import CARPETA, PROMPTS, arquitecturas_disponibles, cargar_arquitectura
 from app.adapters.auth.backend_user_directory import BackendUserDirectory
 from app.adapters.backend.data_model import BackendDataModel
+from app.adapters.clasificacion.consumo import ClasificadorConConsumo
+from app.adapters.clasificacion.jev import ClasificadorJev, falta_llave
 from app.adapters.embeddings.sentence_transformers_provider import SentenceTransformersProvider
 from app.adapters.llm.anthropic import AnthropicProvider
 from app.adapters.llm.cerebras import CerebrasProvider
@@ -32,8 +34,11 @@ from app.adapters.web.descarga_publica import descargar
 from app.adapters.vision.gemini_imagenes import GeminiImagenes
 from app.config import parsed_mcp_servers, settings
 from app.domain.arquitectura.catalogo import ENV_IMAGENES, ENV_TEXTO, PROVEEDOR_IMAGENES
-from app.domain.arquitectura.definicion import Agente, Arquitectura, ErrorArquitectura, PerfilModelo
+from app.domain.arquitectura.definicion import (
+    Agente, Arquitectura, ErrorArquitectura, PerfilClasificador, PerfilModelo,
+)
 from app.domain.arquitectura.llaves import OCULTO, parece_llave
+from app.domain.ports.clasificador_intencion import ClasificadorIntencion
 from app.domain.ports.image_model import ImageModel
 from app.domain.ports.llm_provider import LLMProvider
 from app.domain.services.agent_orchestrator import AgentOrchestrator
@@ -67,6 +72,7 @@ VARIABLES_LLAVE = {
     "gemini": "gemini_api_key",
     "anthropic": "anthropic_api_key",
 }
+LLAVE_CLASIFICADOR = "TYPESAFE_API_KEY"
 # Nombre con el que cada agente anota su consumo. Son los de antes de las
 # arquitecturas, para no cortar la serie; los demás agentes usan «agente:<nombre>».
 COMPONENTES = {
@@ -182,6 +188,26 @@ def imagenes_de_agente(definicion: Arquitectura, nombre: str) -> ImageModel | No
 
 
 @lru_cache
+def get_clasificador(perfil: PerfilClasificador) -> ClasificadorIntencion:
+    """El clasificador de una arquitectura. Uno por perfil, porque recuerda la pausa tras varias
+    fallas seguidas. La evaluación lo puede sustituir, como a get_llm_perfil."""
+    if falta_llave(settings.typesafe_api_key):
+        raise ValueError(f"Falta {LLAVE_CLASIFICADOR} en el .env: la necesita el clasificador de la arquitectura")
+    return ClasificadorJev(settings.typesafe_api_key, perfil.modelo)
+
+
+def clasificador_de(definicion: Arquitectura) -> ClasificadorIntencion | None:
+    """El clasificador de la definición con su consumo aparte. None si ningún paso clasifica: no se
+    crea el cliente ni se pide su llave."""
+    if definicion.clasificador is None:
+        return None
+    clasificador = get_clasificador(definicion.clasificador)
+    if not settings.consumo_registro:
+        return clasificador
+    return ClasificadorConConsumo(clasificador, get_consumo_repository(), settings.consumo_origen)
+
+
+@lru_cache
 def _cargar(nombre: str) -> Arquitectura:
     return cargar_arquitectura(nombre)
 
@@ -196,10 +222,13 @@ def get_arquitectura(nombre: str | None = None) -> Arquitectura:
 
 
 def huella_arquitectura(definicion: Arquitectura) -> str:
-    """sha256 del YAML y de los fragmentos de prompt que usan sus agentes."""
+    """sha256 del YAML, de los fragmentos de prompt que usan sus agentes y, si clasifica, de los
+    textos del clasificador."""
     fragmentos = {f for a in definicion.agentes.values() for f in (*a.fragmentos, *a.instrucciones)}
     archivos = [CARPETA / f"{definicion.nombre}.yaml",
                 *(CARPETA / PROMPTS / f"{f}.txt" for f in sorted(fragmentos))]
+    if definicion.clasificador:
+        archivos += sorted((CARPETA / PROMPTS / "clasificador").glob("*.txt"))
     huella = hashlib.sha256()
     for archivo in archivos:
         contenido = archivo.read_bytes()
@@ -235,8 +264,9 @@ def _describir_modelo(definicion: Arquitectura, agente: Agente) -> str:
 
 def verificar_arquitectura() -> None:
     """Para el arranque: carga y valida la arquitectura activa completa, comprueba las llaves
-    de los perfiles en uso y deja en el log qué quedó activo. No llama a ningún proveedor ni
-    toca la base de datos. Con env_texto y env_imagenes no comprueba nada más que antes."""
+    de los perfiles en uso (y la del clasificador, si algún paso clasifica) y deja en el log qué
+    quedó activo. No llama a ningún proveedor ni toca la base de datos. Con env_texto y env_imagenes
+    no comprueba nada más que antes."""
     try:
         definicion = get_arquitectura()
         en_uso: dict[str, list[str]] = {}
@@ -246,6 +276,9 @@ def verificar_arquitectura() -> None:
         faltan = [f"modelos.{nombre}.proveedor: falta {variable} en el .env (perfil usado por: {', '.join(agentes)})"
                   for nombre, agentes in en_uso.items()
                   if (variable := _falta_llave(definicion.modelos[nombre].proveedor))]
+        if definicion.clasificador and falta_llave(settings.typesafe_api_key):
+            faltan.append(f"clasificador: falta {LLAVE_CLASIFICADOR} en el .env (la necesitan los pasos que "
+                          "clasifican la pregunta)")
         if faltan:
             raise ErrorArquitectura(f"{CARPETA.name}/{definicion.nombre}.yaml", faltan)
     except ErrorArquitectura as exc:
@@ -255,6 +288,10 @@ def verificar_arquitectura() -> None:
     for nombre, agentes in en_uso.items():
         if any(definicion.agentes[a].prompt for a in agentes):
             get_llm_perfil(definicion.modelos[nombre])
+    if definicion.clasificador:
+        get_clasificador(definicion.clasificador)  # lee sus textos: si alguno está mal, no arranca
+        logger.info("ARQUITECTURA %s | clasificador %s: %s", definicion.nombre, definicion.clasificador.proveedor,
+                    definicion.clasificador.modelo)
     logger.info("ARQUITECTURA %s activa | sha256=%s", definicion.nombre, huella_arquitectura(definicion))
     for agente in definicion.agentes.values():
         logger.info("ARQUITECTURA %s | agente %s | modelo %s: %s", definicion.nombre, agente.nombre,
@@ -361,7 +398,8 @@ def armar_orquestador(tools: ToolRegistry | None = None, system_prompt: str | No
                              ToolRouter(get_embedding_provider()),
                              ReglasDiccionario(PgVectorStore()),
                              get_descargas(), system_prompt=system_prompt,
-                             definicion=definicion, modelos=modelos)
+                             definicion=definicion, modelos=modelos,
+                             clasificador=clasificador_de(definicion))
 
 
 @lru_cache

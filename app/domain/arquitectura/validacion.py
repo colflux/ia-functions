@@ -12,7 +12,8 @@ from typing import Any
 
 from app.domain.arquitectura import catalogo as cat
 from app.domain.arquitectura.definicion import (
-    Agente, Arquitectura, Entrada, ErrorArquitectura, Herramientas, PerfilModelo, Pieza, PrimeraVuelta, Ruta,
+    Agente, Arquitectura, Entrada, ErrorArquitectura, Herramientas, PerfilClasificador, PerfilModelo, Pieza,
+    PrimeraVuelta, Ruta,
 )
 from app.domain.arquitectura.llaves import parece_llave, visible
 from app.domain.arquitectura.prompts import huecos, unir
@@ -21,7 +22,7 @@ NOMBRE_ARQUITECTURA = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 IDENTIFICADOR = re.compile(r"[a-z][a-z0-9_]{0,63}")  # agentes, perfiles, rutas, respuestas y fragmentos
 _MODELO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}")
 
-_CLAVES_RAIZ = ("nombre", "descripcion", "modelos", "entradas", "respuestas", "agentes")
+_CLAVES_RAIZ = ("nombre", "descripcion", "modelos", "clasificador", "entradas", "respuestas", "agentes")
 _CLAVES_AGENTE = {
     cat.CHAT: ("modelo", "prompt", "herramientas", "antes"),
     cat.TEXTO: ("modelo", "prompt"),
@@ -74,6 +75,7 @@ class _Validador:
         self._agentes: Mapping[str, Any] = {}
         self._modelos: dict[str, PerfilModelo | None] = {}
         self._respuestas: Mapping[str, Any] = {}
+        self._clasifican: list[str] = []  # los pasos en uso que necesitan el clasificador
         # agente → [(uso, lugar que lo pide, instrucción)]: lo que se le exige a un
         # agente depende de dónde trabaja, así que primero se recorren las entradas.
         self._usos: dict[str, list[tuple[str, str, str | None]]] = {}
@@ -108,12 +110,13 @@ class _Validador:
             self._texto(self._respuestas, clave, "respuestas")
         self._agentes = self._nombrados(datos, "agentes")
         entradas = self._entradas(datos)
+        clasificador = self._clasificador(datos)
         agentes = {clave: self._agente(clave, crudo) for clave, crudo in self._agentes.items()}
         if self.errores:
             return None
         return Arquitectura(declarado, descripcion.strip(), MappingProxyType(entradas), MappingProxyType(agentes),
                             MappingProxyType(self._modelos),
-                            MappingProxyType({c: t.strip() for c, t in self._respuestas.items()}))
+                            MappingProxyType({c: t.strip() for c, t in self._respuestas.items()}), clasificador)
 
     # ── modelos ────────────────────────────────────────────────────────────
     def _perfiles(self, datos: Mapping) -> dict[str, PerfilModelo | None]:
@@ -138,6 +141,53 @@ class _Validador:
                 self.error(f"{lugar}.respaldo", f"{visible(proveedor)} ya es el proveedor principal del perfil")
             perfiles[nombre] = PerfilModelo(nombre, proveedor, modelo, respaldo)
         return perfiles
+
+    # ── clasificador ───────────────────────────────────────────────────────
+    def _clasificador(self, datos: Mapping) -> PerfilClasificador | None:
+        lugar = "clasificador"
+        if lugar not in datos:
+            if self._clasifican:
+                self.error("archivo", f"falta la clave «{lugar}» (proveedor y modelo), que necesitan los pasos: "
+                                      f"{_lista(self._clasifican)}")
+            return None
+        if not self._clasifican:
+            self.error(lugar, "ningún paso lo usa: agrega "
+                              f"{' o '.join(n for n, p in cat.PIEZAS.items() if p.clasifica)}, o quítalo")
+        crudo = datos[lugar]
+        if not self._mapa(crudo, lugar):
+            return None
+        self._claves(crudo, lugar, ("proveedor", "modelo"), ("proveedor", "modelo"))
+        proveedor, modelo = self._texto(crudo, "proveedor", lugar), self._texto(crudo, "modelo", lugar)
+        if proveedor and proveedor not in cat.CLASIFICADORES:
+            self.error(f"{lugar}.proveedor", f"clasificador desconocido {visible(proveedor)}; "
+                                             f"opciones: {_lista(cat.CLASIFICADORES)}")
+        elif proveedor and modelo and not re.fullmatch(cat.CLASIFICADORES[proveedor], modelo):
+            self.error(f"{lugar}.modelo", "debe ser una versión fija con sus tres números, como «jev-1.13.0», "
+                                          f"y es {visible(modelo)}")
+        return PerfilClasificador(proveedor, modelo)
+
+    def _pasos(self, pasos: tuple[Pieza, ...], rutas: Any, lugar: str) -> None:
+        """Lo que piden los pasos que clasifican: tener sus rutas, ir después de las respuestas
+        fijas (un saludo no se clasifica) y que rechazar exija más seguridad que elegir un tema."""
+        rutas = rutas if isinstance(rutas, Mapping) else {}
+        umbrales = {}
+        for i, pieza in enumerate(pasos):
+            definida = cat.PIEZAS[pieza.nombre]
+            faltan = [r for r in definida.rutas if r not in rutas]
+            if faltan:
+                self.error(f"{lugar}.rutas", f"el paso «{pieza.nombre}» necesita rutas que faltan: {_lista(faltan)}")
+            if not definida.clasifica:
+                continue
+            self._clasifican.append(pieza.nombre)
+            umbrales[pieza.nombre] = pieza.parametros.get("umbral")
+            if any(p.nombre == "respuestas_fijas" for p in pasos[i + 1:]):
+                self.error(f"{lugar}.pasos", f"«respuestas_fijas» va antes de «{pieza.nombre}»: un saludo no se "
+                                             "clasifica")
+        filtro, intencion = umbrales.get("filtro_tema"), umbrales.get("clasificar_intencion")
+        if filtro and intencion and filtro > round(1 - intencion, 9):
+            self.error(f"{lugar}.pasos.filtro_tema.umbral",
+                       f"es {visible(filtro)} y, con clasificar_intencion en {visible(intencion)}, puede ser máximo "
+                       f"{round(1 - intencion, 9)}: rechazar exige más seguridad que elegir un tema")
 
     # ── entradas ───────────────────────────────────────────────────────────
     def _entradas(self, datos: Mapping) -> dict[str, Entrada]:
@@ -183,6 +233,7 @@ class _Validador:
             if not any(pieza == p.nombre for piezas in partes.values() for p in piezas):
                 donde = cat.PIEZAS[pieza].parte
                 self.error(f"{lugar}.{donde}", f"falta la pieza «{pieza}», obligatoria en esta entrada")
+        self._pasos(partes.get("pasos", ()), cruda.get("rutas"), lugar)
         return Entrada(nombre, agente, instruccion, MappingProxyType(rutas), **partes)
 
     def _rutas(self, crudas: Any, lugar: str) -> dict[str, Ruta]:

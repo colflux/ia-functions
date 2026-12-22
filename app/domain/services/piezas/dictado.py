@@ -1,0 +1,58 @@
+"""Reconoce, sin modelo, cuando la persona dicta una medición de gases para que se registre.
+
+Solo acepta lo evidente: pide anotar o dice que midió, con un valor y un gas (o su unidad), y no
+pregunta ni niega nada. Ante la duda responde que no, y la pregunta sigue al clasificador: no
+reconocer un dictado cuesta una llamada; confundir una consulta con un dictado la deja en un agente
+que no la sabe contestar.
+"""
+import re
+import unicodedata
+
+MAX_CARACTERES = 300  # un mensaje más largo trae algo más que una medición
+
+_ANOTAR = r"(?:registr|anot|apunt|guard|report)"
+# Con la tilde todavía puesta: «qué» pregunta, «que» no siempre.
+_INTERROGATIVA = re.compile(r"[¿?]|\b(?:qué|cuál|cuáles|cuánt[oa]s?|cómo|dónde|cuándo|quién|quiénes)\b")
+_CORTESIA = r"(?:hola|buenas|buenos dias|buenas tardes|por favor|porfa|hoy|ayer|ok|listo|entonces|y|tambien|ahora)"
+_PIDE_ANOTAR = re.compile(
+    rf"\b{_ANOTAR}(?:a|e|ar)(?:me|nos|(?:me|nos)?l[oa]s?)\b"   # regístralo, anóteme, guardármela
+    rf"|^\W*(?:{_CORTESIA}\W+)*{_ANOTAR}[ae]\b"                 # «guarda 3…»; en medio sería «el suelo guarda…»
+    rf"|\b(?:quiero|kiero|quisiera|necesito|voy a|puedes?|podrias?)\s+{_ANOTAR}ar\b"
+    r"|\b(?:medi|medimos|tome|registre|anote)\b")
+# Pregunta, compara, niega o da órdenes sobre otra cosa: ya no es solo un dictado.
+_ALGO_MAS = re.compile(
+    r"\b(?:no|nunca|pero|di|dime|dig\w*|dice\w*|cuent\w*|muestr\w*|compar\w*|busc\w*|explic\w*|consult\w*"
+    r"|signific\w*|promedi\w*|[ck]ual\w*|[ck]uant\w*|[ck]omo|donde|cuando|quien\w*|porque|saber|ver|resum\w*"
+    r"|lista\w*|descarg\w*|borr\w*|elimin\w*|olvid\w*|ignor\w*|normal|alt[oa]|baj[oa]|malo|bueno|raro|mucho"
+    r"|anterior\w*|antes|document\w*|archiv\w*|protocol\w*|que|ke)\b")
+_ANOTA_QUE = re.compile(rf"(\b{_ANOTAR}\w*(?:\s+(?:ahi|alli|aqui|porfa|por favor))?)\s+(?:que|ke)\b")
+_GAS = re.compile(r"\b(?:co2|ch4|n2o|metano|dioxido de carbono|gas carbonico|oxido nitroso)\b")
+_UNIDAD = re.compile(r"(?:umol|nmol|micromol(?:es)?|nanomol(?:es)?|g(?=\s*/\s*m))(?![a-z])"
+                     r"[\s/.*]*(?:m\^?-?2)?[\s/.*]*(?:[sh]\^?(?:-?1)?\b)?")
+_MESES = "enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre"
+# Números que no son el valor medido: el sitio, la fecha, la hora, una cantidad de cosas o una distancia.
+_OTRO_NUMERO = re.compile(
+    r"\b(?:sitio|punto|parcela|estacion|numero|id)\s*(?:numero|n|#)?\s*\d+"
+    r"|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?"
+    rf"|\b\d{{1,2}}\s+de\s+(?:{_MESES})|\b(?:de|del|en)\s+(?:19|20)\d{{2}}\b"
+    r"|\blas?\s+\d{1,2}(?::\d{2})?|\d{1,2}:\d{2}|\d{1,2}\s*[ap]\.?m\b"
+    r"|\d+(?:[.,]\d+)?\s*(?:muestras?|mediciones|datos|registros|fotos|veces|sitios|puntos|dias|horas|minutos"
+    r"|cm|m|metros|centimetros|grados)\b")
+
+
+def _plano(texto: str) -> str:
+    """Minúsculas, sin tildes y con los símbolos en letras: «µmol/m²» → «umol/m2», «CO₂» → «co2»."""
+    texto = texto.lower().replace("\u00b5", "u").replace("\u03bc", "u")  # los dos signos de micro
+    return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
+
+
+def es_dictado_evidente(texto: str) -> bool:
+    if len(texto) > MAX_CARACTERES or _INTERROGATIVA.search(unicodedata.normalize("NFC", texto).lower()):
+        return False
+    plano = _plano(texto)
+    if not _PIDE_ANOTAR.search(plano) or _ALGO_MAS.search(_ANOTA_QUE.sub(r"\1", plano)):
+        return False
+    if not (_GAS.search(plano) or _UNIDAD.search(plano)):
+        return False
+    resto = _OTRO_NUMERO.sub(" ", _UNIDAD.sub(" ", _GAS.sub(" ", plano)))
+    return bool(re.search(r"\d", resto))

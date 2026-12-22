@@ -2,8 +2,8 @@
 
 Sin red, base de datos ni modelos: todo son dobles. Las definiciones de prueba parten de
 actual.yaml y pasan por la misma validación que un archivo, así que lo que se cambia aquí es lo que
-podría cambiar quien edite un YAML. El paso que elige la ruta es de prueba: el clasificador es del
-siguiente plan."""
+podría cambiar quien edite un YAML. El paso que elige la ruta es de prueba; los de verdad están en
+test_piezas_intencion.py."""
 
 import json
 import logging

@@ -22,6 +22,13 @@ class PerfilModelo:
 
 
 @dataclass(frozen=True)
+class PerfilClasificador:
+    """El que decide el tema y la intención, en una versión fija."""
+    proveedor: str
+    modelo: str
+
+
+@dataclass(frozen=True)
 class Pieza:
     """Una pieza del catálogo con sus parámetros ya comprobados."""
     nombre: str
@@ -90,6 +97,7 @@ class Arquitectura:
     agentes: Mapping[str, Agente]
     modelos: Mapping[str, PerfilModelo] = field(default_factory=lambda: _VACIO)
     respuestas: Mapping[str, str] = field(default_factory=lambda: _VACIO)
+    clasificador: PerfilClasificador | None = None  # None: ningún paso clasifica
 
 
 class ErrorArquitectura(ValueError):

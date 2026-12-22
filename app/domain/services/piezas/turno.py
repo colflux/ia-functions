@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app.domain.models import Message, PendingConfirmation, ToolSpec
+from app.domain.ports.clasificador_intencion import Clasificacion
 
 
 @dataclass
@@ -15,6 +16,9 @@ class Turno:
     con_sesion: bool = False
     acepta_excel: bool = False  # dijo que sí a la oferta de Excel de la respuesta anterior
     ruta: str | None = None     # la que eligió un paso; None: por_defecto
+    historial: list[Message] = field(default_factory=list)  # lo conversado antes, sin recortar
+    clasificacion: Clasificacion | None = None  # None: no se ha pedido; la comparten los pasos
+    temas: tuple[str, ...] = ()                 # los que detectó clasificar_intencion
     disponibles: list[ToolSpec] = field(default_factory=list)  # las del agente que responde
     mensajes: list[Message] = field(default_factory=list)      # la conversación que ve el modelo
     herramientas_usadas: list[str] = field(default_factory=list)
@@ -25,6 +29,20 @@ class Turno:
     frase_diccionario: str | None = None    # la anota frase_diccionario
 
 
+@dataclass
+class Rastro:
+    """Cómo se atendió una pregunta, para la evaluación. Quien pregunta crea uno y se lo pasa a
+    `respond`, que lo llena: no viaja en la respuesta ni queda en el orquestador. No lleva textos
+    de la persona."""
+    ruta: str | None = None           # None: «confirmo» o una respuesta fija, antes de elegir ruta
+    agentes: tuple[str, ...] = ()     # los que responden; vacío si fue un texto fijo
+    temas: tuple[str, ...] = ()       # los detectados, también si la pregunta siguió al general
+    clasificada: bool = False         # se le preguntó al clasificador
+    causa: str = ""                   # por qué no pudo clasificar
+    es_del_tema: float | None = None  # None: no se clasificó o no se pudo
+    probabilidades: dict[str, float] = field(default_factory=dict)  # tema → probabilidad
+
+
 @dataclass(frozen=True)
 class Responder:
     """Un paso de la entrada contesta él mismo y la pregunta termina ahí."""
@@ -33,8 +51,10 @@ class Responder:
 
 @dataclass(frozen=True)
 class ElegirRuta:
-    """Un paso de la entrada dice por cuál de las rutas de la definición sigue la pregunta."""
+    """Un paso de la entrada dice por cuál de las rutas de la definición sigue la pregunta. Con
+    `final` los demás pasos no se ejecutan: ninguno puede cambiar, por ejemplo, un rechazo."""
     ruta: str
+    final: bool = False
 
 
 class PasoEntrada:

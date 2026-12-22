@@ -289,6 +289,21 @@ def _rutas(rutas, **mas):
 TEXTO, GENERAL = ("entradas", "texto"), ("agentes", "general")
 PRIMERA = (*GENERAL, "herramientas", "primera_vuelta")
 AGENTE = {"agente": "general"}
+JEV = {"proveedor": "jev", "modelo": "jev-1.13.0"}
+RUTAS_JEV = ("datos", "documentos", "campo", "carga", "mixta", "fuera", "por_defecto")
+
+
+def _clasifica(filtro=0.2, intencion=0.6, clasificador=JEV, sin_rutas=(), pasos=None):
+    """actual.yaml con los pasos que clasifican; sin cambios es una arquitectura válida."""
+    def cambio(d):
+        d["entradas"]["texto"] = {
+            "pasos": pasos or ["respuestas_fijas", {"filtro_tema": {"umbral": filtro}},
+                               {"clasificar_intencion": {"umbral": intencion}}],
+            "rutas": {r: dict(AGENTE) for r in RUTAS_JEV if r not in sin_rutas}}
+        if clasificador is not None:
+            d["clasificador"] = clasificador
+    return cambio
+
 
 # caso: (cambio sobre actual.yaml, lo que el mensaje debe nombrar: lugar, regla y valor)
 CASOS = {
@@ -424,6 +439,29 @@ CASOS = {
         ["agentes.imagenes.modelo", "imágenes", "respaldo", "groq"]),
     "texto con env_imagenes": (_poner(*GENERAL, "modelo", "env_imagenes"),
                                ["agentes.general.modelo", "env_imagenes", "solo para agentes que reciben imágenes"]),
+    # Los pasos que clasifican
+    "filtro sin la ruta fuera": (_clasifica(sin_rutas=("fuera",)),
+                                 ["entradas.texto.rutas", "filtro_tema", "fuera"]),
+    "intención sin sus rutas": (_clasifica(sin_rutas=("campo", "mixta")),
+                                ["entradas.texto.rutas", "clasificar_intencion", "campo, mixta"]),
+    "filtro con un agente en vez de rutas": (
+        lambda d: (_poner(*TEXTO, "pasos", [{"filtro_tema": {"umbral": 0.2}}])(d), d.update(clasificador=JEV)),
+        ["entradas.texto.rutas", "filtro_tema", "fuera"]),
+    "filtro sin umbral": (_clasifica(pasos=["filtro_tema"]), ["entradas.texto.pasos.filtro_tema", "umbral"]),
+    "umbral del filtro fuera de rango": (_clasifica(filtro=0.7), ["filtro_tema.umbral", "entre 0 y 0.5", "0.7"]),
+    "rechazar exige menos que elegir": (_clasifica(filtro=0.4, intencion=0.7),
+                                        ["filtro_tema.umbral", "0.4", "máximo 0.3"]),
+    "saludos después de clasificar": (_clasifica(pasos=[{"filtro_tema": {"umbral": 0.2}}, "respuestas_fijas"]),
+                                      ["entradas.texto.pasos", "respuestas_fijas", "antes de «filtro_tema»"]),
+    "pasos sin clasificador": (_clasifica(clasificador=None),
+                               ["archivo", "clasificador", "filtro_tema, clasificar_intencion"]),
+    "clasificador que nadie usa": (_poner("clasificador", JEV), ["clasificador", "ningún paso lo usa"]),
+    "clasificador desconocido": (_clasifica(clasificador={"proveedor": "otro", "modelo": "x"}),
+                                 ["clasificador.proveedor", "otro", "jev"]),
+    "clasificador sin versión fija": (_clasifica(clasificador={"proveedor": "jev", "modelo": "jev-latest"}),
+                                      ["clasificador.modelo", "versión fija", "jev-latest"]),
+    "clasificador con llave": (_clasifica(clasificador={**JEV, "api_key": "abc"}),
+                               ["clasificador", "clave desconocida", "api_key"]),
 }
 
 
@@ -442,10 +480,23 @@ def test_se_rechaza(caso, carpeta, datos):
 def test_una_sola_falla_da_un_solo_error(carpeta, datos):
     """Los casos de un solo cambio no arrastran errores falsos que confundan."""
     for caso in ("pieza desconocida", "límite fuera de rango", "herramienta desconocida", "perfil inexistente",
-                 "imágenes con env_texto", "hueco que falta", "agente sin prompt ni instrucciones"):
+                 "imágenes con env_texto", "hueco que falta", "agente sin prompt ni instrucciones",
+                 "filtro sin la ruta fuera", "intención sin sus rutas", "filtro con un agente en vez de rutas",
+                 "filtro sin umbral", "umbral del filtro fuera de rango", "rechazar exige menos que elegir",
+                 "saludos después de clasificar", "pasos sin clasificador", "clasificador que nadie usa",
+                 "clasificador sin versión fija"):
         propios = copy.deepcopy(datos)
         CASOS[caso][0](propios)
         assert len(errores_de(carpeta, propios).splitlines()) == 2, caso
+
+
+@pytest.mark.parametrize("filtro,intencion", [(0.2, 0.6), (0.3, 0.7), (0, 0.95)])
+def test_pasos_que_clasifican_bien_escritos(carpeta, datos, filtro, intencion):
+    _clasifica(filtro, intencion)(datos)
+    (carpeta / "actual.yaml").write_text(yaml.safe_dump(datos), encoding="utf-8")
+    a = cargar_arquitectura("actual", carpeta)
+    assert [dict(p.parametros) for p in a.entradas["texto"].pasos] == [{}, {"umbral": filtro}, {"umbral": intencion}]
+    assert (a.clasificador.proveedor, a.clasificador.modelo) == ("jev", "jev-1.13.0")
 
 
 def test_perfil_de_gemini_sin_respaldo_sirve_para_imagenes(carpeta, datos):

@@ -24,13 +24,14 @@ from app.domain.arquitectura.catalogo import RUTA_POR_DEFECTO
 from app.domain.arquitectura.definicion import Agente, Arquitectura, Ruta
 from app.domain.arquitectura.por_defecto import arquitectura_por_defecto
 from app.domain.models import Message, PendingConfirmation, ToolCall
+from app.domain.ports.clasificador_intencion import ClasificadorIntencion
 from app.domain.ports.conversation_repository import ConversationRepository
 from app.domain.ports.llm_provider import LLMProvider
 from app.domain.services.contexto import autorizacion_actual
 from app.domain.services.piezas import Servicios, construir
 from app.domain.services.piezas.oferta_excel import AVISO_EXCEL, acepta_excel
 from app.domain.services.piezas.seleccion_herramientas import SeleccionHerramientas, agregar
-from app.domain.services.piezas.turno import ElegirRuta, PasoPrevio, Responder, Turno
+from app.domain.services.piezas.turno import ElegirRuta, PasoPrevio, Rastro, Responder, Turno
 from app.domain.services.tool_registry import ToolRegistry
 
 logger = logging.getLogger("uvicorn.error")
@@ -78,9 +79,11 @@ class AgentOrchestrator:
         system_prompt: str | None = None,
         definicion: Arquitectura | None = None,
         modelos: Mapping[str, LLMProvider] | None = None,
+        clasificador: ClasificadorIntencion | None = None,
     ) -> None:
         """`definicion` None = el bot de hoy. `modelos` lleva el proveedor de cada agente que no
-        usa `llm`. `system_prompt` None = el de la definición; la evaluación inyecta otro por corrida."""
+        usa `llm`. `system_prompt` None = el de la definición; la evaluación inyecta otro por corrida.
+        `clasificador` solo hace falta si la definición trae pasos que clasifican."""
         definicion = definicion or arquitectura_por_defecto(SYSTEM_PROMPT)
         entrada = definicion.entradas["texto"]
         self._nombre = definicion.nombre
@@ -98,23 +101,26 @@ class AgentOrchestrator:
         self._tools = tools
         self._conversations = conversations
         self._descargas = descargas
-        servicios = Servicios(tools, reglas)
+        servicios = Servicios(tools, reglas, clasificador)
         self._pasos = construir(entrada.pasos, servicios)
         self._salida = construir(entrada.salida, servicios)
         self._agentes = {nombre: _AgenteListo(agente, SeleccionHerramientas(agente.herramientas, router),
                                               construir(agente.antes, servicios))
                          for nombre, agente in ((n, definicion.agentes[n]) for n in agentes)}
 
-    def respond(self, question: str, external_user_id: str, autorizacion: str | None = None) -> dict:
+    def respond(self, question: str, external_user_id: str, autorizacion: str | None = None,
+                rastro: Rastro | None = None) -> dict:
+        """Con un `rastro`, deja en él la ruta, los agentes, los temas y las probabilidades de esta
+        pregunta. Lo usa la evaluación; la respuesta es la misma con él o sin él."""
         # La sesión la leen las herramientas que escriben (registrar mediciones);
         # el modelo no la ve.
         marca = autorizacion_actual.set(autorizacion)
         try:
-            return self._responder(question, external_user_id)
+            return self._responder(question, external_user_id, rastro or Rastro())
         finally:
             autorizacion_actual.reset(marca)
 
-    def _responder(self, question: str, external_user_id: str) -> dict:
+    def _responder(self, question: str, external_user_id: str, rastro: Rastro) -> dict:
         text = (question or "").strip()
 
         if text.lower().rstrip(".!") in CONFIRMATIONS:
@@ -123,7 +129,7 @@ class AgentOrchestrator:
         history = self._conversations.recent_messages(external_user_id, HISTORY_TURNS, HISTORY_MINUTES)
         acepta = acepta_excel(text, history)
         pregunta = text + (AVISO_EXCEL if acepta else "")
-        turno = Turno(text, con_sesion=bool(autorizacion_actual.get()), acepta_excel=acepta,
+        turno = Turno(text, con_sesion=bool(autorizacion_actual.get()), acepta_excel=acepta, historial=history,
                       mensajes=[*_acotar_historial(history, HISTORY_MAX_CHARS), Message(role="user", text=pregunta)])
 
         for paso in self._pasos:
@@ -133,12 +139,24 @@ class AgentOrchestrator:
                 return self._responder_fijo(external_user_id, text, decision.texto)
             if isinstance(decision, ElegirRuta):
                 turno.ruta = decision.ruta
+                if decision.final:
+                    break
 
         ruta = self._ruta(turno.ruta)
+        self._llenar_rastro(rastro, turno, ruta)
         self._registrar_ruta(ruta.nombre, ruta.agente)
         if ruta.agente is None:
             return self._responder_fijo(external_user_id, text, self._respuestas[ruta.respuesta])
         return self._responder_con_agente(turno, self._agentes[ruta.agente], external_user_id)
+
+    @staticmethod
+    def _llenar_rastro(rastro: Rastro, turno: Turno, ruta: Ruta) -> None:
+        rastro.ruta, rastro.temas = ruta.nombre, turno.temas
+        rastro.agentes = (ruta.agente,) if ruta.agente else ()
+        if turno.clasificacion is not None:
+            rastro.clasificada, rastro.causa = True, turno.clasificacion.causa
+            rastro.es_del_tema = turno.clasificacion.es_del_tema
+            rastro.probabilidades = dict(turno.clasificacion.temas)
 
     def _ruta(self, elegida: str | None) -> Ruta:
         if elegida is not None and elegida not in self._rutas:

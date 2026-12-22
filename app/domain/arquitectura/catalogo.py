@@ -29,6 +29,14 @@ HERRAMIENTAS_EXPORTABLES = ("consultar_mediciones", "consultar_datos_campo", "co
                             "consultar_observaciones_grupo")
 TODAS = "todas"
 
+# ── Clasificador de tema e intención ───────────────────────────────────────
+# Proveedor → forma de su modelo. Solo versiones fijas: con un nombre que cambie solo, los
+# umbrales medidos dejarían de valer sin aviso.
+CLASIFICADORES = {"jev": r"jev-\d+\.\d+\.\d+"}
+TEMAS = ("datos", "documentos", "campo", "carga")  # los del puerto; cada uno es también una ruta
+RUTA_POR_DEFECTO = "por_defecto"
+RUTA_FUERA, RUTA_MIXTA, RUTA_CARGA = "fuera", "mixta", "carga"
+
 # ── Usos: dónde trabaja un agente y qué exige ese lugar ────────────────────
 CHAT = "chat"        # conversa: prompt, herramientas, pasos previos y vueltas
 TEXTO = "texto"      # una sola llamada con texto
@@ -92,10 +100,17 @@ class DefPieza:
     parte: str  # «antes» va en el agente; las demás, en la entrada
     parametros: dict[str, Parametro]
     herramienta: str | None = None  # la que el agente debe tener para que la pieza sirva
+    rutas: tuple[str, ...] = ()     # las que puede elegir: la entrada debe tenerlas todas
+    clasifica: bool = False         # usa el clasificador de la arquitectura
 
 
 PIEZAS = {
     "respuestas_fijas": DefPieza("texto", "pasos", {}),
+    # Rechaza si «es del tema» queda por debajo de su umbral; un tema es «sí» desde el suyo.
+    "filtro_tema": DefPieza("texto", "pasos", {"umbral": Parametro(DECIMAL, 0, 0.5)},
+                            rutas=(RUTA_FUERA,), clasifica=True),
+    "clasificar_intencion": DefPieza("texto", "pasos", {"umbral": Parametro(DECIMAL, 0.05, 0.95)},
+                                     rutas=(*TEMAS, RUTA_MIXTA), clasifica=True),
     "diccionario_previo": DefPieza("texto", "antes", _PARECIDO, "buscar_diccionario"),
     "texto_plano": DefPieza("texto", "salida", {}),
     "sin_tablas_ni_citas": DefPieza("texto", "salida", {}),
@@ -126,4 +141,3 @@ ENTRADAS = {
     "foto_de_grupo": DefEntrada(("en_segundo_plano",)),
     "texto_de_grupo": DefEntrada(),
 }
-RUTA_POR_DEFECTO = "por_defecto"

@@ -10,8 +10,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.domain.arquitectura.definicion import Pieza
+from app.domain.ports.clasificador_intencion import ClasificadorIntencion
 from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
 from app.domain.services.piezas.frase_diccionario import FraseDiccionario
+from app.domain.services.piezas.intencion import ClasificarIntencion, FiltroTema
 from app.domain.services.piezas.oferta_excel import OfertaExcel
 from app.domain.services.piezas.respuestas_fijas import RespuestasFijas
 from app.domain.services.piezas.sin_tablas_ni_citas import SinTablasNiCitas
@@ -24,10 +26,13 @@ class Servicios:
     """Lo que una pieza puede necesitar además de sus parámetros."""
     tools: ToolRegistry
     reglas: Any = None
+    clasificador: ClasificadorIntencion | None = None
 
 
 CONSTRUCTORES: dict[str, Callable[..., Any]] = {
     "respuestas_fijas": lambda servicios: RespuestasFijas(),
+    "filtro_tema": lambda servicios, umbral: FiltroTema(servicios.clasificador, umbral),
+    "clasificar_intencion": lambda servicios, umbral: ClasificarIntencion(servicios.clasificador, umbral),
     "diccionario_previo": lambda servicios, **parametros: DiccionarioPrevio(servicios.tools, **parametros),
     "texto_plano": lambda servicios: TextoPlano(),
     "sin_tablas_ni_citas": lambda servicios: SinTablasNiCitas(),
