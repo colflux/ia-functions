@@ -87,15 +87,22 @@ bloques del prompt de la primera vuelta. Antes de medir una de ellas, en este or
      repetir el comando no las vuelve a pagar, y los umbrales se recalculan sin llamar.
    - Los umbrales salen solo de `ajuste`; `comprobacion` se informa con ellos. El banco no entra en
      esta medición (`--banco` lo informa, sin afectar los umbrales).
-3. **Medir `agentes-union`** con el banco, con `--arquitectura`: es la única que se mide, con todos los
-   cambios juntos, y se compara con la línea base A0 ya guardada (`--comparar-con`). La guía está en
-   [`GUIA_CORRIDA.txt`](GUIA_CORRIDA.txt), en «Medir agentes-union». La línea base no se vuelve a correr.
-   Las demás arquitecturas siguen disponibles con `--arquitectura`, por si después hace falta saber qué
-   cambio causó una diferencia; no se miden una por una.
+3. **Comprobar la selección de `un-agente`** (no gasta, no necesita llaves):
+   `.venv/bin/python -m evaluacion.medir_seleccion --respuestas <ruta>/respuestas.jsonl`, con las
+   probabilidades del paso 2. Dice cuántas preguntas propias reciben en la primera vuelta todas las
+   herramientas de sus temas (con el motor completo y solo por los límites), cuáles no, con cuántas en
+   promedio, cuántas llevan cada bloque del prompt y cuánto texto se ahorra. Usa el orquestador de
+   `/chat` con dobles del modelo, las herramientas y JEV. `--con-sesion` mide con sesión y `--banco`
+   informa además el banco, que no sirve para elegir límites. Sale con 1 si a alguna pregunta le faltan
+   probabilidades (no cuenta como cubierta) y con 2 si no se puede medir.
+4. **Medir `un-agente`** con el banco: es la única corrida que se hace, contra el chat de hoy en el motor
+   nuevo y contra la línea base A0, ya guardadas (`--comparar-con`). Mide las herramientas y el prompt por
+   pregunta juntos. Los pasos, y cómo apagar el segundo, están en [`GUIA_CORRIDA.txt`](GUIA_CORRIDA.txt),
+   en «Medir un-agente». `agentes-union` queda en pausa. La línea base no se vuelve a correr.
 
-**Gasta**: la corrida de `agentes-union` gasta Cerebras (el bot) y TypeSafe (el clasificador, además del
-juez). Sin la llave de TypeSafe la corrida no empieza. Pide el aval antes de correrla, igual que con la
-línea base. Con una sola repetición el margen de error es amplio: la cifra es orientativa hasta que haya
+**Gasta**: la corrida de `un-agente` gasta Cerebras (el bot) y TypeSafe (el clasificador, además del
+juez). Sin la llave de TypeSafe la corrida no empieza. Cada paso que gasta pide aval escrito antes de
+correrlo. Con una sola repetición el margen de error es amplio: la cifra es orientativa hasta que haya
 más repeticiones.
 
 Lo que cada corrida guarda por pregunta, en `preguntas.csv`, para comparar arquitecturas:
@@ -147,6 +154,7 @@ rejuzgada es la 1 y ya tenía segunda opinión, esta se repite con `--rehacer` a
 | `rubrica.py` | Preguntas puntuales del juez: las generales y cuándo aplica cada una, cómo se arman las de cada pregunta, la evidencia, la regla que da `correcta`/`parcial`/`incorrecta` y la zona gris (dudosa). También la rúbrica por criterios de la segunda opinión. | — |
 | `juez_jev.py` | Adaptador de JEV de TypeSafe: todas las preguntas puntuales de una respuesta (un `Noul` cada una) en una sola llamada, la evidencia como datos. | — |
 | `medir_intencion.py` | Mide JEV, el clasificador de tema e intención, con las preguntas de `intencion/` (`ajuste` y `comprobacion`, 152 cada una) y propone los umbrales de `filtro_tema` y `clasificar_intencion`. Sin `--llamar` no llama a nadie. | TypeSafe, con `--llamar` |
+| `medir_seleccion.py` | Con las probabilidades que guardó `medir_intencion`, dice qué herramientas y qué bloques del prompt recibe cada pregunta en la primera vuelta de `un-agente`. | — |
 | `juez.py` | Califica cada respuesta de una corrida guardada con la rúbrica. Solo corre con `--judge`. | TypeSafe |
 | `segunda_opinion.py` | Claude con la suscripción (`claude -p`) califica una muestra con la rúbrica por criterios, con el mismo estado que recibe el juez (incluidas las funciones reales de la plataforma) y sus preguntas puntuales como referencia, para medir si el juez acierta. | Cuota de la suscripción |
 | `concordancia.py` | Concordancia estimada entre el juez y una segunda opinión (persona u otro modelo), con intervalo, sesgo neto y meta de 85 %. | — |

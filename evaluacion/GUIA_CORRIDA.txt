@@ -412,8 +412,66 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
 15. Apagar (conserva el volumen; con «down -v» borra la base de evaluación):
       docker compose --env-file .env -f evaluacion/compose.eval.yml down
 
-Medir agentes-union (una sola corrida, por intención)
-----------------------------------------------------
+Medir un-agente (una sola corrida: la que se hace ahora)
+--------------------------------------------------------
+Requiere los pasos 1 a 9 hechos. Lo que se mide es UNA corrida de `un-agente` con el banco completo: un
+solo agente que responde, con las herramientas y el prompt de la primera vuelta según los temas que
+detecta JEV. Se compara con el chat de hoy en el motor nuevo (la corrida de `actual`, modular-<AAAA-MM>)
+y con la línea base A0, las dos ya guardadas: ninguna se vuelve a correr. Mide las herramientas por tema
+y el prompt por pregunta JUNTOS: no dice cuánto aporta cada uno (ver «Separar el prompt por pregunta»).
+
+Se decide con la regla del 9 de diciembre de 2026 (la que arma el informe con --comparar-con) y una meta
+de 2 s de espera mediana por respuesta. La meta no la revisa el informe: se mira a mano.
+
+**GASTA**: en total, unos 0,3 USD entre Cerebras y TypeSafe, más cuota de la suscripción en la segunda
+opinión. CADA paso marcado GASTA necesita aval escrito de quien responde por la evaluación ANTES de
+correrlo; el aval de un paso no vale para otro ni para repetirlo, y aprobar el plan no es ese aval.
+
+a. Comprobar la selección (no gasta, no necesita llaves): qué herramientas y qué prompt recibe cada
+   pregunta propia, con las probabilidades de JEV ya guardadas.
+     .venv/bin/python -m evaluacion.medir_seleccion \
+       --respuestas evaluacion/resultados/intencion-documentos/respuestas.jsonl
+   Referencia: «Solo por los límites: 247 de 250, con 7,5 herramientas» y, con el motor completo, 240 de
+   250 (seis preguntas reciben un texto fijo, sin modelo, y dos registros van a «carga»). Con --banco
+   informa además el banco; no sirve para elegir límites. Si dice «SIN PROBABILIDADES», el archivo no
+   corresponde a las preguntas, al modelo o a los textos del clasificador de ahora: volver a medir JEV
+   GASTA, con aval (evaluacion/README.md, «Medir el clasificador»).
+b. Revisar el banco contra la copia (no gasta). Si sale error, PARA: corrige el banco antes de medir.
+     .venv/bin/python -m evaluacion.revisar_banco --copia evaluacion/datos/copia_api.json
+c. GASTA (Cerebras y TypeSafe; aval escrito). Correr UNA repetición (paso 10, con --arquitectura):
+     docker compose --env-file .env -f evaluacion/compose.eval.yml run --rm --no-deps \
+       -e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= api python -m evaluacion.ejecutar \
+       --banco evaluacion/banco/ --copia-api evaluacion/datos/copia_api.json --sesion simulada \
+       --pausa 3 --arquitectura un-agente --corrida un-agente-<AAAA-MM>-r1
+   Las reglas del paso 10 valen igual (códigos de salida, SATURADO, fallas técnicas y --reanudar;
+   repetir saturadas también gasta y pide su aval).
+d. Verificar la copia (paso 11; no gasta).
+e. GASTA (TypeSafe; aval escrito). Juzgar la repetición (paso 12; la prueba con --max 5 también gasta):
+     .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/un-agente-<AAAA-MM>-r1
+f. GASTA (cuota de la suscripción; aval escrito). Segunda opinión (paso 13):
+     .venv/bin/python -m evaluacion.segunda_opinion --corrida evaluacion/resultados/un-agente-<AAAA-MM>-r1
+g. Armar los dos informes (paso 14; no gasta). Cada uno compara con una sola medición anterior:
+     .venv/bin/python -m evaluacion.informe --corridas evaluacion/resultados/un-agente-<AAAA-MM>-r1 \
+       --salida evaluacion/resultados/informe-un-agente-vs-modular-<AAAA-MM> \
+       --comparar-con evaluacion/resultados/informe-modular-<AAAA-MM del chat de hoy>/informe.json
+     .venv/bin/python -m evaluacion.informe --corridas evaluacion/resultados/un-agente-<AAAA-MM>-r1 \
+       --salida evaluacion/resultados/informe-un-agente-vs-A0-<AAAA-MM> \
+       --comparar-con evaluacion/resultados/informe-A0-<AAAA-MM de la línea base>/informe.json
+   Con --precios y --fecha-precios, como en el paso 14. En cada informe mira «Regla de decisión» y, en
+   «Tiempos de respuesta», la mediana (meta: 2 s). Con una sola repetición el margen de error es amplio:
+   la cifra es orientativa. La decisión es de las personas.
+
+Separar el prompt por pregunta (solo si el resultado baja y hace falta saber por qué)
+  En app/arquitecturas/un-agente.yaml, en el agente «general», cambia `prompt_por_pregunta.activo` a
+  false: el prompt va completo en todas las vueltas y las herramientas se siguen eligiendo por tema.
+  El compose de la evaluación monta app/, así que no hay que reconstruir. Repite c a g con otro id
+  (--corrida un-agente-sin-prompt-<AAAA-MM>-r1) y otras carpetas de informe: es otra medición, GASTA y
+  pide otro aval escrito. Después vuelve a dejar `activo: true`; dejarlo apagado es una decisión del
+  equipo, que se anota en adl.md.
+
+Medir agentes-union (en pausa)
+------------------------------
+`agentes-union` está en pausa, sin borrarla: ahora no se corre. Si se retoma, estos son sus pasos.
 Requiere los pasos 1 a 9 hechos. Lo que se mide es una sola corrida de `agentes-union`, con todos los
 cambios juntos (las mejoras de `actual-mejorada`, la búsqueda previa en documentos, un agente por
 intención, varios agentes a la vez en las mixtas y uno que une). Se compara con la línea base A0 ya
@@ -454,7 +512,7 @@ d. Verificar la copia (paso 11). Juzgar la repetición (paso 12). GASTA: TypeSaf
    Las cifras nuevas del informe, en «Intención y agentes», son «Falta un tema o es otro» (meta: máximo
    5 %) y «Tema de más» (sin meta). Los precios y --fecha-precios del paso 14 valen igual.
 
-Las demás arquitecturas (un-agente, agentes, agentes-busqueda, actual-mejorada) siguen disponibles con
+Las demás arquitecturas (agentes, agentes-busqueda, actual-mejorada) siguen disponibles con
 --arquitectura. No se miden una por una: sirven si después hace falta saber qué cambio causó una
 diferencia, y entonces se miden con el mismo procedimiento.
 
