@@ -66,6 +66,8 @@ class Agente:
     max_vueltas: int | None = None
     max_caracteres: int | None = None
     max_lineas: int | None = None
+    no_repetir_consultas: bool = False  # una consulta idéntica se ejecuta una sola vez por pregunta
+    cierre_obligado: bool = False       # en la última vuelta responde, sin poder pedir herramientas
 
 
 @dataclass(frozen=True)

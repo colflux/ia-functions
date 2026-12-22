@@ -92,6 +92,10 @@ LIMITES = {
     "max_lineas": Parametro(ENTERO, 2, 500),  # el encabezado y al menos una fila
 }
 MAS_PARECIDAS = Parametro(ENTERO, 1, 30)
+# De un agente de chat, true o false. A diferencia de los límites se pueden omitir: sin ellas el
+# agente trabaja como siempre.
+OPCION_CIERRE = "cierre_obligado"
+OPCIONES = ("no_repetir_consultas", OPCION_CIERRE)
 
 # ── Piezas ─────────────────────────────────────────────────────────────────
 _PARECIDO = {"parecido_minimo": Parametro(DECIMAL, 0, 1), "max_terminos": Parametro(ENTERO, 1, 10)}

@@ -235,15 +235,16 @@ class LLMMedido(LLMProvider):
         """Otro modelo medido por este mismo medidor (el de un perfil de la arquitectura)."""
         return _Canal(self, interno, proveedor, modelo)
 
-    def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None) -> ModelReply:
-        return self._medir(self._interno, self._proveedor, self._modelo, messages, tools, system)
+    def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None,
+                 **opciones: Any) -> ModelReply:
+        return self._medir(self._interno, self._proveedor, self._modelo, messages, tools, system, **opciones)
 
     def _medir(self, interno: LLMProvider, proveedor: str, modelo: str, messages: list[Message],
-               tools: list[ToolSpec], system: str | None) -> ModelReply:
+               tools: list[ToolSpec], system: str | None, **opciones: Any) -> ModelReply:
         rechazos: list[tuple[str, bool]] = []
         marca = _rechazos.set(rechazos)
         try:
-            return self._anotar(proveedor, modelo, lambda: interno.converse(messages, tools, system),
+            return self._anotar(proveedor, modelo, lambda: interno.converse(messages, tools, system, **opciones),
                                 lambda reply: _datos_de_respuesta(reply, rechazos))
         finally:
             _rechazos.reset(marca)
@@ -307,9 +308,10 @@ class LLMDeParte(LLMProvider):
     def __init__(self, interno: LLMProvider, parte: str) -> None:
         self._interno, self._de = interno, parte
 
-    def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None) -> ModelReply:
+    def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None,
+                 **opciones: Any) -> ModelReply:
         with de_parte(self._de):
-            return self._interno.converse(messages, tools, system)
+            return self._interno.converse(messages, tools, system, **opciones)
 
 
 class ClasificadorMedido(ClasificadorIntencion):
@@ -330,8 +332,9 @@ class _Canal(LLMProvider):
         self._medido, self._interno = medido, interno
         self._proveedor, self._modelo = proveedor, modelo
 
-    def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None) -> ModelReply:
-        return self._medido._medir(self._interno, self._proveedor, self._modelo, messages, tools, system)
+    def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None,
+                 **opciones: Any) -> ModelReply:
+        return self._medido._medir(self._interno, self._proveedor, self._modelo, messages, tools, system, **opciones)
 
 
 class ProveedorObservado(LLMProvider):
@@ -342,9 +345,10 @@ class ProveedorObservado(LLMProvider):
         self._interno = interno
         self._medido = medido
 
-    def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None) -> ModelReply:
+    def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None,
+                 **opciones: Any) -> ModelReply:
         try:
-            return self._interno.converse(messages, tools, system)
+            return self._interno.converse(messages, tools, system, **opciones)
         except ProveedorNoDisponible as exc:
             self._medido.anotar_rechazo(*clasificar_rechazo(exc))
             raise

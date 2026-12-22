@@ -45,12 +45,13 @@ class OpenAICompatibleProvider(LLMProvider):
         messages: list[Message],
         tools: list[ToolSpec],
         system: str | None = None,
+        solo_texto: bool = False,
     ) -> ModelReply:
         msgs = self._preparar(to_openai_messages(messages, system))
         tls = to_openai_tools(tools) if tools else None
         # Hay proveedores que rechazan tools y tool_choice en nulo, así que cuando no hay
         # herramientas que declarar se omiten los dos parámetros.
-        extra = {"tools": tls, "tool_choice": "auto"} if tls else {}
+        extra = {"tools": tls, "tool_choice": "none" if solo_texto else "auto"} if tls else {}
         n_sys = len(system or "")
         n_msgs = len(json.dumps(msgs, ensure_ascii=False))
         n_tls = len(json.dumps(tls, ensure_ascii=False)) if tls else 0

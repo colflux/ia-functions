@@ -13,6 +13,7 @@ así no se gasta una llamada sabiendo que la va a rechazar."""
 import logging
 import threading
 import time
+from typing import Any
 
 from app.domain.models import Message, ModelReply, ToolSpec
 from app.domain.ports.llm_provider import LLMProvider, ProveedorNoDisponible
@@ -32,14 +33,15 @@ class FailoverProvider(LLMProvider):
         self._pausa_hasta: dict[int, float] = {}
         self._candado = threading.Lock()
 
-    def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None) -> ModelReply:
+    def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None,
+                 **opciones: Any) -> ModelReply:
         ahora = time.monotonic()
         with self._candado:
             libres = [p for i, p in enumerate(self._proveedores) if self._pausa_hasta.get(i, 0) <= ahora]
         # Si todos están en pausa se intenta igual con todos: la pausa es una estimación.
         for proveedor in libres or self._proveedores:
             try:
-                return proveedor.converse(messages, tools, system)
+                return proveedor.converse(messages, tools, system, **opciones)
             except ProveedorNoDisponible as exc:
                 logger.warning("LLM no disponible, se pasa al siguiente: %s", exc)
                 if exc.espera:

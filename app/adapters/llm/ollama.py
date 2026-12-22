@@ -12,6 +12,11 @@ from app.domain.ports.llm_provider import LLMProvider
 
 
 class OllamaProvider(LLMProvider):
+    """Su API no tiene cómo prohibir las herramientas (no admite tool_choice), así que `solo_texto` no
+    cambia la petición: al modelo solo se lo pide el prompt. Si aun así pide una, la llamada vuelve en
+    `tool_calls` y quien la recibe no la ejecuta. No se borra aquí, porque el texto que la acompaña
+    («voy a consultar…») pasaría por respuesta."""
+
     def __init__(self, modelo: str | None = None) -> None:
         self._base_url = settings.ollama_base_url
         self._model = modelo or settings.ollama_model
@@ -21,6 +26,7 @@ class OllamaProvider(LLMProvider):
         messages: list[Message],
         tools: list[ToolSpec],
         system: str | None = None,
+        solo_texto: bool = False,
     ) -> ModelReply:
         inicio = time.monotonic()
         msgs = to_openai_messages(messages, system)

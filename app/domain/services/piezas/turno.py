@@ -3,6 +3,7 @@
 Las piezas y el orquestador son una sola instancia para todo el servicio, así que no guardan
 nada de nadie: todo lo que cambia durante una pregunta vive en su Turno, que nace y muere con ella.
 """
+import json
 import logging
 from dataclasses import dataclass, field
 from typing import Any
@@ -11,6 +12,12 @@ from app.domain.models import Message, PendingConfirmation, ToolCall, ToolSpec
 from app.domain.ports.clasificador_intencion import Clasificacion
 
 logger = logging.getLogger("uvicorn.error")
+
+
+def clave_consulta(nombre: str, argumentos: dict[str, Any]) -> tuple[str, str]:
+    """Dos consultas son la misma si piden la misma herramienta con los mismos argumentos, en cualquier
+    orden. Con `exportar` es otra: trae las filas del Excel."""
+    return nombre, json.dumps(argumentos, sort_keys=True, default=str)
 
 
 class Ajuste:
@@ -44,10 +51,18 @@ class Turno:
     busqueda_diccionario: dict[str, Any] | None = None  # la previa, sin filtrar; None: no se ha hecho
     hay_terminos: bool = False  # esa búsqueda encontró en la pregunta alguna expresión del diccionario
     detenido: bool = False  # se le acabó el tiempo: nadie espera ya lo que encuentre
+    sin_repetir: bool = False  # la opción no_repetir_consultas del agente que responde
+    entregadas: set[tuple[str, str]] = field(default_factory=set)  # las consultas que el modelo ya tiene
+
+    def ya_entregada(self, nombre: str, argumentos: dict[str, Any]) -> bool:
+        """El agente no repite consultas y el modelo ya tiene en la conversación el resultado de esta,
+        la haya pedido él, una pieza previa u otra herramienta."""
+        return self.sin_repetir and clave_consulta(nombre, argumentos) in self.entregadas
 
     def agregar_resultado(self, llamada: ToolCall, resultado: dict[str, Any]) -> None:
         """Entrega al modelo lo que devolvió una herramienta, pasado por los ajustes del agente. Todo
         resultado entra a la conversación por aquí: quien necesite el completo lo lee antes."""
+        self.entregadas.add(clave_consulta(llamada.name, llamada.arguments))
         for ajuste in self.ajustes:
             try:
                 resultado = ajuste.ajustar(llamada.name, resultado)

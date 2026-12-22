@@ -24,7 +24,7 @@ _MODELO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}")
 
 _CLAVES_RAIZ = ("nombre", "descripcion", "modelos", "clasificador", "entradas", "respuestas", "agentes")
 _CLAVES_AGENTE = {
-    cat.CHAT: ("modelo", "prompt", "herramientas", *cat.PARTES_DE_AGENTE),
+    cat.CHAT: ("modelo", "prompt", "herramientas", *cat.PARTES_DE_AGENTE, *cat.OPCIONES),
     cat.TEXTO: ("modelo", "prompt"),
     cat.IMAGEN: ("modelo", "instrucciones"),
 }
@@ -422,7 +422,7 @@ class _Validador:
             for uso in dict.fromkeys(uso for uso, _, _ in usos):
                 self._huecos(fragmentos, uso, f"{lugar}.prompt")
 
-        herramientas, antes, ajustes = None, (), ()
+        herramientas, antes, ajustes, opciones = None, (), (), {}
         if clase == cat.CHAT:
             if "herramientas" in crudo:
                 herramientas = self._herramientas(crudo["herramientas"], f"{lugar}.herramientas")
@@ -437,10 +437,21 @@ class _Validador:
             if ajustes and "herramientas" not in crudo:
                 self.error(f"{lugar}.ajustes", "cambian lo que devuelven las herramientas, y el agente no tiene "
                                                "ninguna")
+            opciones = self._opciones(crudo, lugar)
         topes = {limite: self._numero(crudo, limite, lugar, cat.LIMITES[limite]) for limite in limites
                  if limite in crudo}
         return Agente(nombre, modelo, fragmentos, prompt, MappingProxyType(instrucciones), herramientas, antes, ajustes,
-                      **topes)
+                      **topes, **opciones)
+
+    def _opciones(self, crudo: Mapping, lugar: str) -> dict[str, bool]:
+        opciones = {opcion: self._si_o_no(crudo, opcion, lugar) for opcion in cat.OPCIONES if opcion in crudo}
+        for opcion in (o for o, encendida in opciones.items() if encendida):
+            if "herramientas" not in crudo:
+                self.error(f"{lugar}.{opcion}", "es para agentes con herramientas, y este no tiene ninguna")
+            elif opcion == cat.OPCION_CIERRE and crudo.get("max_vueltas") == 1:
+                self.error(f"{lugar}.{opcion}", "con «max_vueltas: 1» la única vuelta sería la del cierre y el agente "
+                                                "nunca podría usar sus herramientas; pon al menos 2")
+        return opciones
 
     def _que_dice(self, crudo: Mapping, lugar: str, clase: str | None = None) -> None:
         """Un agente trae «prompt» (texto) o «instrucciones» (imágenes), según dónde trabaja."""
@@ -620,6 +631,13 @@ class _Validador:
             self.error(lugar, f"debe estar entre {parametro.minimo} y {parametro.maximo}, y es {visible(valor)}")
             return 0
         return valor if entero else float(valor)
+
+    def _si_o_no(self, crudo: Mapping, clave: str, lugar: str) -> bool:
+        valor = crudo[clave]
+        if isinstance(valor, bool):
+            return valor
+        self.error(f"{lugar}.{clave}", f"debe ser true o false, y es {_tipo(valor)}: {visible(valor)}")
+        return False
 
     def _nombrados(self, datos: Mapping, clave: str) -> Mapping[str, Any]:
         """Una sección opcional cuyas claves son nombres que pone quien escribe el archivo."""

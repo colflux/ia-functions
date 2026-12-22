@@ -564,6 +564,20 @@ CASOS = {
         _a_la_vez(lambda d: (_poner(*TEXTO, "rutas", "por_defecto", {"respuesta": "fija"})(d),
                              d.update(respuestas={"fija": "Hola"}))),
         ["entradas.texto.rutas.por_defecto", "debe llevar a un agente"]),
+    # Las opciones de un agente
+    "opción: no es true ni false": (_poner(*GENERAL, "cierre_obligado", "sí"),
+                                    ["agentes.general.cierre_obligado", "true o false", "un texto", "sí"]),
+    "opción: un número": (_poner(*GENERAL, "no_repetir_consultas", 1),
+                          ["agentes.general.no_repetir_consultas", "true o false", "un número entero"]),
+    "opción: en un agente que no conversa": (_poner("agentes", "revisor_documentos", "cierre_obligado", True),
+                                             ["agentes.revisor_documentos", "clave desconocida", "cierre_obligado"]),
+    "opción: en un agente sin herramientas": (
+        lambda d: (_quitar(*GENERAL, "herramientas")(d), _quitar(*GENERAL, "antes")(d),
+                   _poner(*GENERAL, "no_repetir_consultas", True)(d)),
+        ["agentes.general.no_repetir_consultas", "no tiene ninguna"]),
+    "opción: cierre con una sola vuelta": (
+        lambda d: d["agentes"]["general"].update(cierre_obligado=True, max_vueltas=1),
+        ["agentes.general.cierre_obligado", "max_vueltas: 1", "al menos 2"]),
 }
 
 
@@ -587,7 +601,8 @@ def test_una_sola_falla_da_un_solo_error(carpeta, datos):
                  "filtro sin umbral", "umbral del filtro fuera de rango", "rechazar exige menos que elegir",
                  "saludos después de clasificar", "pasos sin clasificador", "clasificador que nadie usa",
                  "clasificador sin versión fija", "ajuste desconocido", "ajuste sin uno de sus topes",
-                 "ajuste en un agente sin herramientas", *(c for c in CASOS if c.startswith("a la vez: "))):
+                 "ajuste en un agente sin herramientas",
+                 *(c for c in CASOS if c.startswith(("a la vez: ", "opción: ")))):
         propios = copy.deepcopy(datos)
         CASOS[caso][0](propios)
         assert len(errores_de(carpeta, propios).splitlines()) == 2, caso
@@ -608,6 +623,20 @@ def test_ajustes_bien_escritos(carpeta, datos):
     (carpeta / "actual.yaml").write_text(yaml.safe_dump(datos), encoding="utf-8")
     (ajuste,) = cargar_arquitectura("actual", carpeta).agentes["general"].ajustes
     assert (ajuste.nombre, ajuste.parametros) == ("resultados_compactos", {"max_sitios": 8, "max_filas": 5})
+
+
+def test_opciones_apagadas_si_no_se_escriben(carpeta, datos):
+    def leer():
+        (carpeta / "actual.yaml").write_text(yaml.safe_dump(datos), encoding="utf-8")
+        general = cargar_arquitectura("actual", carpeta).agentes["general"]
+        return general.no_repetir_consultas, general.cierre_obligado
+
+    assert not any(opcion in datos["agentes"]["general"] for opcion in catalogo.OPCIONES)  # el bot de hoy
+    assert leer() == (False, False)
+    datos["agentes"]["general"].update(no_repetir_consultas=True, cierre_obligado=False)
+    assert leer() == (True, False)
+    datos["agentes"]["general"].update(no_repetir_consultas=False, cierre_obligado=True)
+    assert leer() == (False, True)
 
 
 def test_varios_agentes_a_la_vez_bien_escritos(carpeta, datos):

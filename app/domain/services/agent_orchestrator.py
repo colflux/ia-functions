@@ -13,7 +13,6 @@ ejecución de herramientas y las fuentes sin repetir.
 El orquestador es una sola instancia para todo el servicio: lo que cambia en
 cada pregunta vive en su Turno, nunca en self."""
 
-import json
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -31,10 +30,13 @@ from app.domain.ports.llm_provider import LLMProvider
 from app.domain.services.consumo import es_anonimo
 from app.domain.services.contexto import autorizacion_actual
 from app.domain.services.piezas import Servicios, construir
+from app.domain.services.piezas.cierre import INDICACION_CIERRE, NOTA_REPETIDA, es_respuesta
 from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
 from app.domain.services.piezas.oferta_excel import AVISO_EXCEL, acepta_excel
 from app.domain.services.piezas.seleccion_herramientas import SeleccionHerramientas, agregar
-from app.domain.services.piezas.turno import Ajuste, ElegirRuta, PasoPrevio, Rastro, Responder, Turno
+from app.domain.services.piezas.turno import (
+    Ajuste, ElegirRuta, PasoPrevio, Rastro, Responder, Turno, clave_consulta,
+)
 from app.domain.services.piezas.varios_agentes import (
     INDICACIONES_UNION, a_la_vez, con_aviso, indicaciones_agente, juntar, mensaje_union, repartir, texto_final,
     turno_de_agente,
@@ -265,6 +267,7 @@ class AgentOrchestrator:
         """Arma las herramientas del agente, ejecuta sus piezas previas y conversa con su modelo."""
         turno.disponibles = agente.seleccion.disponibles(self._tools.list_tools())
         turno.ajustes = agente.ajustes
+        turno.sin_repetir = agente.definicion.no_repetir_consultas
         visibles = agente.seleccion.primera_vuelta(turno)
         for pieza in antes:
             if turno.detenido:
@@ -295,7 +298,8 @@ class AgentOrchestrator:
 
     def _conversar(self, turno: Turno, agente: Agente, visibles: list, prompt: str) -> ModelReply | None:
         """El bucle de tool-calling: lo que el modelo responde cuando deja de pedir herramientas, o su
-        última respuesta si se le acabaron las vueltas."""
+        última respuesta si se le acabaron las vueltas. Con cierre_obligado, en la última ya no las
+        puede pedir, y lo que no sea una respuesta no sale de aquí (None)."""
         llm = self._modelos.get(agente.nombre, self._llm)
         reply = None
         for vuelta in range(agente.max_vueltas):
@@ -306,11 +310,17 @@ class AgentOrchestrator:
             # necesita varios pasos: ahi importa mas no dejar al modelo sin la
             # herramienta que le falta que ahorrar tokens. Quitarlas del todo se
             # probo y se descarto: con el historial lleno de llamadas el modelo
-            # imitaba el protocolo en texto plano e inventaba resultados.
-            reply = llm.converse(turno.mensajes, visibles if vuelta == 0 else turno.disponibles, prompt)
+            # imitaba el protocolo en texto plano e inventaba resultados. Por eso
+            # en el cierre siguen declaradas y es el proveedor quien las prohibe.
+            declaradas = visibles if vuelta == 0 else turno.disponibles
+            cierre = agente.cierre_obligado and vuelta == agente.max_vueltas - 1
+            if cierre:
+                reply = llm.converse(turno.mensajes, declaradas, f"{prompt}\n\n{INDICACION_CIERRE}", solo_texto=True)
+            else:
+                reply = llm.converse(turno.mensajes, declaradas, prompt)
             if turno.detenido:  # el plazo venció mientras respondía: lo que pidió ya no se ejecuta
                 return None
-            if not reply.tool_calls:
+            if cierre or not reply.tool_calls:
                 break
             turno.mensajes.append(Message(role="assistant", text=reply.text, tool_calls=reply.tool_calls))
             encadenadas: list[dict] = []
@@ -319,9 +329,17 @@ class AgentOrchestrator:
                     return None
                 self._atender_llamada(turno, call, encadenadas)
             self._encadenar(turno, encadenadas)
+        if agente.cierre_obligado and not es_respuesta(reply, turno.disponibles):
+            # Sin el texto: puede traer lo que escribió la persona.
+            logger.warning("AGENTE %s no terminó con una respuesta: se descarta lo que escribió", agente.nombre)
+            return None
         return reply
 
     def _atender_llamada(self, turno: Turno, call: ToolCall, encadenadas: list[dict]) -> None:
+        if turno.ya_entregada(call.name, call.arguments):
+            logger.info("HERRAMIENTA %s | repetida: no se ejecuta otra vez", call.name)
+            turno.agregar_resultado(call, {"nota": NOTA_REPETIDA})
+            return
         result = self._ejecutar(turno, call)
         encadenada = result.pop("consultar_tambien", None)
         if encadenada:
@@ -403,8 +421,8 @@ class AgentOrchestrator:
                 return
             nombre = pedido.get("herramienta")
             argumentos = pedido.get("argumentos") or {}
-            clave = (nombre, json.dumps(argumentos, sort_keys=True))
-            if nombre not in disponibles or clave in hechas:
+            clave = clave_consulta(nombre, argumentos)
+            if nombre not in disponibles or clave in hechas or turno.ya_entregada(nombre, argumentos):
                 continue
             hechas.add(clave)
             llamada = ToolCall(name=nombre, arguments=argumentos)

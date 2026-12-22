@@ -66,8 +66,9 @@ class _ConConsumo:
 
 
 class LLMConConsumo(_ConConsumo, LLMProvider):
-    def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None) -> ModelReply:
-        return self._anotar(lambda: self._interno.converse(messages, tools, system))
+    def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None,
+                 **opciones: Any) -> ModelReply:
+        return self._anotar(lambda: self._interno.converse(messages, tools, system, **opciones))
 
 
 class ImagenesConConsumo(_ConConsumo, ImageModel):

@@ -66,10 +66,13 @@ class AnthropicProvider(LLMProvider):
         messages: list[Message],
         tools: list[ToolSpec],
         system: str | None = None,
+        solo_texto: bool = False,
     ) -> ModelReply:
         kwargs = {}
         if tools:
             kwargs["tools"] = _to_anthropic_tools(tools)
+            if solo_texto:
+                kwargs["tool_choice"] = {"type": "none"}
 
         inicio = time.monotonic()
         try:
