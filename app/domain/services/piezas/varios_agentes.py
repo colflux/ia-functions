@@ -162,7 +162,8 @@ def turno_de_agente(turno: Turno, terminos: list[dict]) -> Turno:
     *previos, pregunta = turno.mensajes
     texto = _json({"pregunta": pregunta.text, "diccionario": terminos}) if terminos else pregunta.text
     return Turno(turno.texto, con_sesion=turno.con_sesion, canal=turno.canal, acepta_excel=turno.acepta_excel,
-                 historial=turno.historial, temas=turno.temas, mensajes=[*previos, Message(role="user", text=texto)],
+                 historial=turno.historial, sin_conversacion_propia=turno.sin_conversacion_propia, temas=turno.temas,
+                 mensajes=[*previos, Message(role="user", text=texto)],
                  busqueda_diccionario=turno.busqueda_diccionario, hay_terminos=turno.hay_terminos)
 
 
@@ -211,7 +212,8 @@ def juntar(turno: Turno, entregaron: Iterable[Turno], fuentes_diccionario: list[
     """El Turno de la respuesta unida, con lo de cada agente que entregó. Lo que alcanzó a consultar uno
     que falló no se cuenta: la respuesta no salió de ahí. Las fuentes repetidas las quita el motor."""
     unido = Turno(turno.texto, con_sesion=turno.con_sesion, canal=turno.canal, acepta_excel=turno.acepta_excel,
-                  historial=turno.historial, temas=turno.temas, fuentes=list(fuentes_diccionario))
+                  historial=turno.historial, sin_conversacion_propia=turno.sin_conversacion_propia, temas=turno.temas,
+                  fuentes=list(fuentes_diccionario))
     usadas = [HERRAMIENTA_DICCIONARIO] if hay_terminos else []
     for suyo in entregaron:
         usadas += suyo.herramientas_usadas

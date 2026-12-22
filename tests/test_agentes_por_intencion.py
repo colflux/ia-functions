@@ -138,8 +138,8 @@ class Chat:
     def guion(self, **por_agente):
         self.guiones, self.llamadas = {n: list(g) for n, g in por_agente.items()}, []
 
-    def preguntar(self, texto, sesion=None):
-        respuesta = self.http.pedir("POST", "/chat", json={"message": texto, "usuario": "ana", "token": sesion})
+    def preguntar(self, texto, sesion=None, usuario="ana"):
+        respuesta = self.http.pedir("POST", "/chat", json={"message": texto, "usuario": usuario, "token": sesion})
         assert not any(self.guiones.values()), "sobran respuestas del guion"
         return respuesta
 
@@ -348,6 +348,21 @@ def test_la_busqueda_previa_dentro_de_una_mixta(abrir):
     aparte = "son para quien escribe la respuesta: tú copia cada valor y su unidad como vienen"
     assert {e["agente"]: aparte in e["prompt"] for e in chat.envios} == {
         "datos": True, "documentos": True, "union": False}
+
+
+@pytest.mark.parametrize("usuario,sigue_su_registro", [("anonimo", False), ("anonimo-42", False), ("ana", True)])
+def test_la_respuesta_unida_no_mira_el_registro_de_otra_persona(abrir, usuario, sigue_su_registro):
+    """Los anónimos comparten historial: el registro que otro dejó abierto no cambia su respuesta. Con
+    «ana» el historial sí es suyo, y ahí la pregunta se toma como parte del registro."""
+    chat = abrir("agentes-union")
+    chat.conversaciones.mensajes += [Message("user", "hoy medí CO2 en el sitio 105"),
+                                     Message("assistant", "¿Fue de día o de noche?")]
+    chat.clasificacion = jev("datos", "campo")
+    respuesta = "El suelo respira. ¿Me confirmas el municipio?"
+    chat.guion(datos=[dice("Hay 2.")], campo=[dice("Respira.")], union=[dice(respuesta)])
+    r = chat.preguntar("¿qué es que el suelo respira y cuánto CO2 hay?", usuario=usuario)
+    assert chat.agentes[-1] == "union"
+    assert (r["answer"] != respuesta) == (AVISO_SESION in r["answer"]) == sigue_su_registro
 
 
 def test_agentes_busqueda_y_agentes_union_buscan_igual():
