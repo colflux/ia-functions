@@ -1,6 +1,6 @@
-"""Los pasos que deciden si la pregunta es del tema y qué agente la atiende.
+"""Los pasos que deciden si la pregunta es del tema, qué temas toca y qué agente la atiende.
 
-Los dos usan la misma clasificación, que se pide una sola vez por pregunta y vive en su Turno. Antes
+Todos usan la misma clasificación, que se pide una sola vez por pregunta y vive en su Turno. Antes
 de pedirla se miran dos reglas en código que no gastan: el pedido (o la aceptación) del Excel y el
 dictado evidente de una medición.
 
@@ -59,13 +59,18 @@ def _regla(turno: Turno) -> str | None:
 
 
 class _PasoQueClasifica(PasoEntrada):
-    def __init__(self, clasificador: ClasificadorIntencion | None, umbral: float) -> None:
+    def __init__(self, clasificador: ClasificadorIntencion | None, umbral: float, exige_texto: bool = False) -> None:
+        """Con `exige_texto`, un mensaje sin letras ni números («?») queda sin clasificar y no gasta."""
         if clasificador is None:
-            raise ValueError("Los pasos «filtro_tema» y «clasificar_intencion» necesitan un clasificador")
+            raise ValueError("Los pasos «filtro_tema», «clasificar_intencion» y «detectar_temas» necesitan un "
+                             "clasificador")
         self._clasificador = clasificador
         self._umbral = umbral
+        self._exige_texto = exige_texto
 
     def _clasificar(self, turno: Turno) -> Clasificacion:
+        if self._exige_texto and not any(c.isalnum() for c in turno.texto):
+            return Clasificacion(causa="sin letras ni números")
         if turno.clasificacion is None:
             _, anterior = _previa(turno)
             try:
@@ -74,6 +79,20 @@ class _PasoQueClasifica(PasoEntrada):
                 logger.warning("CLASIFICADOR falló (%s): la pregunta sigue sin clasificar", type(exc).__name__)
                 turno.clasificacion = Clasificacion(causa="falla del clasificador")
         return turno.clasificacion
+
+    @staticmethod
+    def _desde(clasificacion: Clasificacion, umbral: float) -> tuple[str, ...]:
+        """Los temas que llegan a ese umbral."""
+        return tuple(t for t in TEMAS if clasificacion.temas.get(t, 0) >= umbral)
+
+    @staticmethod
+    def _por_regla(turno: Turno, regla: str) -> ElegirRuta | None:
+        """Lo que se decide sin clasificar: el dictado va a «carga»; el Excel sigue al general, sin temas."""
+        logger.info("INTENCION por regla: %s", regla)
+        if regla != REGLA_DICTADO:
+            return None
+        turno.temas = (RUTA_CARGA,)
+        return ElegirRuta(RUTA_CARGA)
 
 
 class FiltroTema(_PasoQueClasifica):
@@ -97,17 +116,34 @@ class ClasificarIntencion(_PasoQueClasifica):
     def decidir(self, turno: Turno) -> ElegirRuta | None:
         regla = _regla(turno)
         if regla:
-            logger.info("INTENCION por regla: %s", regla)
-            if regla != REGLA_DICTADO:
-                return None
-            turno.temas = (RUTA_CARGA,)
-            return ElegirRuta(RUTA_CARGA)
+            return self._por_regla(turno, regla)
         clasificacion = self._clasificar(turno)
         if not clasificacion.disponible:
             return None
-        turno.temas = tuple(t for t in TEMAS if clasificacion.temas.get(t, 0) >= self._umbral)
+        turno.temas = self._desde(clasificacion, self._umbral)
         if len(turno.temas) == 1:
             return ElegirRuta(turno.temas[0])
         if turno.temas and RUTA_CARGA not in turno.temas:
             return ElegirRuta(RUTA_MIXTA)
         return None
+
+
+class DetectarTemas(_PasoQueClasifica):
+    """Anota los temas de la pregunta, con los que el agente que responde elige sus herramientas (`por_tema`).
+    No reparte entre agentes: solo desvía a «carga» un dictado evidente, o lo que casi seguro es registrar
+    una medición y nada más. «¿Cómo reporto información?» también se parece a documentos, y se queda."""
+
+    def __init__(self, clasificador: ClasificadorIntencion | None, umbral: float, umbral_carga: float) -> None:
+        super().__init__(clasificador, umbral, exige_texto=True)
+        self._umbral_carga = umbral_carga
+
+    def decidir(self, turno: Turno) -> ElegirRuta | None:
+        regla = _regla(turno)
+        if regla:
+            return self._por_regla(turno, regla)
+        clasificacion = self._clasificar(turno)
+        if not clasificacion.disponible:
+            return None
+        turno.temas = self._desde(clasificacion, self._umbral)
+        claros = self._desde(clasificacion, self._umbral_carga)
+        return ElegirRuta(RUTA_CARGA) if claros == (RUTA_CARGA,) else None

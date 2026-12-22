@@ -29,6 +29,7 @@ _CLAVES_AGENTE = {
     cat.IMAGEN: ("modelo", "instrucciones"),
 }
 _CLAVES_VARIOS = ("agentes", "union", *cat.TOPES_VARIOS, "diccionario")
+_ELIGEN_PRIMERA_VUELTA = ("mas_parecidas", "por_tema")  # una de las dos
 _LISTAS_PRIMERA_VUELTA = ("siempre", "con_sesion", "si_pide_excel")
 # Los pasos que contestan sin gastar, y qué contestan.
 _SIN_CLASIFICAR = {"respuestas_fijas": "un saludo", "respuestas_fijas_cortas": "un saludo",
@@ -123,6 +124,7 @@ class _Validador:
         agentes = {clave: self._agente(clave, crudo) for clave, crudo in self._agentes.items()}
         if "texto" in entradas:
             self._sin_carga_a_la_vez(entradas["texto"].rutas, agentes)
+            self._con_quien_detecte_los_temas(entradas["texto"].pasos, agentes)
         if self.errores:
             return None
         return Arquitectura(declarado, descripcion.strip(), MappingProxyType(entradas), MappingProxyType(agentes),
@@ -190,14 +192,20 @@ class _Validador:
             if not definida.clasifica:
                 continue
             self._clasifican.append(pieza.nombre)
-            umbrales[pieza.nombre] = pieza.parametros.get("umbral")
+            umbrales[pieza.nombre] = tema = pieza.parametros.get("umbral")
+            carga = pieza.parametros.get("umbral_carga")
+            if tema and carga and carga < tema:
+                self.error(f"{lugar}.pasos.{pieza.nombre}.umbral_carga",
+                           f"es {visible(carga)} y debe ser al menos el umbral, {visible(tema)}: cambiar de agente exige "
+                           "más seguridad que ofrecer unas herramientas")
             for tarde in (p.nombre for p in pasos[i + 1:] if p.nombre in _SIN_CLASIFICAR):
                 self.error(f"{lugar}.pasos", f"«{tarde}» va antes de «{pieza.nombre}»: {_SIN_CLASIFICAR[tarde]} no se "
                                              "clasifica")
-        filtro, intencion = umbrales.get("filtro_tema"), umbrales.get("clasificar_intencion")
+        elige = next((nombre for nombre in umbrales if nombre != "filtro_tema"), "")
+        filtro, intencion = umbrales.get("filtro_tema"), umbrales.get(elige)
         if filtro and intencion and filtro > round(1 - intencion, 9):
             self.error(f"{lugar}.pasos.filtro_tema.umbral",
-                       f"es {visible(filtro)} y, con clasificar_intencion en {visible(intencion)}, puede ser máximo "
+                       f"es {visible(filtro)} y, con {elige} en {visible(intencion)}, puede ser máximo "
                        f"{round(1 - intencion, 9)}: rechazar exige más seguridad que elegir un tema")
 
     # ── entradas ───────────────────────────────────────────────────────────
@@ -324,6 +332,17 @@ class _Validador:
                 self.error(f"entradas.texto.rutas.{ruta.nombre}.agentes.{tema}",
                            f"el agente {visible(nombre)} no puede ir aquí: {motivo}, y registrar una medición no se "
                            "mezcla con otra cosa")
+
+    def _con_quien_detecte_los_temas(self, pasos: tuple[Pieza, ...], agentes: Mapping[str, Agente | None]) -> None:
+        """Sin ese paso nunca habría temas, y el agente ofrecería siempre todas sus herramientas."""
+        if any(p.nombre == cat.PASO_TEMAS for p in pasos):
+            return
+        for nombre, agente in agentes.items():
+            suyas = agente.herramientas if agente else None
+            if suyas and suyas.primera_vuelta and suyas.primera_vuelta.por_tema is not None:
+                self.error(f"{_dentro('agentes', nombre)}.herramientas.primera_vuelta.por_tema",
+                           f"necesita el paso «{cat.PASO_TEMAS}» en entradas.texto.pasos: es el que dice qué temas toca "
+                           "la pregunta")
 
     def _usar_agente(self, crudo: Mapping, lugar: str, uso: str, instruccion: str | None = None,
                      clave: str = "agente") -> str:
@@ -566,22 +585,48 @@ class _Validador:
             disponibles = self._nombres_herramientas(crudas, "disponibles", lugar)
         primera = None
         if "primera_vuelta" in crudas and self._mapa(crudas["primera_vuelta"], f"{lugar}.primera_vuelta"):
-            cruda, suyo = crudas["primera_vuelta"], f"{lugar}.primera_vuelta"
-            self._claves(cruda, suyo, ("mas_parecidas", *_LISTAS_PRIMERA_VUELTA), ("mas_parecidas",))
-            listas = {}
-            for clave in _LISTAS_PRIMERA_VUELTA:
-                listas[clave] = self._nombres_herramientas(cruda, clave, suyo, vacia=True)
-                for herramienta in listas[clave]:
-                    if disponibles and herramienta in cat.HERRAMIENTAS and herramienta not in disponibles:
-                        self.error(f"{suyo}.{clave}", f"{visible(herramienta)} no está en las disponibles del agente")
-            mas_parecidas = self._numero(cruda, "mas_parecidas", suyo, cat.MAS_PARECIDAS) \
-                if "mas_parecidas" in cruda else 0
-            primera = PrimeraVuelta(mas_parecidas, **listas)
+            primera = self._primera_vuelta(crudas["primera_vuelta"], f"{lugar}.primera_vuelta", disponibles)
         archivo, cortas = None, None
         if "descripciones" in crudas:
             archivo = self._texto(crudas, "descripciones", lugar)
             cortas = self._cortas(archivo, f"{lugar}.descripciones") if archivo else None
         return Herramientas(disponibles, primera, archivo, cortas)
+
+    def _primera_vuelta(self, cruda: Mapping, lugar: str, disponibles: tuple[str, ...] | None) -> PrimeraVuelta:
+        self._claves(cruda, lugar, (*_ELIGEN_PRIMERA_VUELTA, *_LISTAS_PRIMERA_VUELTA), ())
+        eligen = [clave for clave in _ELIGEN_PRIMERA_VUELTA if clave in cruda]
+        if len(eligen) != 1:
+            self.error(lugar, "lleva «mas_parecidas» o «por_tema», " + (
+                "no las dos: son dos formas de elegir las mismas herramientas" if eligen else "y falta decir cuál"))
+        listas = {clave: self._del_agente(cruda, clave, lugar, disponibles, vacia=True)
+                  for clave in _LISTAS_PRIMERA_VUELTA}
+        mas_parecidas = self._numero(cruda, "mas_parecidas", lugar, cat.MAS_PARECIDAS) \
+            if "mas_parecidas" in cruda else None
+        por_tema = self._paquetes(cruda["por_tema"], f"{lugar}.por_tema", disponibles) if "por_tema" in cruda else None
+        return PrimeraVuelta(mas_parecidas, **listas, por_tema=por_tema)
+
+    def _paquetes(self, crudos: Any, lugar: str, disponibles: tuple[str, ...] | None) -> Mapping[str, tuple[str, ...]]:
+        """Un paquete de herramientas por tema. Van todos y ninguno vacío: a las preguntas de un tema sin
+        el suyo les faltarían sus herramientas en la primera vuelta, y nadie lo notaría."""
+        if not self._mapa(crudos, lugar):
+            return MappingProxyType({})
+        for tema in crudos:
+            if tema not in cat.TEMAS:
+                self.error(lugar, f"tema desconocido {visible(tema)}; opciones: {_lista(cat.TEMAS)}")
+        faltan = [tema for tema in cat.TEMAS if tema not in crudos]
+        if faltan:
+            self.error(lugar, f"cada tema lleva su paquete de herramientas, y falta el de: {_lista(faltan)}")
+        return MappingProxyType({tema: self._del_agente(crudos, tema, lugar, disponibles)
+                                 for tema in cat.TEMAS if tema in crudos})
+
+    def _del_agente(self, crudo: Mapping, clave: str, lugar: str, disponibles: tuple[str, ...] | None,
+                    vacia: bool = False) -> tuple[str, ...]:
+        """Una lista de herramientas que además deben estar entre las disponibles del agente."""
+        nombres = self._nombres_herramientas(crudo, clave, lugar, vacia=vacia)
+        for herramienta in nombres:
+            if disponibles and herramienta in cat.HERRAMIENTAS and herramienta not in disponibles:
+                self.error(f"{lugar}.{clave}", f"{visible(herramienta)} no está en las disponibles del agente")
+        return nombres
 
     def _cortas(self, nombre: str, lugar: str) -> Mapping[str, DescripcionCorta] | None:
         """Las descripciones cortas del archivo pedido. Que falte una herramienta no es un error

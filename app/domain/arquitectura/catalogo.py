@@ -105,6 +105,7 @@ OPCIONES = ("no_repetir_consultas", OPCION_CIERRE)
 # ── Piezas ─────────────────────────────────────────────────────────────────
 _PARECIDO = {"parecido_minimo": Parametro(DECIMAL, 0, 1), "max_terminos": Parametro(ENTERO, 1, 10)}
 PARTES_DE_AGENTE = ("antes", "ajustes")
+PASO_TEMAS = "detectar_temas"  # el que necesita `por_tema`
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,11 @@ PIEZAS = {
                             rutas=(RUTA_FUERA,), clasifica=True),
     "clasificar_intencion": DefPieza("texto", "pasos", {"umbral": Parametro(DECIMAL, 0.05, 0.95)},
                                      rutas=(*TEMAS, RUTA_MIXTA), clasifica=True),
+    # No reparte la pregunta entre agentes: sus temas eligen las herramientas del que responde (`por_tema`).
+    # Solo lleva a otra ruta lo que es registrar una medición, desde `umbral_carga` y sin otro tema tan claro.
+    PASO_TEMAS: DefPieza("texto", "pasos", {"umbral": Parametro(DECIMAL, 0.05, 0.95),
+                                            "umbral_carga": Parametro(DECIMAL, 0.05, 0.95)},
+                         rutas=(RUTA_CARGA,), clasifica=True, en_vez_de="clasificar_intencion"),
     "diccionario_previo": DefPieza("texto", "antes", _PARECIDO, "buscar_diccionario"),
     "documentos_previos": DefPieza("texto", "antes", {"parecido_minimo": Parametro(DECIMAL, 0, 1),
                                                      "max_fragmentos": Parametro(ENTERO, 1, 10)}, "buscar_documentos"),

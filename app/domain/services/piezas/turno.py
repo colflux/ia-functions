@@ -55,7 +55,7 @@ class Turno:
     sin_conversacion_propia: bool = False  # anónimo: el historial no es de quien pregunta
     texto_fuera: str | None = None         # la respuesta fija de la ruta «fuera», si la hay
     clasificacion: Clasificacion | None = None  # None: no se ha pedido; la comparten los pasos
-    temas: tuple[str, ...] = ()                 # los que detectó clasificar_intencion
+    temas: tuple[str, ...] = ()                 # los que detectó el paso que clasifica
     disponibles: list[ToolSpec] = field(default_factory=list)  # las del agente que responde
     ajustes: tuple[Ajuste, ...] = ()                           # los del agente que responde
     mensajes: list[Message] = field(default_factory=list)      # la conversación que ve el modelo

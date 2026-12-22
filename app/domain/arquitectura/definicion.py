@@ -37,11 +37,13 @@ class Pieza:
 
 @dataclass(frozen=True)
 class PrimeraVuelta:
-    """Qué herramientas se declaran en la primera vuelta; desde la segunda van todas las disponibles."""
-    mas_parecidas: int | None  # None: las que traiga el enrutador (solo en por_defecto.py; el YAML la exige)
+    """Qué herramientas se declaran en la primera vuelta; desde la segunda van todas las disponibles.
+    Se eligen por parecido con la pregunta (`mas_parecidas`) o por sus temas (`por_tema`): una de las dos."""
+    mas_parecidas: int | None  # None con `por_tema`, o si las trae el enrutador (solo en por_defecto.py)
     siempre: tuple[str, ...] = ()
     con_sesion: tuple[str, ...] = ()
     si_pide_excel: tuple[str, ...] = ()
+    por_tema: Mapping[str, tuple[str, ...]] | None = None  # tema → su paquete; trae todos los temas
 
 
 @dataclass(frozen=True)

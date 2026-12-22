@@ -1,11 +1,14 @@
 """Qué herramientas tiene un agente y cuáles se declaran en la primera vuelta."""
-from collections.abc import Iterable
+import logging
+from collections.abc import Iterable, Mapping
 
 from app.domain.arquitectura.catalogo import HERRAMIENTAS_OCULTAS
 from app.domain.arquitectura.definicion import Herramientas
 from app.domain.models import ToolSpec
 from app.domain.services.piezas.oferta_excel import pide_excel
 from app.domain.services.piezas.turno import Turno
+
+logger = logging.getLogger("uvicorn.error")
 
 
 def agregar(elegidas: list[ToolSpec], disponibles: list[ToolSpec], nombres: Iterable[str]) -> list[ToolSpec]:
@@ -28,12 +31,14 @@ class SeleccionHerramientas:
                 if t.name not in HERRAMIENTAS_OCULTAS and (lista is None or t.name in lista)]
 
     def primera_vuelta(self, turno: Turno) -> list[ToolSpec]:
-        """Las más parecidas a la pregunta y las que la definición pide agregar."""
+        """Las de los temas de la pregunta, o las más parecidas a ella, y las que la definición pide agregar."""
         primera = self._definidas.primera_vuelta if self._definidas else None
         if primera is None:
             return turno.disponibles
         elegidas = turno.disponibles
-        if self._enrutador and primera.mas_parecidas is None:
+        if primera.por_tema is not None:
+            elegidas = self._de_los_temas(turno, primera.por_tema)
+        elif self._enrutador and primera.mas_parecidas is None:
             elegidas = self._enrutador.elegir(turno.texto, turno.disponibles)
         elif self._enrutador:
             elegidas = self._enrutador.elegir(turno.texto, turno.disponibles, primera.mas_parecidas)
@@ -47,4 +52,15 @@ class SeleccionHerramientas:
         if turno.acepta_excel or pide_excel(turno.texto):
             # «dámelo en Excel» no se parece a ninguna herramienta.
             elegidas = agregar(elegidas, turno.disponibles, primera.si_pide_excel)
+        return elegidas
+
+    @staticmethod
+    def _de_los_temas(turno: Turno, paquetes: Mapping[str, tuple[str, ...]]) -> list[ToolSpec]:
+        """La unión de los paquetes de los temas detectados. Todas si no hay temas (JEV falló, no se le
+        preguntó o ninguno llegó al umbral) o si ninguna de esos paquetes está registrada (su servidor
+        está caído): ante la duda es preferible gastar tokens que dejar al modelo sin la que necesita."""
+        pedidas = {nombre for tema in turno.temas for nombre in paquetes.get(tema, ())}
+        elegidas = agregar([], turno.disponibles, pedidas) or turno.disponibles
+        logger.info("HERRAMIENTAS por tema: %s -> %s de %s", ", ".join(turno.temas) or "ninguno", len(elegidas),
+                    len(turno.disponibles))
         return elegidas

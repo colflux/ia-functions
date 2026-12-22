@@ -323,6 +323,23 @@ def _a_la_vez(cambiar=lambda d: None):
     return cambio
 
 
+PAQUETES = {"datos": ["consultar_mediciones", "listar_sitios"], "documentos": ["buscar_documentos"],
+            "campo": ["buscar_diccionario"], "carga": ["registrar_medicion"]}
+POR_TEMA = (*PRIMERA, "por_tema")
+
+
+def _temas(cambiar=lambda d: None, umbral=0.2, carga=0.35, filtro=0.05, disponibles="todas"):
+    """actual.yaml con las herramientas elegidas por tema; sin cambios es una arquitectura válida."""
+    def cambio(d):
+        _clasifica(pasos=["respuestas_fijas", {"filtro_tema": {"umbral": filtro}},
+                          {"detectar_temas": {"umbral": umbral, "umbral_carga": carga}}],
+                   sin_rutas=("datos", "documentos", "campo", "mixta"))(d)
+        d["agentes"]["general"]["herramientas"] = {"disponibles": disponibles, "primera_vuelta": {
+            "por_tema": copy.deepcopy(PAQUETES), "siempre": ["listar_sitios"]}}
+        cambiar(d)
+    return cambio
+
+
 def _con_ruta_de_carga(d):
     d["entradas"]["texto"]["rutas"]["carga"] = {"agente": "campo"}
 
@@ -608,6 +625,46 @@ CASOS = {
         lambda d: d["agentes"]["general"].update(
             herramientas={"disponibles": ["buscar_diccionario"]}, antes=["seguimiento_de_registro"]),
         ["agentes.general.antes", "seguimiento_de_registro", "registrar_medicion"]),
+    # Las herramientas de la primera vuelta, por tema
+    "por tema: junto a mas_parecidas": (
+        _temas(_poner(*PRIMERA, "mas_parecidas", 3)),
+        [".".join(PRIMERA), "«mas_parecidas» o «por_tema»", "no las dos"]),
+    "por tema: ni una ni la otra": (_quitar(*PRIMERA, "mas_parecidas"),
+                                    [".".join(PRIMERA), "«mas_parecidas» o «por_tema»", "falta decir cuál"]),
+    "por tema: un tema sin paquete": (_temas(_quitar(*POR_TEMA, "campo")),
+                                      [".".join(POR_TEMA), "falta el de: campo"]),
+    "por tema: un paquete vacío": (_temas(_poner(*POR_TEMA, "campo", [])),
+                                   [".".join(POR_TEMA) + ".campo", "la lista está vacía"]),
+    "por tema: tema desconocido": (_temas(_poner(*POR_TEMA, "clima", ["listar_sitios"])),
+                                   [".".join(POR_TEMA), "tema desconocido", "clima"]),
+    "por tema: herramienta no disponible": (
+        _temas(disponibles=["listar_sitios", "consultar_mediciones", "buscar_diccionario", "registrar_medicion"]),
+        [".".join(POR_TEMA) + ".documentos", "buscar_documentos", "no está en las disponibles"]),
+    "por tema: herramienta desconocida": (_temas(_poner(*POR_TEMA, "campo", ["borrar_todo"])),
+                                          [".".join(POR_TEMA) + ".campo", "herramienta desconocida", "borrar_todo"]),
+    "por tema: herramienta oculta": (_temas(_poner(*POR_TEMA, "carga", ["guardar_medicion"])),
+                                     [".".join(POR_TEMA) + ".carga", "guardar_medicion", "confirmo"]),
+    "por tema: no es un mapa": (_temas(_poner(*PRIMERA, "por_tema", ["datos"])),
+                                [".".join(POR_TEMA), "debe ser un mapa", "una lista"]),
+    "por tema: sin detectar_temas": (
+        _temas(_poner(*TEXTO, "pasos", [{"filtro_tema": {"umbral": 0.05}}])),
+        [".".join(POR_TEMA), "necesita el paso «detectar_temas»"]),
+    "por tema: sin la ruta carga": (_temas(_quitar(*TEXTO, "rutas", "carga")),
+                                    ["entradas.texto.rutas", "detectar_temas", "carga"]),
+    "por tema: sin umbral_carga": (
+        _temas(_poner(*TEXTO, "pasos", [{"detectar_temas": {"umbral": 0.2}}])),
+        ["entradas.texto.pasos.detectar_temas", "falta el parámetro «umbral_carga»"]),
+    "por tema: desviar con menos seguridad que ofrecer": (
+        _temas(umbral=0.4, carga=0.35), ["detectar_temas.umbral_carga", "0.35", "al menos el umbral", "0.4"]),
+    "por tema: rechazar exige menos que elegir": (_temas(umbral=0.7, carga=0.8, filtro=0.4),
+                                                  ["filtro_tema.umbral", "detectar_temas", "máximo 0.3"]),
+    "por tema: con clasificar_intencion": (
+        _clasifica(pasos=[{"clasificar_intencion": {"umbral": 0.35}},
+                          {"detectar_temas": {"umbral": 0.2, "umbral_carga": 0.35}}]),
+        ["entradas.texto.pasos", "«clasificar_intencion» o «detectar_temas»", "no las dos"]),
+    "por tema: saludos después de detectar": (
+        _temas(_poner(*TEXTO, "pasos", [{"detectar_temas": {"umbral": 0.2, "umbral_carga": 0.35}}, "respuestas_fijas"])),
+        ["entradas.texto.pasos", "«respuestas_fijas» va antes de «detectar_temas»"]),
 }
 
 
@@ -632,7 +689,7 @@ def test_una_sola_falla_da_un_solo_error(carpeta, datos):
                  "saludos después de clasificar", "pasos sin clasificador", "clasificador que nadie usa",
                  "clasificador sin versión fija", "ajuste desconocido", "ajuste sin uno de sus topes",
                  "ajuste en un agente sin herramientas",
-                 *(c for c in CASOS if c.startswith(("a la vez: ", "opción: ", "sesión: ")))):
+                 *(c for c in CASOS if c.startswith(("a la vez: ", "opción: ", "sesión: ", "por tema: ")))):
         propios = copy.deepcopy(datos)
         CASOS[caso][0](propios)
         assert len(errores_de(carpeta, propios).splitlines()) == 2, caso
@@ -645,6 +702,19 @@ def test_pasos_que_clasifican_bien_escritos(carpeta, datos, filtro, intencion):
     a = cargar_arquitectura("actual", carpeta)
     assert [dict(p.parametros) for p in a.entradas["texto"].pasos] == [{}, {"umbral": filtro}, {"umbral": intencion}]
     assert (a.clasificador.proveedor, a.clasificador.modelo) == ("jev", "jev-1.13.0")
+
+
+@pytest.mark.parametrize("umbral,carga", [(0.2, 0.35), (0.35, 0.35)])
+def test_herramientas_por_tema_bien_escritas(carpeta, datos, umbral, carga):
+    _temas(umbral=umbral, carga=carga)(datos)
+    (carpeta / "actual.yaml").write_text(yaml.safe_dump(datos), encoding="utf-8")
+    a = cargar_arquitectura("actual", carpeta)
+    paso, primera = a.entradas["texto"].pasos[-1], a.agentes["general"].herramientas.primera_vuelta
+    assert (paso.nombre, paso.parametros) == ("detectar_temas", {"umbral": umbral, "umbral_carga": carga})
+    assert primera.por_tema == {tema: tuple(paquete) for tema, paquete in PAQUETES.items()}
+    assert primera.mas_parecidas is None and primera.siempre == ("listar_sitios",)
+    with pytest.raises(TypeError):
+        primera.por_tema["datos"] = ()
 
 
 def test_ajustes_bien_escritos(carpeta, datos):
@@ -730,6 +800,20 @@ def test_un_validador_no_falla_con_tipos_raros(carpeta, datos):
     todos = list(caminos(datos))
     assert len(todos) > 80
     for camino in todos:
+        for raro in raros:
+            propios = copy.deepcopy(datos)
+            _poner(*camino, raro)(propios)
+            try:
+                validar(propios, "actual.yaml", FRAGMENTOS)
+            except ErrorArquitectura as exc:
+                assert exc.errores
+
+    # `por_tema` no cabe con lo anterior: se recorre aparte, solo su parte.
+    datos = yaml.safe_load((CARPETA / "actual.yaml").read_text(encoding="utf-8"))
+    _temas()(datos)
+    for camino in caminos(datos):
+        if camino[:len(PRIMERA)] != PRIMERA and camino[:3] != (*TEXTO, "pasos"):
+            continue
         for raro in raros:
             propios = copy.deepcopy(datos)
             _poner(*camino, raro)(propios)

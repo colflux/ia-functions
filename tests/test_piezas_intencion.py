@@ -110,6 +110,14 @@ def test_una_sola_clasificacion_por_pregunta(armar, pasos):
     assert clasificador.llamadas == [("cuanto metano hay", None)]
 
 
+@pytest.mark.parametrize("pasos", [(FILTRO, INTENCION), (FILTRO,)])
+def test_sin_detectar_temas_un_mensaje_sin_letras_se_clasifica_como_siempre(armar, pasos):
+    """Solo la entrada que usa «detectar_temas» se ahorra esa llamada (ver test_seleccion_por_tema.py)."""
+    clasificador = Clasificador(dice(0.0))
+    assert preguntar(armar(clasificador, pasos=pasos), "?")[0] == FUERA
+    assert clasificador.llamadas == [("?", None)]
+
+
 def test_confirmo_y_las_respuestas_fijas_no_clasifican(armar):
     clasificador = Clasificador(dice(0.0))
     pendiente = PendingConfirmation("p1", "guardar_medicion", car.PROPUESTA)
