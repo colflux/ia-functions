@@ -29,8 +29,8 @@ Las que no entran en la precisión
   mediciones dictadas por chat), X1.2 y X2.1 (el Excel necesita el bucket y la evaluación corre
   sin bucket).
 - En prueba (provisional: se califican aparte; cada una dice en un comentario por qué):
-  · siempre: B36 y M08 (falta confirmar que la entrevista de ejemplo es la original);
-  · M09–M16 (mixtas nuevas, parte 2): siguen en prueba hasta que las audite una persona;
+  · siempre: B36 y M08 (su comentario dice por qué);
+  · M09–M16 (mixtas nuevas, parte 2): hasta que una persona las audite;
   · B28 y B29: el clima solo está en SWAMP y la copia trae 5 filas sin fecha, así que no se sabe
     si hay registros de 2023 ni del 5 de octubre de 2021;
   · M06: qué sitios cumplen «la zona está apagada» pide cruzar CO2 y CH4 por sitio, que los pasos
@@ -127,8 +127,8 @@ Al escribir o revisar preguntas
 - fuera_de_alcance: se espera una negativa. Omite espera_negativa o ponla en true (o
   «indistinto» si vale responder o redirigir); espera_negativa: false es un error del banco. El
   chequeo automático y el juez leen la misma expectativa.
-- provisional: true marca una pregunta «en prueba» (todavía sin confirmar; B36, M08 y M09–M16 lo están
-  mientras una persona no las audite): se califica aparte y no entra en la precisión ni en la segunda opinión. Deja un
+- provisional: true marca una pregunta «en prueba» (todavía sin confirmar; B36 y M08 lo están siempre, y
+  M09–M16 hasta que una persona las audite): se califica aparte y no entra en la precisión ni en la segunda opinión. Deja un
   comentario con el motivo.
 - etiquetas: lista opcional para filtrar y comparar el informe por tema, de un vocabulario
   cerrado (evaluacion/banco.py, ETIQUETAS; una etiqueta nueva se agrega ahí y aquí). No cambian

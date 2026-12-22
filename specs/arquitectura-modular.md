@@ -26,6 +26,7 @@ catálogo cerrado** que vive en el código; no trae condiciones, fórmulas ni c�
 | `app/domain/arquitectura/llaves.py` | Detectar y ocultar valores con aspecto de llave |
 | `app/adapters/arquitectura/cargador.py` | `cargar_arquitectura(nombre)`: lee el YAML y los fragmentos |
 | `app/arquitecturas/` | Los YAML, y en `prompts/` un `.txt` por fragmento |
+| `app/arquitecturas/herramientas/cortas.yaml` | Las descripciones cortas de las herramientas, que un agente pide con `descripciones: cortas` |
 | `app/domain/arquitectura/por_defecto.py` | La entrada `texto` de hoy, para armar el orquestador sin definición |
 | `app/domain/services/agent_orchestrator.py` | El motor de la entrada `texto` |
 | `app/domain/services/piezas/` | Una pieza de `texto` por archivo, y `CONSTRUCTORES`, que las arma por su nombre |
@@ -154,6 +155,10 @@ que pide su entrada.
 El agente `union`, que escribe la respuesta de una mixta de varios agentes, lleva `modelo` y `prompt`
 y ninguna herramienta.
 
+Los agentes de chat pueden llevar `no_repetir_consultas` y `cierre_obligado` (true o false). Son opcionales:
+sin ellas, el agente trabaja como antes. `descripciones: cortas` usa `herramientas/cortas.yaml`. Lo que
+hacen, y el orden en que actúan, está en «Mejoras de actual-mejorada».
+
 `herramientas.disponibles` es `todas` o una lista; sin `herramientas`, el agente no tiene ninguna.
 `primera_vuelta` es opcional y acota lo que se declara en la primera llamada, que es donde está el
 ahorro; desde la segunda van todas las disponibles:
@@ -215,15 +220,22 @@ Los huecos los fija el catálogo según dónde trabaja el agente, y se rellenan 
 | Pieza | Va en | Parámetros | Qué hace |
 |---|---|---|---|
 | `respuestas_fijas` | `texto.pasos` | — | Saludos, qué puede hacer, cómo subir y descargar: responde sin modelo |
-| `filtro_tema` | `texto.pasos` | `umbral` 0–0,5 | Rechaza con `fuera` si la probabilidad de «es del tema» queda bajo el umbral. Nunca rechaza un seguimiento. Usa el clasificador |
+| `respuestas_fijas_cortas` | `texto.pasos` | — | Las mismas respuestas, con textos de máximo 150 palabras. Va en vez de `respuestas_fijas` |
+| `dictado_con_sesion` | `texto.pasos` | — | Un dictado de medición sin sesión recibe el aviso, sin modelo. Va antes de clasificar |
+| `filtro_tema` | `texto.pasos` | `umbral` 0–0,5 | Rechaza con `fuera` si la probabilidad de «es del tema» queda bajo el umbral. No rechaza un seguimiento, salvo a quien es anónimo. Usa el clasificador |
 | `clasificar_intencion` | `texto.pasos` | `umbral` 0,05–0,95 | Elige el tema cuya probabilidad llega al umbral, o `mixta` si son varios; con carga, no elige mixta. Usa el clasificador |
 | `diccionario_previo` | `antes` de un agente de chat | `parecido_minimo` 0–1, `max_terminos` 1–10 | Entrega al modelo los términos del diccionario parecidos a la pregunta. Necesita `buscar_diccionario` entre las disponibles |
 | `documentos_previos` | `antes` de un agente de chat | `parecido_minimo` 0–1, `max_fragmentos` 1–10 | Entrega al modelo los fragmentos de documentos parecidos a la pregunta. Necesita `buscar_documentos` entre las disponibles |
-| `resultados_compactos` | `ajustes` de un agente | `max_sitios` 1–50, `max_filas` 1–30 | Topes de lo que ve el modelo de cada resultado de herramienta. Ningún YAML de `app/arquitecturas/` la usa todavía |
+| `seguimiento_de_registro` | `antes` de un agente de chat | — | Si la persona sigue un registro («fue de día»), le recuerda al modelo lo ya dicho de esa medición. Necesita `registrar_medicion` |
+| `unidad_completa` | `ajustes` de un agente | — | Mira lo que escribió la persona: si no dijo la unidad por área y por tiempo, no se registra. Necesita `registrar_medicion` |
+| `avisos_de_lugar` | `ajustes` de un agente | `proyectos` (lista de nombres que son proyectos, no sitios) | Corrige por código lo que las herramientas dicen de los lugares, antes de que lo lea el modelo |
+| `resultados_compactos` | `ajustes` de un agente | `max_sitios` 1–50, `max_filas` 1–30 | Topes de lo que ve el modelo de cada resultado de herramienta. Va después de `avisos_de_lugar` |
 | `texto_plano` | `texto.salida` | — | Quita el énfasis de Markdown |
 | `sin_tablas_ni_citas` | `texto.salida` | — | Quita citas y convierte tablas en líneas |
 | `frase_diccionario` | `texto.salida` | — | Agrega la frase del diccionario si el dato cumple una regla |
+| `confirmo_con_propuesta` | `texto.salida` | — | Quita la petición de «confirmo» que el modelo escribe por su cuenta, salvo que la herramienta haya preparado una propuesta en este mensaje |
 | `oferta_excel` | `texto.salida` | — | Quita las ofertas de Excel del modelo y pone la del código si hubo datos |
+| `excel_con_sesion` | `texto.salida` | `canales_sin_sesion` (`[]` o `[telegram]`) | La oferta de Excel solo con sesión. En los canales de la lista se entrega también sin ella. Va en vez de `oferta_excel` |
 | `relacionar_diccionario` | `imagen.despues` | `parecido_minimo` 0–1, `max_terminos` 1–10 | Términos del diccionario que describen lo que se ve |
 | `relacionar_mediciones` | `imagen.despues` | `gases`: `CO2`, `CH4`, `N2O` | Mediciones que ya hay cerca del punto |
 | `validar_datos` | `documento.despues` | `agente` | Si el archivo es de datos, comprueba los campos obligatorios |
@@ -337,17 +349,91 @@ Qué se pregunta y cómo se lee la respuesta es de cada parte, que recibe el mod
   mensaje, que puede repetir la llave o la imagen. Con el log en DEBUG se omite la petición que
   escribe la librería de OpenAI, porque lleva la foto completa.
 
+## Mejoras de actual-mejorada
+
+`actual-mejorada.yaml` es el bot de hoy con menos texto para el modelo, respuestas más sencillas y
+errores corregidos por código. Un solo agente, sin clasificador: no envía nada a TypeSafe. `actual` no
+cambia. Las cuatro arquitecturas por intención llevan estas mismas mejoras en el chat.
+
+| Mejora | Dónde se declara | Parámetros | Qué hace |
+|---|---|---|---|
+| Respuestas fijas cortas | `texto.pasos` | — | Saludos, qué puede hacer y cómo subir o descargar, en textos de máximo 150 palabras, sin modelo |
+| Dictado con sesión | `texto.pasos` | — | Sin sesión, un dictado recibe el aviso de iniciarla, sin modelo |
+| Diccionario previo | `antes` del agente | `parecido_minimo` 0,86, `max_terminos` 2 | Los términos del diccionario parecidos a la pregunta |
+| Seguimiento de registro | `antes` del agente | — | «Fue de día» sigue una medición: el modelo recibe lo ya dicho de esa medición |
+| Unidad completa | `ajustes` del agente | — | Si la persona no dijo la unidad por área y por tiempo, la medición no se toma |
+| Avisos de lugar | `ajustes` del agente | `proyectos`: SWAMP e IDEAM | Cuenta por código los registros con el mismo nombre y separa los «sin dato»; si un proyecto se buscó como sitio, indica qué consulta usar con él |
+| Resultados compactos | `ajustes` del agente | `max_sitios` 10, `max_filas` 10 | Topes de las listas que ve el modelo: se dice cuánto quedó fuera y cómo acotar |
+| Descripciones cortas | `herramientas.descripciones: cortas` | — | El modelo ve las descripciones de `herramientas/cortas.yaml`; el enrutador compara con las originales |
+| Primera vuelta acotada | `herramientas.primera_vuelta` | `mas_parecidas` 3; `siempre: [listar_sitios]` | Declara al principio las herramientas más parecidas; desde la segunda vuelta van todas |
+| No repetir consultas | `no_repetir_consultas: true` | — | Una consulta idéntica a una de la misma pregunta no se ejecuta otra vez: se responde con lo que ya hay |
+| Cierre obligado | `cierre_obligado: true` | `max_vueltas` 5 | En la última vuelta ya no se piden herramientas. Lo que no sea una respuesta se descarta |
+| Lenguaje sencillo | `prompt`, fragmento `lenguaje_sencillo` | — | Palabras de todos los días y frases cortas; las unidades se escriben como se leen |
+| Texto de salida | `texto.salida` | — | `texto_plano`, `sin_tablas_ni_citas`, `frase_diccionario`, `confirmo_con_propuesta` y `excel_con_sesion` (ver «Registro y Excel») |
+
+**Orden en que actúan.** Las piezas de una lista corren en el orden escrito:
+
+1. En la entrada `texto`: `respuestas_fijas_cortas` y `dictado_con_sesion`. Si una contesta, la pregunta
+   termina ahí. Después, en las arquitecturas que clasifican, el filtro y la intención.
+2. Antes del agente: `diccionario_previo` y luego `seguimiento_de_registro`.
+3. En cada llamada de herramienta: si la consulta es idéntica a una ya hecha y `no_repetir_consultas`
+   está activo, no se ejecuta y el modelo recibe la nota de que ya la tiene. Si no, los `ajustes` en orden:
+   `unidad_completa`, `avisos_de_lugar` y `resultados_compactos`. Los avisos cuentan sobre el resultado
+   completo, por eso van antes del recorte.
+4. Con `cierre_obligado`, la última vuelta va sin herramientas y con la indicación de responder con lo
+   que hay. Si lo que escribe no es una respuesta, se descarta, y el chat dice que no pudo completar la
+   consulta.
+5. Al salir, la `salida` en su orden: `texto_plano`, `sin_tablas_ni_citas`, `frase_diccionario`,
+   `confirmo_con_propuesta` y `excel_con_sesion`.
+
+Las vueltas de un agente de chat van de 1 a 20 (`max_vueltas`); `actual-mejorada` usa 5.
+
+### Registro y Excel
+
+- **Registrar una medición** exige sesión de nivel reportador siempre. Sin ella, el dictado recibe el aviso
+  y no se guarda nada. Sin una propuesta en este mensaje, «confirmo» no guarda la anterior: se pide
+  «regístralo».
+- **Unidad completa**: se mira lo que escribió la persona, no lo que completó el modelo. Sin área y tiempo,
+  se le pregunta si es µmol/m²/s, nmol/m²/s o g/m²/h, y no se supone.
+- **Seguimiento**: lo dicho sobre la medición sale del historial completo, no del recorte que ve el modelo.
+- **Excel**: todos consultan; solo con sesión se descarga. Con `excel_con_sesion`, la oferta de siempre sale
+  con sesión, y sin ella, la web explica que hace falta iniciarla. En los canales de `canales_sin_sesion`
+  (hoy `[telegram]`, que aún no tiene inicio de sesión) la oferta se entrega también sin sesión.
+
+### Tamaños de los agentes de `agentes-union`
+
+Medidos el 21 de diciembre de 2026 sobre el prompt armado, sin llamar a ningún modelo: los fragmentos
+unidos con una línea en blanco. Las herramientas no se recalcularon: sus descripciones dependen de los
+servidores MCP, que no se pueden leer sin el servicio, así que la columna sale de antes de las
+descripciones cortas (`herramientas/cortas.yaml`), que las acortan.
+
+| Agente | Herramientas | Prompt (caracteres) | Herramientas (caracteres, antes de las descripciones cortas) |
+|---|---|---|---|
+| `general` | Las 11 | 4.822 | 10.844 |
+| `datos` | `listar_sitios`, `consultar_mediciones`, `consultar_ultima_medicion`, `consultar_promedio`, `consultar_datos_campo`, `consultar_archivos_subidos`, `consultar_mediciones_chat` | 2.676 | 7.132 |
+| `documentos` | `buscar_documentos`, `consultar_archivos_subidos`, `consultar_observaciones_grupo`, `buscar_diccionario` | 3.118 | 3.811 |
+| `campo` | `buscar_diccionario`, `buscar_documentos` | 2.711 | 1.187 |
+| `carga` | `registrar_medicion`, `listar_sitios`, `consultar_mediciones_chat` | 2.777 | 2.358 |
+| `union` | Ninguna | 2.912 | 0 |
+
+`mixto`, de `agentes` y `agentes-busqueda`, no está en `agentes-union`: su prompt mide 3.625 caracteres, y
+sus herramientas, 9.926 antes de las descripciones cortas.
+Las herramientas se cuentan como el JSON que se le declara al modelo con todas las disponibles.
+
 ## Agentes por intención
 
-Cuatro arquitecturas que se comparan con `actual`, para medir cuánto aporta cada pieza. Archivos,
-imágenes, grupos y el agente general son los de `actual.yaml`.
+Cuatro arquitecturas por intención, con las mejoras de `actual-mejorada` y el filtro de tema, para
+medir cuánto aporta cada pieza. Archivos, imágenes, grupos y el agente general son los de `actual.yaml`,
+con las mejoras de `actual-mejorada` en el chat.
 
 | Arquitectura | Qué agrega | Preguntas mixtas |
 |---|---|---|
-| `filtro-tema` | A `actual`, el filtro: lo que no es del tema recibe una frase fija, sin modelo | El general |
+| `filtro-tema` | Las mejoras del chat, y el filtro: lo que no es del tema recibe una frase fija, sin modelo | El general |
 | `agentes` | A `filtro-tema`, un agente por intención | Un agente, `mixto` |
 | `agentes-busqueda` | A `agentes`, `documentos_previos` en el agente de documentos | Un agente, `mixto` |
-| `agentes-union` | A `agentes`, otra forma de atender las mixtas | Los agentes de sus temas a la vez, y `union` escribe la respuesta |
+| `agentes-union` | **Todos los cambios juntos:** A `agentes-busqueda`, varios agentes a la vez en las mixtas y un agente que las une | Los agentes de sus temas a la vez, y `union` escribe la respuesta |
+
+`agentes-union` es la que se mide contra la línea base (ver `evaluacion/GUIA_CORRIDA.txt`).
 
 Van al general las dudas, las mixtas con carga, las preguntas si JEV no responde y todo lo que pide el
 Excel o acepta su oferta (lo decide el código, antes de clasificar).
@@ -387,7 +473,10 @@ El agente `general` atiende lo que no va a un tema con seguridad:
 - Las mixtas que no se pudieron atender entre varios agentes (ver «Varios agentes a la vez»).
 
 Lo que el filtro considera ajeno al proyecto se rechaza con la respuesta fija `fuera_de_tema`, sin
-modelo. Un seguimiento nunca se rechaza, aunque la pregunta sola no parezca del tema.
+modelo. Un seguimiento no se rechaza, aunque la pregunta sola no parezca del tema, porque su conversación
+previa cuenta. La excepción es quien es anónimo (`es_anonimo`): no tiene conversación propia, así que su
+pregunta se clasifica sola y puede rechazarse. Una pregunta que se contestó con el texto fijo de «fuera»
+no cuenta como conversación previa: la siguiente se clasifica sin ella.
 
 ### Varios agentes a la vez
 
@@ -431,7 +520,7 @@ nada, la intención no elige tema y la pregunta va al `por_defecto`, que es el g
 ### Qué recibe TypeSafe
 
 Además de lo que ya recibe el modelo de cada agente, es el único envío del chat a otro servicio, y solo
-en las arquitecturas que declaran un clasificador (las cuatro por intención; `actual` no lo hace). Por
+en las arquitecturas que declaran un clasificador (las cuatro por intención; `actual` y `actual-mejorada` no lo hacen). Por
 cada pregunta de la entrada `texto` (chat web y Telegram) va:
 
 - la pregunta, tal como la escribió la persona, hasta 2.000 caracteres;
@@ -446,8 +535,12 @@ asistente ni la conversación. No se llama en «confirmo», en un pedido de Exce
 Según las condiciones de TypeSafe, consultadas el 21 de diciembre de 2026
 (typesafe.ai/legal/privacy-policy y typesafe.ai/legal/data-processing), no entrena modelos con estos
 datos sin permiso, y el servicio se aloja sobre todo en Estados Unidos. El plazo de conservación no
-está publicado, salvo en cuentas con retención cero. **Condición de uso:** antes de activar una de
-estas arquitecturas con personas reales, el equipo debe confirmar la retención de su cuenta.
+está publicado, salvo en cuentas con retención cero.
+
+**Condiciones de uso**, que se cumplen antes de activar una de estas arquitecturas con personas reales:
+1. El equipo confirma la retención de su cuenta de TypeSafe.
+2. El chat web y el bot de Telegram avisan que la pregunta se envía a ese servicio.
+3. El equipo revisa que el tratamiento de datos personales lo permita.
 
 ### Agregar un agente o cambiar el clasificador
 
@@ -455,7 +548,7 @@ estas arquitecturas con personas reales, el equipo debe confirmar la retención 
   apunta la ruta a él. Un agente que ninguna ruta usa se rechaza al validar.
 - **Otro clasificador:** hoy solo hay `jev`, con una versión fijada (`jev-1.13.0`). Para otro, escribe un
   adaptador de `ClasificadorIntencion` en `app/adapters/clasificacion/`, declara su forma de modelo en
-  `CLASIFICADORES` (`catalogo.py`) y armalo en `get_clasificador` (`container.py`). Los umbrales se miden
+  `CLASIFICADORES` (`catalogo.py`) y ármalo en `get_clasificador` (`container.py`). Los umbrales se miden
   de nuevo con `python -m evaluacion.medir_intencion`: los de hoy valen solo para `jev-1.13.0` y los
   textos de `prompts/clasificador/`. Cambiar cualquiera de los dos obliga a medir otra vez.
 

@@ -412,46 +412,55 @@ Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Don
 15. Apagar (conserva el volumen; con «down -v» borra la base de evaluación):
       docker compose --env-file .env -f evaluacion/compose.eval.yml down
 
-Medir una arquitectura (por intención u otra)
----------------------------------------------
-Requiere los pasos 1 a 9 hechos. Las arquitecturas por intención (filtro-tema, agentes,
-agentes-busqueda, agentes-union) clasifican cada pregunta con JEV, de TypeSafe.
+Medir agentes-union (una sola corrida, por intención)
+----------------------------------------------------
+Requiere los pasos 1 a 9 hechos. Lo que se mide es una sola corrida de `agentes-union`, con todos los
+cambios juntos (las mejoras de `actual-mejorada`, la búsqueda previa en documentos, un agente por
+intención, varios agentes a la vez en las mixtas y uno que une). Se compara con la línea base A0 ya
+medida y guardada: la línea base NO se vuelve a correr. `agentes-union` clasifica cada pregunta con JEV,
+de TypeSafe.
 
-**GASTA**: cada corrida gasta Cerebras (el bot) y TypeSafe (el clasificador de la arquitectura,
-además del juez). Los pasos marcados con GASTA necesitan aval de quien responde por la evaluación,
-antes de correrlos. Nada de esto va al repositorio.
+**GASTA**: la corrida gasta Cerebras (el bot) y TypeSafe (el clasificador de la arquitectura, además del
+juez). Los pasos marcados con GASTA necesitan aval de quien responde por la evaluación, antes de
+correrlos. Nada de esto va al repositorio. Con una sola repetición, el margen de error es amplio: la
+cifra es orientativa; no la tomes como cierre de la comparación.
 
 a. Revisar el banco contra la copia (no gasta). Si sale error, PARA: corrige el banco antes de medir.
      .venv/bin/python -m evaluacion.revisar_banco --copia evaluacion/datos/copia_api.json
 
-b. Medir JEV con sus preguntas propias (solo para las arquitecturas que clasifican).
-   Sin --llamar no llama a nadie: dice cuántas llamadas faltan y su costo estimado.
-     .venv/bin/python -m evaluacion.medir_intencion
-   GASTA (con aval):
+b. Umbrales de JEV: ya medidos el 21 de diciembre de 2026 (0,05 filtro_tema y 0,35 clasificar_intencion).
+   No hace falta repetirlo. Solo si cambian el modelo o los textos de app/arquitecturas/prompts/clasificador/,
+   vuelve a medir, GASTA con aval:
      .venv/bin/python -m evaluacion.medir_intencion --llamar --precios '{"jev-1.13.0": [<entrada>, <salida>]}'
-   El informe queda en evaluacion/resultados/intencion/informe.txt. Los umbrales vigentes son
-   0,05 (filtro_tema) y 0,35 (clasificar_intencion). El informe solo los propone: cambiarlos es una
-   decisión del equipo, que se anota en adl.md. Si cambian el modelo o los textos de
-   app/arquitecturas/prompts/clasificador/, vuelve a medir.
+   Sin --llamar no llama a nadie: dice cuántas llamadas faltan y su costo estimado. El informe del
+   nuevo queda en evaluacion/resultados/intencion/informe.txt; cambiar un umbral es una decisión del
+   equipo, que se anota en adl.md.
 
-c. Correr 3 repeticiones de la arquitectura (paso 10, con --arquitectura). GASTA (con aval en
-   cada una). El MISMO comando tres veces, cambiando solo el id (r1, r2, r3):
+c. Correr UNA repetición de agentes-union (paso 10, con --arquitectura). GASTA (con aval):
      docker compose --env-file .env -f evaluacion/compose.eval.yml run --rm --no-deps \
        -e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= api python -m evaluacion.ejecutar \
        --banco evaluacion/banco/ --copia-api evaluacion/datos/copia_api.json --sesion simulada \
-       --pausa 3 --arquitectura <arquitectura> --corrida <arquitectura>-<AAAA-MM>-r1
-   Las reglas del paso 10 valen igual (códigos de salida, SATURADO, fallas técnicas y
-   --reanudar). Reanudar con otra arquitectura se rechaza. Si el clasificador no responde a
-   CLASIFICADOR_SEGUIDAS preguntas seguidas (o a muchas), la corrida se detiene: seguir mediría al
-   agente general, no a la arquitectura.
+       --pausa 3 --arquitectura agentes-union --corrida agentes-union-<AAAA-MM>-r1
+   Las reglas del paso 10 valen igual (códigos de salida, SATURADO, fallas técnicas y --reanudar).
+   Si el clasificador no responde a CLASIFICADOR_SEGUIDAS preguntas seguidas (o a muchas), la corrida se
+   detiene: seguir mediría al agente general, no a la arquitectura.
 
-d. Verificar la copia una vez (paso 11). Juzgar cada repetición (paso 12). GASTA: TypeSafe, con aval.
-   Segunda opinión (paso 13) y el informe (paso 14), con las 3 carpetas de esa arquitectura. El
-   informe no junta arquitecturas distintas.
+d. Verificar la copia (paso 11). Juzgar la repetición (paso 12). GASTA: TypeSafe, con aval.
+   Segunda opinión sobre r1 (paso 13). Luego el informe (paso 14) con esa sola carpeta, que acepta de
+   1 a 3 repeticiones, y comparado con la línea base guardada:
+     .venv/bin/python -m evaluacion.informe --corridas evaluacion/resultados/agentes-union-<AAAA-MM>-r1 \
+       --salida evaluacion/resultados/informe-agentes-union-<AAAA-MM> \
+       --comparar-con evaluacion/resultados/informe-A0-<AAAA-MM de la línea base>/informe.json
+   Las cifras nuevas del informe, en «Intención y agentes», son «Falta un tema o es otro» (meta: máximo
+   5 %) y «Tema de más» (sin meta). Los precios y --fecha-precios del paso 14 valen igual.
+
+Las demás arquitecturas (filtro-tema, agentes, agentes-busqueda, actual-mejorada) siguen disponibles con
+--arquitectura. No se miden una por una: sirven si después hace falta saber qué cambio causó una
+diferencia, y entonces se miden con el mismo procedimiento.
 
 Qué mide: el banco solo prueba el chat (la entrada «texto» de la arquitectura). Los archivos, las
 imágenes y los grupos no se evalúan. Las mixtas M09–M16 están en prueba: se califican aparte y no
-entran en la precisión hasta que una persona las audite.
+entran en la precisión hasta que una persona las audite. B36 y M08 están siempre en prueba.
 
 Resultados (evaluacion/resultados/<corrida>/, ignorada por git; no se suben)
 ----------------------------------------------------------------------------

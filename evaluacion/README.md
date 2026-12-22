@@ -86,12 +86,16 @@ imágenes y los grupos no se evalúan.
      repetir el comando no las vuelve a pagar, y los umbrales se recalculan sin llamar.
    - Los umbrales salen solo de `ajuste`; `comprobacion` se informa con ellos. El banco no entra en
      esta medición (`--banco` lo informa, sin afectar los umbrales).
-3. **Medir cada arquitectura** con el banco, con `--arquitectura`: la guía está en
-   [`GUIA_CORRIDA.txt`](GUIA_CORRIDA.txt), en «Medir una arquitectura».
+3. **Medir `agentes-union`** con el banco, con `--arquitectura`: es la única que se mide, con todos los
+   cambios juntos, y se compara con la línea base A0 ya guardada (`--comparar-con`). La guía está en
+   [`GUIA_CORRIDA.txt`](GUIA_CORRIDA.txt), en «Medir agentes-union». La línea base no se vuelve a correr.
+   Las demás arquitecturas siguen disponibles con `--arquitectura`, por si después hace falta saber qué
+   cambio causó una diferencia; no se miden una por una.
 
-**Gasta**: cada corrida de una arquitectura que clasifica gasta Cerebras (el bot) y TypeSafe (el
-clasificador, además del juez). Sin la llave de TypeSafe la corrida no empieza. Pide el aval antes de
-correrla, igual que con la línea base.
+**Gasta**: la corrida de `agentes-union` gasta Cerebras (el bot) y TypeSafe (el clasificador, además del
+juez). Sin la llave de TypeSafe la corrida no empieza. Pide el aval antes de correrla, igual que con la
+línea base. Con una sola repetición el margen de error es amplio: la cifra es orientativa hasta que haya
+más repeticiones.
 
 Lo que cada corrida guarda por pregunta, en `preguntas.csv`, para comparar arquitecturas:
 
