@@ -364,12 +364,23 @@ def test_servidor_mcp_caido(monkeypatch, sin_base, caplog):
 
 def test_la_huella_cambia_con_el_yaml_y_con_cada_fragmento(carpeta):
     definicion = c.get_arquitectura("actual")
-    vistas = {c.huella_arquitectura(definicion)}
-    fragmentos = sorted((carpeta / "prompts").glob("*.txt"))
-    for archivo in (carpeta / "actual.yaml", *fragmentos):
+    usados = {f for a in definicion.agentes.values() for f in (*a.fragmentos, *a.instrucciones)}
+    textos = {archivo.stem: archivo for archivo in (carpeta / "prompts").glob("*.txt")}
+    ajenos = textos.keys() - usados
+    assert usados and usados <= textos.keys() and "base" in ajenos
+
+    def cambiar(archivo):
         archivo.write_text(archivo.read_text(encoding="utf-8") + "\n# cambio\n", encoding="utf-8")
-        vistas.add(c.huella_arquitectura(definicion))
-    assert len(vistas) == 2 + len(fragmentos)
+        return c.huella_arquitectura(definicion)
+
+    original = c.huella_arquitectura(definicion)
+    for nombre in sorted(ajenos):  # lo que esta arquitectura no usa no cambia su huella
+        assert cambiar(textos[nombre]) == original, nombre
+    vistas = {original}
+    for archivo in (carpeta / "actual.yaml", *(textos[nombre] for nombre in sorted(usados))):
+        huella = cambiar(archivo)
+        assert huella not in vistas, archivo.name
+        vistas.add(huella)
 
 
 def test_arranque_por_el_ciclo_de_la_aplicacion(monkeypatch, sin_base, caplog):
