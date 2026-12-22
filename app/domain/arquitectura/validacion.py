@@ -12,8 +12,8 @@ from typing import Any
 
 from app.domain.arquitectura import catalogo as cat
 from app.domain.arquitectura.definicion import (
-    Agente, Arquitectura, DescripcionCorta, Entrada, ErrorArquitectura, Herramientas, PerfilClasificador,
-    PerfilModelo, Pieza, PrimeraVuelta, Ruta, VariosAgentes,
+    Agente, Arquitectura, BloquePrompt, DescripcionCorta, Entrada, ErrorArquitectura, Herramientas,
+    PerfilClasificador, PerfilModelo, Pieza, PrimeraVuelta, PromptPorPregunta, Ruta, VariosAgentes,
 )
 from app.domain.arquitectura.llaves import parece_llave, visible
 from app.domain.arquitectura.prompts import huecos, unir
@@ -24,11 +24,12 @@ _MODELO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}")
 
 _CLAVES_RAIZ = ("nombre", "descripcion", "modelos", "clasificador", "entradas", "respuestas", "agentes")
 _CLAVES_AGENTE = {
-    cat.CHAT: ("modelo", "prompt", "herramientas", *cat.PARTES_DE_AGENTE, *cat.OPCIONES),
+    cat.CHAT: ("modelo", "prompt", cat.OPCION_PROMPT, "herramientas", *cat.PARTES_DE_AGENTE, *cat.OPCIONES),
     cat.TEXTO: ("modelo", "prompt"),
     cat.IMAGEN: ("modelo", "instrucciones"),
 }
 _CLAVES_VARIOS = ("agentes", "union", *cat.TOPES_VARIOS, "diccionario")
+_CUANDO_VA_EL_BLOQUE = ("con_herramientas", "al_pedir_excel")  # una de las dos
 _ELIGEN_PRIMERA_VUELTA = ("mas_parecidas", "por_tema")  # una de las dos
 _LISTAS_PRIMERA_VUELTA = ("siempre", "con_sesion", "si_pide_excel")
 # Los pasos que contestan sin gastar, y qué contestan.
@@ -334,8 +335,15 @@ class _Validador:
                            "mezcla con otra cosa")
 
     def _con_quien_detecte_los_temas(self, pasos: tuple[Pieza, ...], agentes: Mapping[str, Agente | None]) -> None:
-        """Sin ese paso nunca habría temas, y el agente ofrecería siempre todas sus herramientas."""
-        if any(p.nombre == cat.PASO_TEMAS for p in pasos):
+        """Sin ese paso nunca habría temas: el agente ofrecería siempre todas sus herramientas y su prompt
+        iría siempre completo, sin que nadie lo notara."""
+        nombres = {p.nombre for p in pasos}
+        for nombre, agente in agentes.items():
+            if agente and agente.prompt_por_pregunta and not nombres.intersection(cat.PASOS_CON_TEMAS):
+                self.error(f"{_dentro('agentes', nombre)}.{cat.OPCION_PROMPT}",
+                           f"necesita el paso «{'» o «'.join(cat.PASOS_CON_TEMAS)}» en entradas.texto.pasos: sin temas, el "
+                           "prompt va siempre completo")
+        if cat.PASO_TEMAS in nombres:
             return
         for nombre, agente in agentes.items():
             suyas = agente.herramientas if agente else None
@@ -457,7 +465,7 @@ class _Validador:
             for uso in dict.fromkeys(uso for uso, _, _ in usos):
                 self._huecos(fragmentos, uso, f"{lugar}.prompt")
 
-        herramientas, antes, ajustes, opciones = None, (), (), {}
+        herramientas, antes, ajustes, opciones, por_pregunta = None, (), (), {}, None
         if clase == cat.CHAT:
             if "herramientas" in crudo:
                 herramientas = self._herramientas(crudo["herramientas"], f"{lugar}.herramientas")
@@ -470,10 +478,14 @@ class _Validador:
             else:
                 self._con_su_herramienta(ajustes, herramientas, f"{lugar}.ajustes")
             opciones = self._opciones(crudo, lugar)
-        topes = {limite: self._numero(crudo, limite, lugar, cat.LIMITES[limite]) for limite in limites
+            if cat.OPCION_PROMPT in crudo:
+                por_pregunta = self._prompt_por_pregunta(crudo, lugar, prompt, fragmentos, herramientas)
+                fragmentos = (*fragmentos, *(b.fragmento for b in por_pregunta.bloques))
+                prompt = unir([prompt, *(b.texto for b in por_pregunta.bloques)])
+        topes ={limite: self._numero(crudo, limite, lugar, cat.LIMITES[limite]) for limite in limites
                  if limite in crudo}
         return Agente(nombre, modelo, fragmentos, prompt, MappingProxyType(instrucciones), herramientas, antes, ajustes,
-                      **topes, **opciones)
+                      **topes, **opciones, prompt_por_pregunta=por_pregunta)
 
     def _con_su_herramienta(self, piezas: Iterable[Pieza], herramientas: Herramientas | None, lugar: str) -> None:
         for pieza in piezas:
@@ -533,14 +545,68 @@ class _Validador:
         """Los nombres de la lista, después de comprobar que cada fragmento existe."""
         nombres = self._textos(crudo, clave, lugar, que="fragmento")
         for nombre in nombres:
-            if nombre not in self._fragmentos:
-                self.error(f"{lugar}.{clave}", f"el fragmento {visible(nombre)} no existe en prompts/; "
-                                               f"fragmentos: {_lista(sorted(self._fragmentos))}")
-            elif not self._fragmentos[nombre].strip():
-                self.error(f"{lugar}.{clave}", f"el fragmento {visible(nombre)} está vacío")
-            elif parece_llave(self._fragmentos[nombre]):
-                self.error(f"{lugar}.{clave}", f"el fragmento {visible(nombre)} trae un valor con aspecto de llave")
+            self._fragmento(nombre, f"{lugar}.{clave}")
         return nombres
+
+    def _fragmento(self, nombre: str, lugar: str) -> str:
+        """El texto de un fragmento; vacío si no existe."""
+        texto = self._fragmentos.get(nombre)
+        if texto is None:
+            self.error(lugar, f"el fragmento {visible(nombre)} no existe en prompts/; "
+                              f"fragmentos: {_lista(sorted(self._fragmentos))}")
+        elif not texto.strip():
+            self.error(lugar, f"el fragmento {visible(nombre)} está vacío")
+        elif parece_llave(texto):
+            self.error(lugar, f"el fragmento {visible(nombre)} trae un valor con aspecto de llave")
+        return texto or ""
+
+    def _prompt_por_pregunta(self, crudo: Mapping, lugar: str, base: str, fijos: tuple[str, ...],
+                             herramientas: Herramientas | None) -> PromptPorPregunta:
+        """Los bloques que se suman a `prompt`. Se revisan igual con `activo: false`: volver a encenderlo
+        es cambiar esa línea y nada más."""
+        lugar, crudo = f"{lugar}.{cat.OPCION_PROMPT}", crudo[cat.OPCION_PROMPT]
+        if not self._mapa(crudo, lugar):
+            return PromptPorPregunta(False, base, ())
+        self._claves(crudo, lugar, ("activo", "bloques"), ("activo", "bloques"))
+        activo = self._si_o_no(crudo, "activo", lugar) if "activo" in crudo else False
+        suyo, bloques, usados = f"{lugar}.bloques", [], set(fijos)
+        crudos = crudo.get("bloques", {})
+        if not self._mapa(crudos, suyo):
+            crudos = {}
+        elif "bloques" in crudo and not crudos:
+            self.error(suyo, "no hay ninguno: agrega los que dependen de la pregunta, o quita la opción")
+        for nombre, cruda in crudos.items():
+            self._identificador(nombre, suyo)
+            bloque = self._bloque(nombre, cruda, _dentro(suyo, nombre), herramientas)
+            if bloque is None:
+                continue
+            if bloque.fragmento in usados:
+                self.error(f"{_dentro(suyo, nombre)}.fragmento", f"{visible(bloque.fragmento)} ya va en el prompt de este "
+                                                                 "agente: le llegaría dos veces al modelo")
+            usados.add(bloque.fragmento)
+            bloques.append(bloque)
+        return PromptPorPregunta(activo, base, tuple(bloques))
+
+    def _bloque(self, nombre: Any, crudo: Any, lugar: str, herramientas: Herramientas | None) -> BloquePrompt | None:
+        if not self._mapa(crudo, lugar):
+            return None
+        self._claves(crudo, lugar, ("fragmento", *_CUANDO_VA_EL_BLOQUE), ("fragmento",))
+        condiciones = [clave for clave in _CUANDO_VA_EL_BLOQUE if clave in crudo]
+        if len(condiciones) != 1:
+            self.error(lugar, "lleva «con_herramientas» o «al_pedir_excel», " + (
+                "no las dos" if condiciones else "y falta decir cuándo va: si va siempre, su fragmento es de «prompt»"))
+        excel = "al_pedir_excel" in crudo and self._si_o_no(crudo, "al_pedir_excel", lugar)
+        if crudo.get("al_pedir_excel") is False:
+            self.error(f"{lugar}.al_pedir_excel", "solo admite true: con false el bloque no iría nunca en la primera vuelta")
+        if "con_herramientas" in crudo and herramientas is None:
+            self.error(f"{lugar}.con_herramientas", "es para agentes con herramientas, y este no tiene ninguna")
+        suyas = self._del_agente(crudo, "con_herramientas", lugar, herramientas.disponibles if herramientas else None)
+        fragmento = self._texto(crudo, "fragmento", lugar)
+        if not fragmento:
+            return None
+        texto = self._fragmento(fragmento, f"{lugar}.fragmento")
+        self._huecos([fragmento], "texto", f"{lugar}.fragmento")
+        return BloquePrompt(nombre, fragmento, texto, suyas, excel)
 
     def _huecos(self, fragmentos: Iterable[str], uso: str, lugar: str) -> None:
         """Los huecos los fija el catálogo por uso: uno de más llegaría tal cual al

@@ -63,10 +63,30 @@ class Herramientas:
 
 
 @dataclass(frozen=True)
+class BloquePrompt:
+    """Una parte del prompt que va en la primera vuelta solo si hace falta: si se ofrece alguna de
+    `con_herramientas` o, con `al_pedir_excel`, si la persona pide el Excel. Trae una de las dos."""
+    nombre: str
+    fragmento: str
+    texto: str
+    con_herramientas: tuple[str, ...] = ()
+    al_pedir_excel: bool = False
+
+
+@dataclass(frozen=True)
+class PromptPorPregunta:
+    """El prompt de un agente por partes. Con `activo` en False va completo en todas las preguntas."""
+    activo: bool
+    base: str  # los fragmentos de `prompt`, ya unidos: van siempre y primero
+    bloques: tuple[BloquePrompt, ...]
+
+
+@dataclass(frozen=True)
 class Agente:
     """`modelo` es env_texto, env_imagenes o el nombre de un perfil. Un agente de
     texto trae `prompt` (sus fragmentos ya unidos); uno de imágenes, `instrucciones`
-    (nombre → texto), de las que cada llamada usa solo la que pide su entrada."""
+    (nombre → texto), de las que cada llamada usa solo la que pide su entrada.
+    Con `prompt_por_pregunta`, `prompt` y `fragmentos` son los completos: la base y todos los bloques."""
     nombre: str
     modelo: str
     fragmentos: tuple[str, ...] = ()
@@ -80,6 +100,7 @@ class Agente:
     max_lineas: int | None = None
     no_repetir_consultas: bool = False  # una consulta idéntica se ejecuta una sola vez por pregunta
     cierre_obligado: bool = False       # en la última vuelta responde, sin poder pedir herramientas
+    prompt_por_pregunta: PromptPorPregunta | None = None  # None: `prompt` en todas las vueltas
 
 
 @dataclass(frozen=True)

@@ -104,6 +104,10 @@ class Rastro:
     causa: str = ""                   # por qué no pudo clasificar
     es_del_tema: float | None = None  # None: no se clasificó o no se pudo
     probabilidades: dict[str, float] = field(default_factory=dict)  # tema → probabilidad
+    # De la primera vuelta del agente que responde solo; vacíos si la respuesta la unieron varios. Son
+    # detalle: dos preguntas atendidas por el mismo camino tienen rastros iguales aunque difieran aquí.
+    ofrecidas: tuple[str, ...] = field(default=(), compare=False)  # las herramientas que se le declararon
+    bloques: tuple[str, ...] = field(default=(), compare=False)    # los de `prompt_por_pregunta` que llevó
 
 
 @dataclass(frozen=True)

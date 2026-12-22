@@ -340,6 +340,22 @@ def _temas(cambiar=lambda d: None, umbral=0.2, carga=0.35, filtro=0.05, disponib
     return cambio
 
 
+POR_PREGUNTA = (*GENERAL, "prompt_por_pregunta")
+BLOQUE = (*POR_PREGUNTA, "bloques", "registro")
+
+
+def _bloques(cambiar=lambda d: None, activo=True):
+    """El prompt general por partes; sin cambios es una arquitectura válida."""
+    def cambio(d):
+        _temas()(d)
+        d["agentes"]["general"].update(prompt=["general_base", "lenguaje_sencillo"], prompt_por_pregunta={
+            "activo": activo, "bloques": {
+                "registro": {"fragmento": "general_registro", "con_herramientas": ["registrar_medicion"]},
+                "excel": {"fragmento": "general_excel", "al_pedir_excel": True}}})
+        cambiar(d)
+    return cambio
+
+
 def _con_ruta_de_carga(d):
     d["entradas"]["texto"]["rutas"]["carga"] = {"agente": "campo"}
 
@@ -665,6 +681,57 @@ CASOS = {
     "por tema: saludos después de detectar": (
         _temas(_poner(*TEXTO, "pasos", [{"detectar_temas": {"umbral": 0.2, "umbral_carga": 0.35}}, "respuestas_fijas"])),
         ["entradas.texto.pasos", "«respuestas_fijas» va antes de «detectar_temas»"]),
+    # Los bloques del prompt, por pregunta
+    "bloques: fragmento que no existe": (_bloques(_poner(*BLOQUE, "fragmento", "perdido")),
+                                         [".".join(BLOQUE) + ".fragmento", "perdido", "no existe"]),
+    "bloques: fragmento que no existe, apagado": (_bloques(_poner(*BLOQUE, "fragmento", "perdido"), activo=False),
+                                                  [".".join(BLOQUE) + ".fragmento", "perdido", "no existe"]),
+    "bloques: fragmento vacío": (_bloques(_poner(*BLOQUE, "fragmento", "en_blanco")),
+                                 [".".join(BLOQUE) + ".fragmento", "en_blanco", "vacío"]),
+    "bloques: fragmento con un hueco": (_bloques(_poner(*BLOQUE, "fragmento", "hueco_raro")),
+                                        [".".join(BLOQUE) + ".fragmento", "hueco desconocido", "{persona}"]),
+    "bloques: sin fragmento": (_bloques(_quitar(*BLOQUE, "fragmento")), [".".join(BLOQUE), "falta la clave «fragmento»"]),
+    "bloques: fragmento que ya va en la base": (_bloques(_poner(*BLOQUE, "fragmento", "general_base")),
+                                                [".".join(BLOQUE) + ".fragmento", "general_base", "dos veces"]),
+    "bloques: fragmento de otro bloque": (  # el archivo de esta prueba queda en orden alfabético
+        _bloques(_poner(*BLOQUE, "fragmento", "general_excel")),
+        [".".join(BLOQUE) + ".fragmento", "general_excel", "dos veces"]),
+    "bloques: sin condición": (_bloques(_quitar(*BLOQUE, "con_herramientas")),
+                               [".".join(BLOQUE), "«con_herramientas» o «al_pedir_excel»", "falta decir cuándo"]),
+    "bloques: con las dos condiciones": (_bloques(_poner(*BLOQUE, "al_pedir_excel", True)),
+                                         [".".join(BLOQUE), "«con_herramientas» o «al_pedir_excel»", "no las dos"]),
+    "bloques: Excel en false": (_bloques(_poner(*POR_PREGUNTA, "bloques", "excel", "al_pedir_excel", False)),
+                                [".".join(POR_PREGUNTA) + ".bloques.excel.al_pedir_excel", "solo admite true"]),
+    "bloques: sin herramientas en la lista": (_bloques(_poner(*BLOQUE, "con_herramientas", [])),
+                                              [".".join(BLOQUE) + ".con_herramientas", "la lista está vacía"]),
+    "bloques: herramienta que el agente no tiene": (
+        _bloques(lambda d: (d["agentes"]["general"].pop("antes"), _poner(*GENERAL, "herramientas", {
+            "disponibles": ["listar_sitios"]})(d))),
+        [".".join(BLOQUE) + ".con_herramientas", "registrar_medicion", "no está en las disponibles"]),
+    "bloques: herramienta desconocida": (_bloques(_poner(*BLOQUE, "con_herramientas", ["borrar_todo"])),
+                                         [".".join(BLOQUE) + ".con_herramientas", "desconocida", "borrar_todo"]),
+    "bloques: herramienta oculta": (_bloques(_poner(*BLOQUE, "con_herramientas", ["guardar_medicion"])),
+                                    [".".join(BLOQUE) + ".con_herramientas", "guardar_medicion", "confirmo"]),
+    "bloques: agente sin herramientas": (
+        _bloques(lambda d: [d["agentes"]["general"].pop(clave) for clave in ("antes", "herramientas")]),
+        [".".join(BLOQUE) + ".con_herramientas", "no tiene ninguna"]),
+    "bloques: clave desconocida": (_bloques(_poner(*BLOQUE, "siempre", True)),
+                                   [".".join(BLOQUE), "clave desconocida", "siempre"]),
+    "bloques: ninguno": (_bloques(_poner(*POR_PREGUNTA, "bloques", {})),
+                         [".".join(POR_PREGUNTA) + ".bloques", "no hay ninguno"]),
+    "bloques: en lista": (_bloques(_poner(*POR_PREGUNTA, "bloques", ["general_registro"])),
+                          [".".join(POR_PREGUNTA) + ".bloques", "debe ser un mapa"]),
+    "bloques: sin decir si está activo": (_bloques(_quitar(*POR_PREGUNTA, "activo")),
+                                          [".".join(POR_PREGUNTA), "falta la clave «activo»"]),
+    "bloques: activo que no es true ni false": (_bloques(activo="sí"),
+                                                [".".join(POR_PREGUNTA) + ".activo", "true o false", "sí"]),
+    "bloques: en un agente que no conversa": (
+        _poner("agentes", "revisor_documentos", "prompt_por_pregunta", {}),
+        ["agentes.revisor_documentos", "clave desconocida", "prompt_por_pregunta"]),
+    "bloques: sin quien detecte los temas": (
+        _bloques(lambda d: (_poner(*TEXTO, "pasos", [{"filtro_tema": {"umbral": 0.05}}])(d),
+                            _poner(*GENERAL, "herramientas", {"disponibles": "todas"})(d))),
+        [".".join(POR_PREGUNTA), "necesita el paso «detectar_temas» o «clasificar_intencion»"]),
 }
 
 
@@ -689,7 +756,8 @@ def test_una_sola_falla_da_un_solo_error(carpeta, datos):
                  "saludos después de clasificar", "pasos sin clasificador", "clasificador que nadie usa",
                  "clasificador sin versión fija", "ajuste desconocido", "ajuste sin uno de sus topes",
                  "ajuste en un agente sin herramientas",
-                 *(c for c in CASOS if c.startswith(("a la vez: ", "opción: ", "sesión: ", "por tema: ")))):
+                 *(c for c in CASOS if c.startswith(("a la vez: ", "opción: ", "sesión: ", "por tema: ",
+                                                             "bloques: ")))):
         propios = copy.deepcopy(datos)
         CASOS[caso][0](propios)
         assert len(errores_de(carpeta, propios).splitlines()) == 2, caso
@@ -715,6 +783,24 @@ def test_herramientas_por_tema_bien_escritas(carpeta, datos, umbral, carga):
     assert primera.mas_parecidas is None and primera.siempre == ("listar_sitios",)
     with pytest.raises(TypeError):
         primera.por_tema["datos"] = ()
+
+
+@pytest.mark.parametrize("activo", [True, False])
+def test_prompt_por_pregunta_bien_escrito(carpeta, datos, activo):
+    """`prompt` y `fragmentos` son los completos, para la huella y la evaluación."""
+    assert cargar_arquitectura("actual").agentes["general"].prompt_por_pregunta is None  # el bot de hoy
+    _bloques(activo=activo)(datos)
+    (carpeta / "actual.yaml").write_text(yaml.safe_dump(datos, sort_keys=False), encoding="utf-8")
+    general = cargar_arquitectura("actual", carpeta).agentes["general"]
+    base, registro, excel = ("\n\n".join(FRAGMENTOS[f].removesuffix("\n") for f in nombres) for nombres in (
+        ("general_base", "lenguaje_sencillo"), ("general_registro",), ("general_excel",)))
+    assert general.fragmentos == ("general_base", "lenguaje_sencillo", "general_registro", "general_excel")
+    assert general.prompt == f"{base}\n\n{registro}\n\n{excel}"
+    opcion = general.prompt_por_pregunta
+    assert (opcion.activo, opcion.base) == (activo, base)
+    assert [(b.nombre, b.fragmento, b.texto, b.con_herramientas, b.al_pedir_excel) for b in opcion.bloques] == [
+        ("registro", "general_registro", registro, ("registrar_medicion",), False),
+        ("excel", "general_excel", excel, (), True)]
 
 
 def test_ajustes_bien_escritos(carpeta, datos):

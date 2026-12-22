@@ -35,6 +35,7 @@ from app.domain.services.piezas.cierre import INDICACION_CIERRE, NOTA_REPETIDA, 
 from app.domain.services.piezas.declaraciones import declarar
 from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
 from app.domain.services.piezas.oferta_excel import AVISO_EXCEL, acepta_excel
+from app.domain.services.piezas.prompt_por_pregunta import prompt_inicial
 from app.domain.services.piezas.seleccion_herramientas import SeleccionHerramientas, agregar
 from app.domain.services.piezas.turno import (
     Ajuste, ElegirRuta, PasoPrevio, Rastro, Responder, Turno, canal_de, clave_consulta,
@@ -128,8 +129,8 @@ class AgentOrchestrator:
 
     def respond(self, question: str, external_user_id: str, autorizacion: str | None = None,
                 rastro: Rastro | None = None) -> dict:
-        """Con un `rastro`, deja en él la ruta, los agentes, los temas y las probabilidades de esta
-        pregunta. Lo usa la evaluación; la respuesta es la misma con él o sin él."""
+        """Con un `rastro`, deja en él la ruta, los agentes, los temas, las probabilidades y lo que se le
+        ofreció al modelo. Lo usa la evaluación; la respuesta es la misma con él o sin él."""
         # La sesión la leen las herramientas que escriben (registrar mediciones);
         # el modelo no la ve.
         marca = autorizacion_actual.set(autorizacion)
@@ -175,13 +176,13 @@ class AgentOrchestrator:
         agente = ruta.agente or self._rutas[RUTA_POR_DEFECTO].agente
         rastro.agentes += (agente,)
         self._registrar_ruta(ruta.nombre, agente)
-        return self._responder_con_agente(turno, self._agentes[agente], external_user_id)
+        return self._responder_con_agente(turno, self._agentes[agente], external_user_id, rastro)
 
     @staticmethod
     def _llenar_rastro(rastro: Rastro, turno: Turno, ruta: Ruta) -> None:
         """Los agentes no van aquí: cada uno se anota cuando se llama."""
         rastro.ruta, rastro.temas = ruta.nombre, turno.temas
-        rastro.agentes = rastro.fallaron = ()
+        rastro.agentes = rastro.fallaron = rastro.ofrecidas = rastro.bloques = ()
         if turno.clasificacion is not None:
             rastro.clasificada, rastro.causa = True, turno.clasificacion.causa
             rastro.es_del_tema = turno.clasificacion.es_del_tema
@@ -202,8 +203,9 @@ class AgentOrchestrator:
         self._conversations.save_turn(external_user_id, pregunta, respuesta, [], None)
         return {"answer": respuesta, "sources": [], "tools_used": [], "pending_confirmation": None}
 
-    def _responder_con_agente(self, turno: Turno, agente: _AgenteListo, external_user_id: str) -> dict:
-        reply = self._trabajar(turno, agente, agente.antes, self._system_prompt or agente.definicion.prompt)
+    def _responder_con_agente(self, turno: Turno, agente: _AgenteListo, external_user_id: str,
+                              rastro: Rastro) -> dict:
+        reply = self._trabajar(turno, agente, agente.antes, rastro=rastro)
         if reply and reply.text:
             answer = reply.text
         elif turno.fuentes:
@@ -260,16 +262,16 @@ class AgentOrchestrator:
     def _investigar(self, turno: Turno, agente: _AgenteListo, temas: tuple[str, ...]) -> str | None:
         """Lo que entrega uno de los agentes que trabajan a la vez. El diccionario ya se buscó."""
         antes = [pieza for pieza in agente.antes if not isinstance(pieza, DiccionarioPrevio)]
-        prompt = f"{agente.definicion.prompt}\n\n{indicaciones_agente(temas)}"
-        return texto_final(self._trabajar(turno, agente, antes, prompt))
+        return texto_final(self._trabajar(turno, agente, antes, f"\n\n{indicaciones_agente(temas)}"))
 
     def _unir(self, mensaje: Message, nombre: str) -> str | None:
         prompt = f"{self._agentes[nombre].definicion.prompt}\n\n{INDICACIONES_UNION}"
         return texto_final(self._modelos.get(nombre, self._llm).converse([mensaje], [], prompt))
 
-    def _trabajar(self, turno: Turno, agente: _AgenteListo, antes: Iterable[PasoPrevio],
-                  prompt: str) -> ModelReply | None:
-        """Arma las herramientas del agente, ejecuta sus piezas previas y conversa con su modelo."""
+    def _trabajar(self, turno: Turno, agente: _AgenteListo, antes: Iterable[PasoPrevio], indicaciones: str = "",
+                  rastro: Rastro | None = None) -> ModelReply | None:
+        """Arma las herramientas y el prompt del agente, ejecuta sus piezas previas y conversa con su
+        modelo. Las `indicaciones` van al final del prompt, en todas las vueltas."""
         turno.disponibles = agente.seleccion.disponibles(self._tools.list_tools())
         turno.ajustes = agente.ajustes
         turno.sin_repetir = agente.definicion.no_repetir_consultas
@@ -280,7 +282,14 @@ class AgentOrchestrator:
             pieza.preparar(turno)
         # Lo que consultó una pieza ya aparece en la conversación: se declara también.
         visibles = agregar(visibles, turno.disponibles, [*turno.herramientas_usadas, *turno.declarar])
-        return self._conversar(turno, agente.definicion, visibles, prompt)
+        if self._system_prompt:  # el que inyecta la evaluación reemplaza todo: es justo el que se mide
+            inicial, bloques, completo = self._system_prompt, (), self._system_prompt
+        else:
+            inicial, bloques = prompt_inicial(agente.definicion, turno, visibles)
+            completo = agente.definicion.prompt
+        if rastro:
+            rastro.ofrecidas, rastro.bloques = tuple(t.name for t in visibles), bloques
+        return self._conversar(turno, agente.definicion, visibles, inicial + indicaciones, completo + indicaciones)
 
     def _entregar(self, turno: Turno, answer: str, external_user_id: str) -> dict:
         """Lo que se hace una sola vez con la respuesta: piezas de salida, Excel, guardar el turno."""
@@ -301,7 +310,8 @@ class AgentOrchestrator:
             "descargas": descargas,
         }
 
-    def _conversar(self, turno: Turno, agente: Agente, visibles: list, prompt: str) -> ModelReply | None:
+    def _conversar(self, turno: Turno, agente: Agente, visibles: list, inicial: str,
+                   completo: str) -> ModelReply | None:
         """El bucle de tool-calling: lo que el modelo responde cuando deja de pedir herramientas, o su
         última respuesta si se le acabaron las vueltas. Con cierre_obligado, en la última ya no las
         puede pedir, y lo que no sea una respuesta no sale de aquí (None)."""
@@ -319,6 +329,8 @@ class AgentOrchestrator:
             # en el cierre siguen declaradas y es el proveedor quien las prohibe.
             # Solo cambia lo que lee el modelo: el enrutador ya eligió con las originales.
             declaradas = declarar(visibles if vuelta == 0 else turno.disponibles, agente.herramientas)
+            # El prompt sigue a las herramientas: con todas declaradas hacen falta todos sus bloques.
+            prompt = inicial if vuelta == 0 else completo
             cierre = agente.cierre_obligado and vuelta == agente.max_vueltas - 1
             if cierre:
                 reply = llm.converse(turno.mensajes, declaradas, f"{prompt}\n\n{INDICACION_CIERRE}", solo_texto=True)

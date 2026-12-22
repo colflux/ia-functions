@@ -101,11 +101,14 @@ MAS_PARECIDAS = Parametro(ENTERO, 1, 30)
 # agente trabaja como siempre.
 OPCION_CIERRE = "cierre_obligado"
 OPCIONES = ("no_repetir_consultas", OPCION_CIERRE)
+# También opcional y de un agente de chat: qué bloques del prompt van en la primera vuelta.
+OPCION_PROMPT = "prompt_por_pregunta"
 
 # ── Piezas ─────────────────────────────────────────────────────────────────
 _PARECIDO = {"parecido_minimo": Parametro(DECIMAL, 0, 1), "max_terminos": Parametro(ENTERO, 1, 10)}
 PARTES_DE_AGENTE = ("antes", "ajustes")
 PASO_TEMAS = "detectar_temas"  # el que necesita `por_tema`
+PASOS_CON_TEMAS = (PASO_TEMAS, "clasificar_intencion")  # los que dicen qué temas toca la pregunta
 
 
 @dataclass(frozen=True)

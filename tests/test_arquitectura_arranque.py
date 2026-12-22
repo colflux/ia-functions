@@ -383,6 +383,35 @@ def test_la_huella_cambia_con_el_yaml_y_con_cada_fragmento(carpeta):
         vistas.add(huella)
 
 
+def test_la_huella_cambia_con_cada_bloque_y_con_la_opcion(carpeta):
+    variante(carpeta, "bloques",
+             ("    pasos: [respuestas_fijas]\n    agente: general\n",
+              "    pasos: [respuestas_fijas, detectar_temas: { umbral: 0.2, umbral_carga: 0.35 }]\n    rutas:\n"
+              "      carga: { agente: general }\n      por_defecto: { agente: general }\n"),
+             ("    prompt: [general]\n",
+              "    prompt: [general_base]\n    prompt_por_pregunta:\n      activo: true\n      bloques:\n"
+              "        registro: { fragmento: general_registro, con_herramientas: [registrar_medicion] }\n"
+              "        excel: { fragmento: general_excel, al_pedir_excel: true }\n"),
+             modelos="clasificador: { proveedor: jev, modelo: jev-1.13.0 }\n")
+    archivo, prompts = carpeta / "bloques.yaml", carpeta / "prompts"
+
+    def huella():
+        c._cargar.cache_clear()
+        return c.huella_arquitectura(c.get_arquitectura("bloques"))
+
+    vistas = [huella()]
+    for nombre in ("general_base", "general_registro", "general_excel"):
+        texto = prompts / f"{nombre}.txt"
+        texto.write_text(texto.read_text(encoding="utf-8").replace("la", "una", 1), encoding="utf-8")
+        vistas.append(huella())
+    archivo.write_text(archivo.read_text(encoding="utf-8").replace("activo: true", "activo: false"), encoding="utf-8")
+    vistas.append(huella())
+    assert len(set(vistas)) == 5
+    ajeno = prompts / "general_archivos_y_grupos.txt"  # ningún bloque lo usa
+    ajeno.write_text("otro texto", encoding="utf-8")
+    assert huella() == vistas[-1]
+
+
 def test_arranque_por_el_ciclo_de_la_aplicacion(monkeypatch, sin_base, caplog):
     """Como lo hace uvicorn: el arranque corre dentro de un bucle de eventos."""
     from fastapi.testclient import TestClient
