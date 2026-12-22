@@ -1,7 +1,7 @@
 """Reconoce, sin modelo, cuando la persona dicta una medición de gases para que se registre.
 
 Solo acepta lo evidente: pide anotar o dice que midió, con un valor y un gas (o su unidad), y no
-pregunta ni niega nada. Ante la duda responde que no, y la pregunta sigue al clasificador: no
+pregunta, niega, filtra ni pide otra cosa además. Ante la duda responde que no, y la pregunta sigue al clasificador: no
 reconocer un dictado cuesta una llamada; confundir una consulta con un dictado la deja en un agente
 que no la sabe contestar.
 """
@@ -25,7 +25,13 @@ _ALGO_MAS = re.compile(
     r"|signific\w*|promedi\w*|[ck]ual\w*|[ck]uant\w*|[ck]omo|donde|cuando|quien\w*|porque|saber|ver|resum\w*"
     r"|lista\w*|descarg\w*|borr\w*|elimin\w*|olvid\w*|ignor\w*|normal|alt[oa]|baj[oa]|malo|bueno|raro|mucho"
     r"|anterior\w*|antes|document\w*|archiv\w*|protocol\w*|que|ke"
-    r"|entre|desde|hasta|ultim[oa]s?|mayor\w*|menor\w*|superior\w*|inferior\w*)\b")  # un rango o un filtro
+    r"|entre|desde|hasta|ultim[oa]s?|mayor\w*|menor\w*|superior\w*|inferior\w*"    # un rango o un filtro
+    r"|mas|menos|sobre|encima|debajo|a partir|super[aeo]\w*|exced\w*)\b|[<>]")
+# Un segundo pedido tras el dictado: «…y sube la foto», «…y envíamelo».
+_OTRO_PEDIDO = re.compile(
+    r"\b(?:(?:sub[eai]|mand[ae]|envi[ae]|adjunt[ae]|anex[ae]|compart[ei]|carg(?:a|ue)|gener[ae]|cre[ae]|exporta"
+    r"|grafica|calcula|avisa|revisa|corrige|corrija|actualiza|modifica|cambia)(?:r|n)?(?:me|nos|se)?(?:l[oa]s?)?"
+    r"|pasa(?:me|nos|l[oa]s?)(?:l[oa]s?)?|haz(?:me|l[oa]s?)?)\b")
 _ANOTA_QUE = re.compile(rf"(\b{_ANOTAR}\w*(?:\s+(?:ahi|alli|aqui|porfa|por favor))?)\s+(?:que|ke)\b")
 _GAS = re.compile(r"\b(?:co2|ch4|n2o|metano|dioxido de carbono|gas carbonico|oxido nitroso)\b")
 _UNIDAD = re.compile(r"(?:umol|nmol|micromol(?:es)?|nanomol(?:es)?|g(?=\s*/\s*m))(?![a-z])"
@@ -50,6 +56,7 @@ _REPORTE = re.compile(r"\breport")
 def _plano(texto: str) -> str:
     """Minúsculas, sin tildes y con los símbolos en letras: «µmol/m²» → «umol/m2», «CO₂» → «co2»."""
     texto = texto.lower().replace("\u00b5", "u").replace("\u03bc", "u")  # los dos signos de micro
+    texto = texto.replace("\u2265", ">").replace("\u2264", "<")          # «≥» y «≤» no son ascii
     return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
 
 
@@ -57,7 +64,8 @@ def es_dictado_evidente(texto: str) -> bool:
     if len(texto) > MAX_CARACTERES or _INTERROGATIVA.search(unicodedata.normalize("NFC", texto).lower()):
         return False
     plano = _plano(texto)
-    if not _PIDE_ANOTAR.search(plano) or _ALGO_MAS.search(_ANOTA_QUE.sub(r"\1", plano)):
+    if not _PIDE_ANOTAR.search(plano) or _OTRO_PEDIDO.search(plano) \
+            or _ALGO_MAS.search(_ANOTA_QUE.sub(r"\1", plano)):
         return False
     if not (_GAS.search(plano) or _UNIDAD.search(plano)):
         return False

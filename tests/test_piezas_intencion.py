@@ -95,9 +95,9 @@ def armar(tmp_path):
     return _armar
 
 
-def preguntar(motor, texto="cuanto metano hay") -> tuple[str, Rastro]:
+def preguntar(motor, texto="cuanto metano hay", usuario="ana") -> tuple[str, Rastro]:
     rastro = Rastro()
-    return motor.respond(texto, "ana", rastro=rastro)["answer"], rastro
+    return motor.respond(texto, usuario, rastro=rastro)["answer"], rastro
 
 
 # ── una sola clasificación por pregunta ────────────────────────────────────
@@ -159,6 +159,49 @@ def test_un_seguimiento_nunca_se_rechaza(armar, historial):
 def test_un_saludo_no_convierte_lo_que_sigue_en_seguimiento(armar):
     motor = armar(Clasificador(dice(0.0)), [Message("user", "Hola"), Message("assistant", BIENVENIDA)])
     assert preguntar(motor, "receta de ajiaco")[0] == FUERA
+
+
+RECHAZADA = [Message("user", "receta de sancocho"), Message("assistant", FUERA)]
+
+
+def test_una_pregunta_rechazada_no_abre_conversacion(armar):
+    clasificador = Clasificador(dice(0.0))
+    motor = armar(clasificador, RECHAZADA)
+    assert preguntar(motor, "quien gano el partido")[0] == FUERA
+    assert clasificador.llamadas == [("quien gano el partido", None)]
+
+
+def test_una_pregunta_rechazada_no_sirve_de_anterior(armar):
+    clasificador = Clasificador(dice(0.0))
+    motor = armar(clasificador, [*CON_PREGUNTA, *RECHAZADA])
+    assert preguntar(motor, "¿y en el 7?")[1].ruta == "por_defecto"
+    assert clasificador.llamadas == [("¿y en el 7?", CON_PREGUNTA[0].text)]
+
+
+@pytest.mark.parametrize("usuario", ["anonimo", "anonimo-42", ""])
+@pytest.mark.parametrize("pasos", [(FILTRO, INTENCION), (INTENCION, FILTRO), (FILTRO,)])
+def test_sin_conversacion_propia_el_historial_no_cuenta(armar, usuario, pasos):
+    clasificador = Clasificador(dice(0.0))
+    motor = armar(clasificador, CON_PREGUNTA, pasos=pasos)
+    assert preguntar(motor, "receta de ajiaco", usuario)[0] == FUERA
+    assert clasificador.llamadas == [("receta de ajiaco", None)]
+
+
+def test_sin_conversacion_propia_la_intencion_no_recibe_la_anterior(armar):
+    clasificador = Clasificador(dice(datos=0.9))
+    preguntar(armar(clasificador, CON_PREGUNTA, pasos=(INTENCION,)), "¿y en el 7?", "anonimo")
+    assert clasificador.llamadas == [("¿y en el 7?", None)]
+
+
+@pytest.mark.parametrize("usuario,sin_propia", [("anonimo-42", True), ("ana", False)])
+def test_los_agentes_de_una_mixta_saben_si_la_conversacion_es_propia(monkeypatch, usuario, sin_propia):
+    motor = AgentOrchestrator(Agente("general"), ToolRegistry([car._Herramientas({})]), car._Conversaciones([], None),
+                              definicion=cargar_arquitectura("agentes-union"),
+                              clasificador=Clasificador(dice(datos=0.9, documentos=0.9)))
+    vistos = []
+    monkeypatch.setattr(motor, "_investigar", lambda turno, *_: vistos.append(turno.sin_conversacion_propia))
+    motor.respond("cuanto metano hay y que dice el protocolo", usuario)
+    assert vistos == [sin_propia, sin_propia]
 
 
 # ── intención ──────────────────────────────────────────────────────────────
@@ -241,6 +284,38 @@ def test_es_un_dictado_evidente(texto):
 ])
 def test_no_es_un_dictado_evidente(texto):
     assert not es_dictado_evidente(texto)
+
+
+@pytest.mark.parametrize("texto", [
+    "reporte de metano de más de 5 umol/m2/s",
+    "reporte de sitios con metano por encima de 5 umol/m2/s",
+    "reporte de sitios con metano > 5 umol/m2/s",
+    "reporte de metano sobre 5 umol/m2/s",
+    "reporte de metano a partir de 5 umol",
+    "reporte de metano de menos de 5 umol/m2/s",
+    "reporte de sitios con metano por debajo de 5 umol/m2/s",
+    "reporte de sitios con metano < 5 umol/m2/s",
+    "reporte de sitios con metano ≥ 5 umol/m2/s",
+    "reporte de sitios con metano ≤ 5 umol/m2/s",
+    "reporte de metano que supera 5 umol",
+    "reporte de sitios donde el metano supera los 5 umol/m2/s",
+    "guarda metano 9 en el sitio 18 y sube la foto",
+    "guarda metano 9 en el sitio 18 y súbeme la foto",
+    "anota 3 umol de CO2 y manda el resumen",
+    "anota 3 umol de CO2 y mándamelo al correo",
+    "registra 3 umol de CO2 y adjunta la imagen",
+    "registra 3 umol de CO2 y envíala al equipo",
+])
+def test_un_filtro_o_un_segundo_pedido_no_es_un_dictado(texto):
+    assert not es_dictado_evidente(texto)
+
+
+@pytest.mark.parametrize("texto", [
+    "anota 4 umol de CO2 en la subparcela 3",
+    "registra 2 umol de metano en la subida del punto 4",
+])
+def test_una_palabra_parecida_a_un_pedido_no_descarta_el_dictado(texto):
+    assert es_dictado_evidente(texto)
 
 
 def test_ningun_dictado_evidente_es_otra_cosa_en_las_preguntas_de_ajuste():

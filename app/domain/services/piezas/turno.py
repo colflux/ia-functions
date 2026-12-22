@@ -28,6 +28,8 @@ class Turno:
     acepta_excel: bool = False  # dijo que sí a la oferta de Excel de la respuesta anterior
     ruta: str | None = None     # la que eligió un paso; None: por_defecto
     historial: list[Message] = field(default_factory=list)  # lo conversado antes, sin recortar
+    sin_conversacion_propia: bool = False  # anónimo: el historial no es de quien pregunta
+    texto_fuera: str | None = None         # la respuesta fija de la ruta «fuera», si la hay
     clasificacion: Clasificacion | None = None  # None: no se ha pedido; la comparten los pasos
     temas: tuple[str, ...] = ()                 # los que detectó clasificar_intencion
     disponibles: list[ToolSpec] = field(default_factory=list)  # las del agente que responde

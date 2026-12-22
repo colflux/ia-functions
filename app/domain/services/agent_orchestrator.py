@@ -21,13 +21,14 @@ from functools import partial
 from typing import Any
 
 from app.arquitecturas import PROMPT_GENERAL as SYSTEM_PROMPT
-from app.domain.arquitectura.catalogo import RUTA_POR_DEFECTO
+from app.domain.arquitectura.catalogo import RUTA_FUERA, RUTA_POR_DEFECTO
 from app.domain.arquitectura.definicion import Agente, Arquitectura, Ruta
 from app.domain.arquitectura.por_defecto import arquitectura_por_defecto
 from app.domain.models import Message, ModelReply, PendingConfirmation, ToolCall
 from app.domain.ports.clasificador_intencion import ClasificadorIntencion
 from app.domain.ports.conversation_repository import ConversationRepository
 from app.domain.ports.llm_provider import LLMProvider
+from app.domain.services.consumo import es_anonimo
 from app.domain.services.contexto import autorizacion_actual
 from app.domain.services.piezas import Servicios, construir
 from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
@@ -97,6 +98,8 @@ class AgentOrchestrator:
         self._respuestas = definicion.respuestas
         # Una entrada con «agente» es una entrada con una sola ruta.
         self._rutas = entrada.rutas or {RUTA_POR_DEFECTO: Ruta(RUTA_POR_DEFECTO, agente=entrada.agente)}
+        fuera = self._rutas.get(RUTA_FUERA)
+        self._texto_fuera = self._respuestas[fuera.respuesta] if fuera and fuera.respuesta else None
         agentes = entrada.agentes
         if system_prompt and len(agentes) != 1:
             raise ValueError(f"No se puede inyectar system_prompt en la arquitectura «{definicion.nombre}»: su entrada "
@@ -139,6 +142,7 @@ class AgentOrchestrator:
         acepta = acepta_excel(text, history)
         pregunta = text + (AVISO_EXCEL if acepta else "")
         turno = Turno(text, con_sesion=bool(autorizacion_actual.get()), acepta_excel=acepta, historial=history,
+                      sin_conversacion_propia=es_anonimo(external_user_id), texto_fuera=self._texto_fuera,
                       mensajes=[*_acotar_historial(history, HISTORY_MAX_CHARS), Message(role="user", text=pregunta)])
 
         for paso in self._pasos:
@@ -218,6 +222,8 @@ class AgentOrchestrator:
         self._registrar_ruta(ruta.nombre, ", ".join(reparto))
 
         turnos = {nombre: turno_de_agente(turno, terminos) for nombre in reparto}
+        for suyo in turnos.values():
+            suyo.sin_conversacion_propia = turno.sin_conversacion_propia
         textos = a_la_vez({nombre: partial(self._investigar, turnos[nombre], self._agentes[nombre], temas)
                            for nombre, temas in reparto.items()}, varios.segundos_por_agente)
         fallaron = [nombre for nombre, texto in textos.items() if texto is None]

@@ -4,6 +4,8 @@ Los dos usan la misma clasificación, que se pide una sola vez por pregunta y vi
 de pedirla se miran dos reglas en código que no gastan: el pedido (o la aceptación) del Excel y el
 dictado evidente de una medición.
 
+Quien no tiene conversación propia se clasifica solo por su pregunta: el historial no es suyo.
+
 Ante la duda nadie elige ruta y la pregunta sigue por «por_defecto», el agente general: rechazar una
 pregunta válida, o dejarla en un agente sin la herramienta correcta, es peor que atenderla como hoy.
 """
@@ -22,19 +24,30 @@ logger = logging.getLogger("uvicorn.error")
 REGLA_EXCEL, REGLA_DICTADO = "excel", "dictado"
 
 
-def conversacion_previa(historial: list[Message]) -> tuple[bool, str | None]:
-    """(si ya se venía conversando, la última pregunta que da contexto). Un saludo no abre
-    conversación; «confirmo» y el «sí» al Excel la siguen, pero no dicen de qué se hablaba."""
+def conversacion_previa(historial: list[Message], texto_fuera: str | None = None) -> tuple[bool, str | None]:
+    """(si ya se venía conversando, la última pregunta que da contexto). Ni un saludo ni una pregunta
+    que recibió `texto_fuera` (el de la ruta «fuera») abren conversación o dan contexto; «confirmo» y
+    el «sí» al Excel la siguen, pero no dicen de qué se hablaba."""
     sigue, anterior = False, None
     for i, mensaje in enumerate(historial):
         texto = (mensaje.text or "").strip()
         if mensaje.role != "user" or not texto:
+            continue
+        respuesta = historial[i + 1] if i + 1 < len(historial) else None
+        if texto_fuera and respuesta and respuesta.role == "assistant" and respuesta.text == texto_fuera:
             continue
         if texto.lower() == "confirmo" or acepta_excel(texto, historial[:i]):
             sigue = True
         elif respuesta_fija(texto) != BIENVENIDA:
             sigue, anterior = True, texto
     return sigue, anterior
+
+
+def _previa(turno: Turno) -> tuple[bool, str | None]:
+    """La conversación previa de quien pregunta."""
+    if turno.sin_conversacion_propia:
+        return False, None
+    return conversacion_previa(turno.historial, turno.texto_fuera)
 
 
 def _regla(turno: Turno) -> str | None:
@@ -54,7 +67,7 @@ class _PasoQueClasifica(PasoEntrada):
 
     def _clasificar(self, turno: Turno) -> Clasificacion:
         if turno.clasificacion is None:
-            _, anterior = conversacion_previa(turno.historial)
+            _, anterior = _previa(turno)
             try:
                 turno.clasificacion = self._clasificador.clasificar(turno.texto, anterior)
             except Exception as exc:  # el puerto promete no lanzar; el chat no depende de esa promesa
@@ -73,7 +86,7 @@ class FiltroTema(_PasoQueClasifica):
         clasificacion = self._clasificar(turno)
         if not clasificacion.disponible or clasificacion.es_del_tema >= self._umbral:
             return None
-        sigue, _ = conversacion_previa(turno.historial)
+        sigue, _ = _previa(turno)
         return None if sigue else ElegirRuta(RUTA_FUERA, final=True)
 
 
