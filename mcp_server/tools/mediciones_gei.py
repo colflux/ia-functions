@@ -6,6 +6,7 @@ import re
 from mcp_server import backend_client
 from mcp_server.geografia import id_de_nivel, nivel_de
 from mcp_server.backend_client import GASES
+from mcp_server.texto import en_cifras
 
 RADIO_M = 10            # «en el punto»: sitios a esta distancia o menos de la coordenada
 RADIO_CERCANOS_M = 50   # se nombran aparte, sin sumar sus mediciones
@@ -76,6 +77,7 @@ def consultar_mediciones(gas: str = "CO2", sitio: str | int = "", vereda: str = 
     cada unidad: úsala para «dónde hay más» o «qué sitio emite más». Con
     exportar=true entrega además todas las filas para el Excel."""
     sitio = str(sitio).strip() if sitio is not None else ""  # el modelo a veces lo manda como número
+    sitio = en_cifras(sitio)
     if sitio and not (vereda or municipio or departamento) and not re.search(r"\d", sitio):
         # «Guatavita» como sitio: es un municipio y hay 76 sitios ahí; se consulta
         # como municipio en vez de responder que coinciden demasiados.

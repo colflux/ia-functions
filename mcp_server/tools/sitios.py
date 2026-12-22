@@ -6,7 +6,7 @@ import logging
 
 from mcp_server import backend_client
 from mcp_server.backend_client import GASES
-from mcp_server.texto import normalizar
+from mcp_server.texto import en_cifras, normalizar
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +90,7 @@ def listar_sitios(departamento: str = "", municipio: str = "", vereda: str = "",
         if not cercanos:
             return {"sin_resultados": True, "mensaje": "Ningún sitio tiene coordenadas."}
         return {"nivel": "sitio", "busqueda": "por coordenada", "sitios": cercanos, "nota": "Varios registros pueden compartir ubicación: son series de medición distintas del mismo lugar, no duplicados."}
+    filtro = en_cifras(filtro)
     if filtro and str(filtro).strip().isdigit():
         uno = [s for s in backend_client.get_sitios() if s["id"] == int(str(filtro).strip())]
         if uno:

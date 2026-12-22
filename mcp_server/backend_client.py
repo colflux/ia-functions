@@ -13,7 +13,7 @@ from http.cookiejar import CookieJar, DefaultCookiePolicy
 import httpx
 
 from mcp_server.config import BACKEND_API_BASE_URL, MCP_CACHE_SEGUNDOS
-from mcp_server.texto import normalizar
+from mcp_server.texto import en_cifras, normalizar
 
 GASES = {"CO2", "CH4", "N2O"}
 
@@ -160,6 +160,7 @@ def resolve_sitio(nombre: str) -> tuple[dict | None, dict | None]:
     """Busca un sitio por nombre parcial. Devuelve (sitio, error)."""
     if not nombre:
         return None, None
+    nombre = en_cifras(nombre)
     m = re.search(r"(?<![0-9.])([0-9]+)(?![0-9.])", str(nombre))
     if m:
         por_id = [s for s in get_sitios() if s["id"] == int(m.group(1))]
