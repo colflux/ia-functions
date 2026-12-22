@@ -391,8 +391,9 @@ Las vueltas de un agente de chat van de 1 a 20 (`max_vueltas`); `actual-mejorada
 ### Registro y Excel
 
 - **Registrar una medición** exige sesión de nivel reportador siempre. Sin ella, el dictado recibe el aviso
-  y no se guarda nada. Sin una propuesta en este mensaje, «confirmo» no guarda la anterior: se pide
-  «regístralo».
+  y no se guarda nada. Sin una propuesta en este mensaje, el chat quita la petición de «confirmo» y pide
+  «regístralo». Si la persona escribe «confirmo» de todos modos, se guarda la última propuesta pendiente:
+  el código no lo impide hoy. Esa protección queda como cambio de código pendiente.
 - **Unidad completa**: se mira lo que escribió la persona, no lo que completó el modelo. Sin área y tiempo,
   se le pregunta si es µmol/m²/s, nmol/m²/s o g/m²/h, y no se supone.
 - **Seguimiento**: lo dicho sobre la medición sale del historial completo, no del recorte que ve el modelo.
