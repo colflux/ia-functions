@@ -48,7 +48,7 @@ DICTADO = "hoy medí 3,2 umol/m2/s de CO2 en el sitio 105"
 NADA_PENDIENTE = "No hay ninguna propuesta pendiente de confirmar."
 NO_ES_DE_AQUI = "receta de ajiaco"
 RECHAZO = ("No puedo ayudarte con eso: solo respondo sobre COLFLUX, sus páramos, humedales y sabanas, lo que se ha "
-           "medido allí y las expresiones de campo.")
+           "medido allí y las expresiones de campo. ¿Te ayudo con algo de eso?")
 
 
 # ── dobles ────────────────────────────────────────────────────────────────

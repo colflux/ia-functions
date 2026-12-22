@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 
 import pytest
 import test_orquestador_caracterizacion as car
-from test_agentes_por_intencion import DICTADO, NO_ES_DE_AQUI, SESION, SUYAS, abrir, jev  # noqa: F401  (fixture)
+from test_agentes_por_intencion import DICTADO, NO_ES_DE_AQUI, NUEVAS, RECHAZO, SESION, SUYAS, abrir, jev  # noqa: F401  (fixture)
 from test_orquestador_caracterizacion import dice, pide
 from test_piezas_intencion import Clasificador
 from test_piezas_intencion import dice as clasifica
@@ -23,8 +23,11 @@ from app.adapters.clasificacion.jev import ClasificadorJev
 from app.bootstrap import container as c
 from app.config import settings
 from app.domain.arquitectura.catalogo import HERRAMIENTAS
+from app.domain.models import Message
 from app.domain.ports.clasificador_intencion import TEMAS, Clasificacion
 from app.domain.services.agent_orchestrator import AgentOrchestrator
+from app.domain.services.piezas.respuestas_fijas_cortas import BIENVENIDA_CORTA, RespuestasFijasCortas
+from app.domain.services.piezas.turno import Turno
 from app.domain.services.tool_registry import ToolRegistry
 
 FIJAS = {"listar_sitios", "buscar_documentos", "buscar_diccionario"}
@@ -176,3 +179,58 @@ def test_apagado_el_general_recibe_todas_las_frases_de_general_txt_en_todas_las_
         assert recibido == COMPLETO and not [f for f in todas if f not in recibido]
     # Las herramientas se siguen eligiendo por tema (el doble no registra todas).
     assert set(modelo.recibido[0]["ofrecidas"]) == (FIJAS | PAQUETES[tema]) & set(car.CATALOGO)
+
+
+# ── el «sí» después del rechazo ───────────────────────────────────────────
+
+@pytest.mark.parametrize("nombre", NUEVAS)
+@pytest.mark.parametrize("afirma", ["sí", "dale", "claro", "bueno", "sí, por favor", "Sí."])
+def test_un_si_tras_el_rechazo_recibe_la_bienvenida_corta_sin_gastar(abrir, nombre, afirma):  # noqa: F811
+    chat = abrir(nombre)
+    chat.clasificacion = jev(es_del_tema=0.02)
+    assert chat.preguntar(NO_ES_DE_AQUI)["answer"] == RECHAZO
+    chat.clasificadas.clear()
+    r = chat.preguntar(afirma)
+    assert r["answer"] == BIENVENIDA_CORTA and r["herramientas"] == []
+    assert not chat.clasificadas and not chat.envios and not chat.herramientas.llamadas
+
+
+def test_un_si_con_una_pregunta_al_lado_se_atiende_como_cualquier_pregunta(abrir):  # noqa: F811
+    chat = abrir("un-agente")
+    chat.clasificacion = jev(es_del_tema=0.02)
+    chat.preguntar(NO_ES_DE_AQUI)
+    chat.clasificacion = jev("datos")
+    chat.guion(general=[dice("Hay 2.")])
+    r = chat.preguntar("sí, ¿cuánto metano hay en Sumapaz?")
+    assert r["answer"] == "Hay 2." and chat.clasificadas[-1] == ("sí, ¿cuánto metano hay en Sumapaz?", None)
+
+
+def test_un_si_sin_rechazo_antes_se_trata_como_antes(abrir):  # noqa: F811
+    chat = abrir("un-agente")
+    chat.clasificacion = jev(es_del_tema=0.02)
+    assert chat.preguntar("sí")["answer"] == RECHAZO
+    assert len(chat.clasificadas) == 1
+
+
+def test_un_si_despues_de_otra_respuesta_no_es_una_respuesta_al_rechazo():
+    fuera = RespuestasFijasCortas()
+    historial = [Message("user", NO_ES_DE_AQUI), Message("assistant", RECHAZO),
+                 Message("user", "¿y en el 7?"), Message("assistant", "Hay 3.")]
+    turno = Turno("sí", historial=historial, texto_fuera=RECHAZO)
+    assert fuera.decidir(turno) is None
+
+
+def test_quien_no_tiene_conversacion_propia_no_cuenta_el_rechazo_previo():
+    turno = Turno("sí", historial=[Message("user", NO_ES_DE_AQUI), Message("assistant", RECHAZO)],
+                  texto_fuera=RECHAZO, sin_conversacion_propia=True)
+    assert RespuestasFijasCortas().decidir(turno) is None
+
+
+def test_el_si_al_excel_tiene_prioridad_sobre_la_bienvenida():
+    turno = Turno("sí", acepta_excel=True, historial=[Message("assistant", RECHAZO)], texto_fuera=RECHAZO)
+    assert RespuestasFijasCortas().decidir(turno) is None
+
+
+def test_sin_ruta_fuera_nada_cambia():
+    turno = Turno("sí", historial=[Message("assistant", RECHAZO)], texto_fuera=None)
+    assert RespuestasFijasCortas().decidir(turno) is None

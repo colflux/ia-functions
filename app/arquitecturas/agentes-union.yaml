@@ -15,7 +15,7 @@ clasificador: { proveedor: jev, modelo: jev-1.13.0 }
 respuestas:
   fuera_de_tema: >-
     No puedo ayudarte con eso: solo respondo sobre COLFLUX, sus páramos, humedales y sabanas, lo que
-    se ha medido allí y las expresiones de campo.
+    se ha medido allí y las expresiones de campo. ¿Te ayudo con algo de eso?
 
 entradas:
   texto:                       # chat web y chat de Telegram

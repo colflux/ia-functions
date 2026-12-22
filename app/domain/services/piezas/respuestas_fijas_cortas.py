@@ -1,7 +1,13 @@
 """Las mismas respuestas fijas, con textos cortos: máximo 150 palabras cada uno.
 
 Cuándo se contesta cada una lo decide `respuesta_fija`, igual que en `respuestas_fijas`; aquí solo cambia
-lo que lee la persona. GET /bienvenida, lo que muestra el chat al abrirse, sigue siendo el texto largo."""
+lo que lee la persona. GET /bienvenida, lo que muestra el chat al abrirse, sigue siendo el texto largo.
+
+El rechazo de «fuera de tema» termina con una pregunta: si la persona contesta solo «sí», la respuesta
+es la bienvenida corta, sin clasificar ni llamar al modelo. Con algo más en el mensaje, sigue su camino."""
+import re
+import unicodedata
+
 from app.domain.services.bienvenida import BIENVENIDA, COMO_SUBIR
 from app.domain.services.piezas.respuestas_fijas import RespuestasFijas
 from app.domain.services.piezas.turno import Responder, Turno
@@ -33,8 +39,28 @@ COMO_SUBIR_CORTA = (
 # La de cómo descargar ya es corta y va igual.
 _CORTAS = {BIENVENIDA: BIENVENIDA_CORTA, COMO_SUBIR: COMO_SUBIR_CORTA}
 
+AFIRMACIONES = {"si", "dale", "claro", "bueno", "si por favor"}
+
+
+def _es_afirmacion(texto: str) -> bool:
+    """Solo una afirmación corta, sin nada más: «sí, ¿cuánto metano hay?» no lo es."""
+    plano = unicodedata.normalize("NFKD", texto.lower()).encode("ascii", "ignore").decode()
+    return " ".join(re.findall(r"[a-z]+", plano)) in AFIRMACIONES
+
+
+def _tras_rechazo(turno: Turno) -> bool:
+    """La última respuesta del chat fue el rechazo de la ruta «fuera». Quien no tiene conversación
+    propia no cuenta: su historial no es suyo."""
+    if not turno.texto_fuera or turno.sin_conversacion_propia or not turno.historial:
+        return False
+    ultimo = turno.historial[-1]
+    return ultimo.role == "assistant" and ultimo.text == turno.texto_fuera
+
 
 class RespuestasFijasCortas(RespuestasFijas):
     def decidir(self, turno: Turno) -> Responder | None:
+        # El «sí» al Excel tiene prioridad: se decide después, en el paso que lo atiende.
+        if not turno.acepta_excel and _tras_rechazo(turno) and _es_afirmacion(turno.texto):
+            return Responder(BIENVENIDA_CORTA)
         fija = super().decidir(turno)
         return Responder(_CORTAS.get(fija.texto, fija.texto)) if fija else None
