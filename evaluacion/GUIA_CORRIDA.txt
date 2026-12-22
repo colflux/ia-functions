@@ -438,19 +438,29 @@ a. Comprobar la selección (no gasta, no necesita llaves): qué herramientas y q
    GASTA, con aval (evaluacion/README.md, «Medir el clasificador»).
 b. Revisar el banco contra la copia (no gasta). Si sale error, PARA: corrige el banco antes de medir.
      .venv/bin/python -m evaluacion.revisar_banco --copia evaluacion/datos/copia_api.json
-c. GASTA (Cerebras y TypeSafe; aval escrito). Correr UNA repetición (paso 10, con --arquitectura):
+c. OBLIGATORIO, aunque los pasos 1 a 9 ya estén hechos (no gasta): actualizar el servidor de datos y
+   la wiki. Los dos cambiaron en este plan y la corrida no avisa si usa los de antes: un mcp-backend que
+   ya estaba arriba sigue con el código viejo, y la base guarda los fragmentos viejos de la wiki.
+     docker compose --env-file .env -f evaluacion/compose.eval.yml build api mcp-backend
+     docker compose --env-file .env -f evaluacion/compose.eval.yml up -d --force-recreate api mcp-backend
+     docker compose --env-file .env -f evaluacion/compose.eval.yml exec api \
+       python -m app.scripts.sincronizar_wiki
+   La primera sincronización tras este plan debe listar páginas en «Actualizadas» (0 solo es normal si
+   ya se había sincronizado con este código) y no traer «Errores». Si trae errores, o falla cualquiera de
+   los tres comandos, PARA y corrígelo antes de correr.
+d. GASTA (Cerebras y TypeSafe; aval escrito). Correr UNA repetición (paso 10, con --arquitectura):
      docker compose --env-file .env -f evaluacion/compose.eval.yml run --rm --no-deps \
        -e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= api python -m evaluacion.ejecutar \
        --banco evaluacion/banco/ --copia-api evaluacion/datos/copia_api.json --sesion simulada \
        --pausa 3 --arquitectura un-agente --corrida un-agente-<AAAA-MM>-r1
    Las reglas del paso 10 valen igual (códigos de salida, SATURADO, fallas técnicas y --reanudar;
    repetir saturadas también gasta y pide su aval).
-d. Verificar la copia (paso 11; no gasta).
-e. GASTA (TypeSafe; aval escrito). Juzgar la repetición (paso 12; la prueba con --max 5 también gasta):
+e. Verificar la copia (paso 11; no gasta).
+f. GASTA (TypeSafe; aval escrito). Juzgar la repetición (paso 12; la prueba con --max 5 también gasta):
      .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/un-agente-<AAAA-MM>-r1
-f. GASTA (cuota de la suscripción; aval escrito). Segunda opinión (paso 13):
+g. GASTA (cuota de la suscripción; aval escrito). Segunda opinión (paso 13):
      .venv/bin/python -m evaluacion.segunda_opinion --corrida evaluacion/resultados/un-agente-<AAAA-MM>-r1
-g. Armar los dos informes (paso 14; no gasta). Cada uno compara con una sola medición anterior:
+h. Armar los dos informes (paso 14; no gasta). Cada uno compara con una sola medición anterior:
      .venv/bin/python -m evaluacion.informe --corridas evaluacion/resultados/un-agente-<AAAA-MM>-r1 \
        --salida evaluacion/resultados/informe-un-agente-vs-modular-<AAAA-MM> \
        --comparar-con evaluacion/resultados/informe-modular-<AAAA-MM del chat de hoy>/informe.json
@@ -464,7 +474,7 @@ g. Armar los dos informes (paso 14; no gasta). Cada uno compara con una sola med
 Separar el prompt por pregunta (solo si el resultado baja y hace falta saber por qué)
   En app/arquitecturas/un-agente.yaml, en el agente «general», cambia `prompt_por_pregunta.activo` a
   false: el prompt va completo en todas las vueltas y las herramientas se siguen eligiendo por tema.
-  El compose de la evaluación monta app/, así que no hay que reconstruir. Repite c a g con otro id
+  El compose de la evaluación monta app/, así que no hay que reconstruir. Repite d a h con otro id
   (--corrida un-agente-sin-prompt-<AAAA-MM>-r1) y otras carpetas de informe: es otra medición, GASTA y
   pide otro aval escrito. Después vuelve a dejar `activo: true`; dejarlo apagado es una decisión del
   equipo, que se anota en adl.md.
