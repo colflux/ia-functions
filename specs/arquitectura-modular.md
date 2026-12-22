@@ -503,6 +503,10 @@ vez, en hilos que solo ejecutan la herramienta: el turno y los ajustes se tocan 
 pregunta. Sin la línea, una por una. El servicio tiene 24 hilos de apoyo para todas las preguntas
 (`MAX_CONSULTAS_DE_APOYO`); si no queda ninguno libre, la pregunta hace sus consultas una por una.
 
+El servidor de datos (`mcp_server`) también las atiende a la vez: cada herramienta corre en un hilo aparte, así que
+una que espera al backend no frena a las demás, tampoco a las de otras personas. Atiende hasta 16 a la vez entre
+todas (`MAX_HERRAMIENTAS_A_LA_VEZ`, en `mcp_server/__main__.py`); las que no caben esperan su turno.
+
 ### Agente `carga`
 
 Atiende la ruta `carga`: `modelo: env_texto`, prompt `base`, `carga` y `lenguaje_sencillo`; herramientas
@@ -1010,4 +1014,4 @@ Las arquitecturas por intención tienen sus pruebas propias, con dobles del clas
 modelos: `test_clasificador_jev.py` (el adaptador de JEV, con su plazo, su pausa y sus fallas),
 `test_piezas_intencion.py` (`filtro_tema` y `clasificar_intencion`), `test_varios_agentes.py` (reparto,
 unión y aviso), `test_documentos_previos.py`, `test_agentes_por_intencion.py` (las cuatro por `/chat`) y
-`test_medir_intencion.py` (la medición de los umbrales, sin llamar a JEV). Las de «Un solo agente»: `test_un_agente.py`, `test_prompt_por_pregunta.py`, `test_seleccion_por_tema.py`, `test_consultas_a_la_vez.py`, `test_lugar_consultado.py` y `test_documentos_relevantes.py`; y `test_medir_seleccion.py` para la cuenta sin gasto.
+`test_medir_intencion.py` (la medición de los umbrales, sin llamar a JEV). Las de «Un solo agente»: `test_un_agente.py`, `test_prompt_por_pregunta.py`, `test_seleccion_por_tema.py`, `test_consultas_a_la_vez.py`, `test_mcp_a_la_vez.py`, `test_lugar_consultado.py` y `test_documentos_relevantes.py`; y `test_medir_seleccion.py` para la cuenta sin gasto.
