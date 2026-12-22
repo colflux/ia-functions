@@ -7,19 +7,25 @@ descargan y leen aparte. Cada página y cada PDF queda
 en el índice con su URL como fuente, en la colección de documentos, así que
 buscar_documentos los encuentra junto a los archivos subidos.
 
+Solo se indexan las secciones de la lista permitida; la wiki también publica
+documentación interna. "/" es la portada (solo esa página) y "faq/" es todo lo
+que hay bajo faq/. Un PDF entra únicamente si lo enlaza una página permitida,
+esté donde esté.
+
 Cada fragmento empieza con el título de su página. Los de requisitos/ y
 roadmap/ llevan además la marca de planeado, para que no se presenten como
 funciones que ya existen.
 
 Se sincroniza como mucho una vez cada `intervalo` segundos, en segundo plano:
 solo se recalculan las páginas cuyo texto cambió, y las que desaparecieron de
-la wiki se retiran del índice. Si la wiki no responde, no se borra nada.
+la wiki o dejaron de estar permitidas se retiran del índice. Si la wiki no
+responde, o la lista no coincide con ninguna página, no se borra nada.
 """
 import json
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
@@ -35,6 +41,8 @@ INTERVALO = 24 * 3600
 SECCIONES_PLANEADAS = ("requisitos/", "roadmap/")
 MARCA_PLANEADO = ("PLANEADO (requisitos o roadmap): es lo que se quiere construir; "
                   "no des por hecho que ya existe en la plataforma.")
+PORTADA = "/"  # su ruta es vacía: como prefijo permitiría toda la wiki
+INICIO_PDF = "Wiki de COLFLUX — PDF enlazado desde «"
 BLOQUES = {"p", "li", "tr", "br", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "div"}
 
 
@@ -95,8 +103,21 @@ def _es_planeada(url: str, url_base: str) -> bool:
     return url.startswith(tuple(url_base + s for s in SECCIONES_PLANEADAS))
 
 
-def _encabezado(titulo: str, url: str, planeado: bool) -> str:
-    lineas = [f"Wiki de COLFLUX — {titulo}", url]
+def _normalizar_seccion(seccion: str) -> str:
+    """«faq», «/faq/» y «faq/» son «faq/»; «/» es la portada; vacío, nada."""
+    seccion = seccion.strip()
+    if not seccion:
+        return ""
+    ruta = seccion.strip("/")
+    return ruta + "/" if ruta else PORTADA
+
+
+def _en_seccion(ruta: str, seccion: str) -> bool:
+    return ruta == "" if seccion == PORTADA else ruta.startswith(seccion)
+
+
+def _encabezado(titulo: str, url: str, planeado: bool, inicio: str = "Wiki de COLFLUX — ") -> str:
+    lineas = [inicio + titulo, url]
     if planeado:
         lineas.append(MARCA_PLANEADO)
     return "\n".join(lineas)
@@ -127,11 +148,13 @@ def paginas_del_indice(indice: dict, url_base: str) -> tuple[dict[str, str], dic
 
 class SincronizadorWiki:
     def __init__(self, rag: RagService, store: VectorStore, url_base: str,
-                 descargar: Callable[[str], bytes], intervalo: int = INTERVALO) -> None:
+                 descargar: Callable[[str], bytes], secciones: Iterable[str],
+                 intervalo: int = INTERVALO) -> None:
         self._rag = rag
         self._store = store
         self._url_base = url_base.rstrip("/") + "/"
         self._descargar = descargar
+        self._secciones = [s for s in map(_normalizar_seccion, secciones) if s]
         self._intervalo = intervalo
         self._proxima = 0.0
         self._candado = threading.Lock()
@@ -150,12 +173,47 @@ class SincronizadorWiki:
         except Exception:
             logger.exception("WIKI no se pudo sincronizar")
 
+    def _permitidas(self, paginas: dict[str, Documento], resumen: Resumen) -> dict[str, Documento]:
+        """Las páginas de la lista. Si no queda ninguna, la lista está mal y se
+        falla antes de tocar el índice."""
+        rutas = {url: url.removeprefix(self._url_base) for url in paginas}
+        permitidas = {url: doc for url, doc in paginas.items()
+                      if any(_en_seccion(rutas[url], s) for s in self._secciones)}
+        if not permitidas:
+            raise ValueError(
+                f"WIKI_SECCIONES no coincide con ninguna página de la wiki ({self._secciones or 'lista vacía'}): "
+                f"no se cambió el índice. Separa las secciones con comas; «{PORTADA}» es la portada.")
+        for seccion in self._secciones:
+            if not any(_en_seccion(r, seccion) for r in rutas.values()):
+                aviso = f"WIKI_SECCIONES: «{seccion}» no coincide con ninguna página"
+                logger.warning("WIKI %s", aviso)
+                resumen.errores.append(aviso)
+        return permitidas
+
+    def _cargadas(self) -> list[str]:
+        """Las fuentes que puso la wiki: sus direcciones y los PDF de otros
+        sitios que enlazaban sus páginas, reconocidos por el encabezado."""
+        propias = self._store.fuentes(self._url_base)
+        ajenas = [f for f in self._store.fuentes("http")
+                  if not f.startswith(self._url_base) and self._es_pdf_de_la_wiki(f)]
+        return propias + ajenas
+
+    def _es_pdf_de_la_wiki(self, fuente: str) -> bool:
+        if not urlparse(fuente).path.lower().endswith(".pdf"):
+            return False
+        fragmentos = self._store.fragmentos(fuente)
+        if not fragmentos:
+            return False
+        linea = fragmentos[0].split("\n", 1)[0]
+        return linea.startswith(INICIO_PDF) and f"({self._url_base}" in linea
+
     def sincronizar(self) -> Resumen:
         resumen = Resumen()
         indice = json.loads(self._descargar(self._url_base + INDICE))
         titulos, paginas = paginas_del_indice(indice, self._url_base)
         if not paginas:
             raise ValueError("el índice de la wiki no trae páginas")
+        paginas = self._permitidas(paginas, resumen)
         documentos = dict(paginas)
         pdfs: dict[str, list[str]] = {}  # url del PDF → páginas que lo enlazan
         paginas_leidas = True
@@ -178,8 +236,9 @@ class SincronizadorWiki:
                 # Si también lo enlaza una página que no es de planes, no se marca.
                 planeado = _es_planeada(url_pdf, self._url_base) or all(
                     _es_planeada(p, self._url_base) for p in enlazan)
-                titulo = f"PDF enlazado desde «{titulos[enlazan[0]]}» ({enlazan[0]})"
-                documentos[url_pdf] = Documento(_encabezado(titulo, url_pdf, planeado), texto)
+                titulo = f"{titulos[enlazan[0]]}» ({enlazan[0]})"
+                documentos[url_pdf] = Documento(
+                    _encabezado(titulo, url_pdf, planeado, inicio=INICIO_PDF), texto)
                 resumen.pdfs += 1
         resumen.paginas = len(paginas)
 
@@ -191,7 +250,7 @@ class SincronizadorWiki:
         # página no se pudo leer no se sabe qué PDF enlaza, así que no se
         # retira ninguno.
         vigentes = set(documentos) | set(pdfs)
-        for fuente in self._store.fuentes(self._url_base):
+        for fuente in self._cargadas():
             es_pdf = urlparse(fuente).path.lower().endswith(".pdf")
             if fuente not in vigentes and (paginas_leidas or not es_pdf):
                 self._store.borrar_fuente(fuente)

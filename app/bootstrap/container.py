@@ -429,7 +429,7 @@ def get_wiki() -> SincronizadorWiki | None:
     if not settings.wiki_url:
         return None
     return SincronizadorWiki(get_rag_service(), PgVectorStore(), settings.wiki_url, descargar,
-                             settings.wiki_intervalo_horas * 3600)
+                             settings.wiki_secciones.split(","), settings.wiki_intervalo_horas * 3600)
 
 
 @lru_cache

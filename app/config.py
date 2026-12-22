@@ -77,6 +77,9 @@ class Settings(BaseSettings):
     # Wiki del proyecto que el asistente usa como fuente. Vacío = no se usa.
     wiki_url: str = "https://colflux.github.io/context/"
     wiki_intervalo_horas: int = 24
+    # Lo único que se indexa de la wiki, separado por comas. "/" es la portada
+    # (solo esa página). Lo demás ya cargado se retira al sincronizar.
+    wiki_secciones: str = "/,conocimiento/,social/,faq/,guias/,institucional/,roles/"
 
     # Grupos de observación de Telegram: token compartido con el servicio
     # telegram para las rutas internas /grupos. Vacío = desactivado.

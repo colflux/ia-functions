@@ -5,11 +5,14 @@ import json
 
 import pytest
 
+from app.config import Settings
 from app.domain.services import wiki
 from app.domain.services.chunking import chunk_text
 from app.domain.services.rag_service import RagService
 
 BASE = "https://wiki.ejemplo/context/"
+# Para las pruebas que no son del filtro: todo el sitio de ejemplo está permitido.
+TODAS = ["conocimiento/", "requisitos/", "roadmap/", "faq/"]
 PDF = BASE + "docs/plan.pdf"
 LARGO = "".join(f"<p>Párrafo {i}: {'el páramo guarda carbono en su suelo. ' * 8}</p>" for i in range(12))
 
@@ -78,7 +81,7 @@ def entorno(monkeypatch):
     texto_pdf = LARGO.replace("<p>", "").replace("</p>", "\n\n")
     monkeypatch.setattr(wiki, "extraer_texto", lambda nombre, datos: texto_pdf)
     sitio, almacen, embeddings = Sitio(), Almacen(), Embeddings()
-    sincronizador = wiki.SincronizadorWiki(RagService(embeddings, almacen), almacen, BASE, sitio.descargar)
+    sincronizador = wiki.SincronizadorWiki(RagService(embeddings, almacen), almacen, BASE, sitio.descargar, TODAS)
     return sitio, almacen, embeddings, sincronizador
 
 
@@ -168,3 +171,93 @@ def test_archivos_subidos_se_fragmentan_igual():
         f"{'b' * 150}\n\n{parrafos[2]}\n\nfin",
     ]
     assert chunk_text("corto") == []
+
+
+PERMITIDAS = ["", "conocimiento/carbono/", "social/a/", "faq/roadmap/", "guias/a/", "institucional/a/",
+              "roles/a/"]
+INTERNAS = ["requisitos/f01/", "arquitectura/a/", "conceptos/a/", "roadmap/", "marca/a/", "personal/a/",
+            "gestion/", "faq-interno/a/"]
+
+
+def sincronizador_de(sitio, almacen, secciones):
+    return wiki.SincronizadorWiki(RagService(Embeddings(), almacen), almacen, BASE, sitio.descargar, secciones)
+
+
+def por_defecto():
+    return Settings.model_fields["wiki_secciones"].default.split(",")
+
+
+@pytest.fixture
+def completo(entorno):
+    """El sitio con páginas permitidas e internas."""
+    sitio, almacen, _, _ = entorno
+    sitio.paginas = {ruta: (ruta or "Portada", f"<p>Texto de {ruta}.</p>") for ruta in PERMITIDAS + INTERNAS}
+    return sitio, almacen
+
+
+def test_por_defecto_solo_la_portada_y_las_seis_secciones(completo):
+    sitio, almacen = completo
+    sincronizador_de(sitio, almacen, por_defecto()).sincronizar()
+    assert set(almacen.datos) == {BASE + r for r in PERMITIDAS}
+
+
+def test_la_portada_no_deja_entrar_otras_paginas(completo):
+    sitio, almacen = completo
+    sincronizador_de(sitio, almacen, ["/"]).sincronizar()
+    assert list(almacen.datos) == [BASE]
+
+
+@pytest.mark.parametrize("escrita", ["faq", "/faq/", " faq/ "])
+def test_formas_de_escribir_una_seccion(completo, escrita):
+    sitio, almacen = completo
+    sincronizador_de(sitio, almacen, [escrita, ""]).sincronizar()
+    assert list(almacen.datos) == [BASE + "faq/roadmap/"]
+
+
+def test_pdf_solo_si_lo_enlaza_una_pagina_permitida(completo):
+    sitio, almacen = completo
+    portada, interno, comun = (BASE + f"assets/pdf/{n}.pdf" for n in ("portada", "interno", "comun"))
+    sitio.enlaces = {
+        "": '<a href="assets/pdf/portada.pdf">p</a>',
+        "requisitos/f01/": f'<a href="{interno}">i</a><a href="{comun}">c</a>',
+        "faq/roadmap/": f'<a href="{comun}">c</a>',
+    }
+    sincronizador_de(sitio, almacen, por_defecto()).sincronizar()
+    assert portada in almacen.datos and comun in almacen.datos
+    assert interno not in almacen.datos
+    assert all(wiki.MARCA_PLANEADO not in f for f in almacen.datos[comun])
+
+
+def test_retira_lo_que_no_esta_permitido(completo):
+    sitio, almacen = completo
+    propio, ajeno = BASE + "assets/interno.pdf", "https://otro.ejemplo/interno.pdf"
+    compartido = "https://otro.ejemplo/publico.pdf"
+    sitio.enlaces = {
+        "arquitectura/a/": f'<a href="{propio}">a</a><a href="{ajeno}">b</a>',
+        "faq/roadmap/": f'<a href="{compartido}">c</a>',
+    }
+    sincronizador_de(sitio, almacen, PERMITIDAS + INTERNAS).sincronizar()
+    otros = {"documentos/nota.pdf": ["Una nota."], "https://otro.ejemplo/subido.pdf": ["No es de la wiki."]}
+    almacen.datos.update(otros)
+    assert {propio, ajeno, compartido} <= set(almacen.datos)
+
+    r = sincronizador_de(sitio, almacen, por_defecto()).sincronizar()
+
+    assert set(almacen.datos) == {BASE + p for p in PERMITIDAS} | {compartido} | set(otros)
+    assert set(r.retiradas) == {BASE + p for p in INTERNAS} | {propio, ajeno}
+
+
+@pytest.mark.parametrize("secciones", [[], [""], ["no-existe/"], [BASE + "faq/"], ["conocimiento faq"]])
+def test_lista_vacia_o_mal_escrita_no_borra(completo, secciones):
+    sitio, almacen = completo
+    sincronizador_de(sitio, almacen, por_defecto()).sincronizar()
+    antes = dict(almacen.datos)
+    with pytest.raises(ValueError, match="WIKI_SECCIONES"):
+        sincronizador_de(sitio, almacen, secciones).sincronizar()
+    assert almacen.datos == antes
+
+
+def test_avisa_de_la_entrada_que_no_coincide(completo):
+    sitio, almacen = completo
+    r = sincronizador_de(sitio, almacen, ["faq/", "gias/"]).sincronizar()
+    assert r.errores == ["WIKI_SECCIONES: «gias/» no coincide con ninguna página"]
