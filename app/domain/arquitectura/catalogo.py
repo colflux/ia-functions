@@ -148,6 +148,9 @@ PIEZAS = {
     # que no son sitios.
     "avisos_de_lugar": DefPieza("texto", "ajustes", {"proyectos": Parametro(LISTA)},
                                 antes_de="resultados_compactos"),
+    # Dice qué lugar se consultó y, con varios y sin datos, que pregunte cuál. Cuenta antes del recorte.
+    "lugar_consultado": DefPieza("texto", "ajustes", {"max_opciones": Parametro(ENTERO, 2, 10)}, "listar_sitios",
+                                 antes_de="resultados_compactos"),
     # Topes de lo que ve el modelo: el Excel, las fuentes y las piezas de salida usan el resultado completo.
     "resultados_compactos": DefPieza("texto", "ajustes", {"max_sitios": Parametro(ENTERO, 1, 50),
                                                          "max_filas": Parametro(ENTERO, 1, 30)}),

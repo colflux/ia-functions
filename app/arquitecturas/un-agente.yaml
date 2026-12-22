@@ -86,6 +86,7 @@ agentes:
     ajustes:
       - unidad_completa
       - avisos_de_lugar: { proyectos: [SWAMP, IDEAM] }
+      - lugar_consultado: { max_opciones: 5 }
       - resultados_compactos: { max_sitios: 10, max_filas: 10 }
     no_repetir_consultas: true
     cierre_obligado: true

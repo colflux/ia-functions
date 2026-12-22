@@ -19,6 +19,7 @@ from app.domain.services.piezas.documentos_previos import DocumentosPrevios
 from app.domain.services.piezas.excel_con_sesion import ExcelConSesion
 from app.domain.services.piezas.frase_diccionario import FraseDiccionario
 from app.domain.services.piezas.intencion import ClasificarIntencion, DetectarTemas, FiltroTema
+from app.domain.services.piezas.lugar_consultado import LugarConsultado
 from app.domain.services.piezas.oferta_excel import OfertaExcel
 from app.domain.services.piezas.registro import (
     ConfirmoConPropuesta, DictadoConSesion, SeguimientoDeRegistro, UnidadCompleta,
@@ -53,6 +54,7 @@ CONSTRUCTORES: dict[str, Callable[..., Any]] = {
     "seguimiento_de_registro": lambda servicios: SeguimientoDeRegistro(),
     "unidad_completa": lambda servicios: UnidadCompleta(),
     "avisos_de_lugar": lambda servicios, **parametros: AvisosDeLugar(**parametros),
+    "lugar_consultado": lambda servicios, **parametros: LugarConsultado(servicios.tools, **parametros),
     "resultados_compactos": lambda servicios, **parametros: ResultadosCompactos(**parametros),
     "texto_plano": lambda servicios: TextoPlano(),
     "sin_tablas_ni_citas": lambda servicios: SinTablasNiCitas(),

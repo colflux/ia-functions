@@ -207,6 +207,10 @@ def test_arranca_solo_con_cambiar_la_variable(abrir, nombre, caplog):
     assert f"ARQUITECTURA {nombre} activa" in caplog.text
 
 
+# Lo que el general de un-agente tiene de más sobre actual-mejorada.
+PROPIO_DE_UN_AGENTE = {"ajustes": {"lugar_consultado": "resultados_compactos"}}  # ajuste: delante de cuál va
+
+
 @pytest.mark.parametrize("nombre", NUEVAS)
 def test_el_general_y_lo_que_no_es_el_chat_son_los_de_actual_mejorada(nombre):
     """Archivos, imágenes y grupos, con sus agentes, prompts y límites; el general y la salida del chat.
@@ -218,6 +222,7 @@ def test_el_general_y_lo_que_no_es_el_chat_son_los_de_actual_mejorada(nombre):
         suyo = nueva.agentes[agente]
         if (nombre, agente) == ("un-agente", "general"):
             suyo = replace(suyo, prompt=definido.prompt, fragmentos=definido.fragmentos, prompt_por_pregunta=None,
+                           ajustes=tuple(p for p in suyo.ajustes if p.nombre not in PROPIO_DE_UN_AGENTE["ajustes"]),
                            herramientas=replace(suyo.herramientas,
                                                 primera_vuelta=definido.herramientas.primera_vuelta))
         assert suyo == definido, agente
@@ -235,7 +240,11 @@ def test_cada_agente_lleva_las_mejoras_que_le_sirven(nombre):
     """avisos_de_lugar manda a consultar_datos_campo: no va en quien no la tiene."""
     definidos = cargar_arquitectura(nombre).agentes
     for agente in (a for a in definidos.values() if a.herramientas):
-        assert [p.nombre for p in agente.ajustes] == AJUSTES[agente.nombre], agente.nombre
+        esperados = list(AJUSTES[agente.nombre])
+        if (nombre, agente.nombre) == ("un-agente", "general"):
+            for ajuste, delante_de in PROPIO_DE_UN_AGENTE["ajustes"].items():
+                esperados.insert(esperados.index(delante_de), ajuste)
+        assert [p.nombre for p in agente.ajustes] == esperados, agente.nombre
         assert (agente.no_repetir_consultas, agente.cierre_obligado, agente.max_vueltas) == (True, True, 5)
         assert agente.herramientas.archivo_descripciones == "cortas"
         previas = {p.nombre for p in agente.antes}
