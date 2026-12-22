@@ -94,6 +94,46 @@ def test_varios_sin_datos_se_pregunta_cual(backend, monkeypatch, herramienta):
     assert "5 opciones de 12" in visto["preguntar_cual"]["nota"]
 
 
+def por_municipio():
+    return [sitio(n, f"Laguna {n}", f"Muni {n}", "Depto A", f"V{n}") for n in range(1, 9)]
+
+
+@pytest.mark.parametrize("herramienta, argumentos", [("consultar_mediciones", {"gas": "CO2"}),
+                                                     ("consultar_promedio", {"variable": "CO2"})])
+@pytest.mark.parametrize("nivel", [{"municipio": "Muni 3"}, {"vereda": "V3"}])
+def test_con_el_municipio_queda_un_sitio_y_no_se_vuelve_a_preguntar(backend, herramienta, argumentos, nivel):
+    backend[0].extend(por_municipio())
+    _, visto = consultar(herramienta, sitio="Laguna", **argumentos, **nivel)
+    assert (visto["sitio_encontrado"], visto["total_coincidencias"]) == ("Laguna 3", 1)
+    assert "preguntar_cual" not in visto and "sitio=3" in visto["repetir_con_numero"]
+    _, repetida = consultar(herramienta, sitio="3", **argumentos)
+    assert repetida["total_coincidencias"] == 1 and "repetir_con_numero" not in repetida
+
+
+@pytest.mark.parametrize("herramienta, argumentos", [("consultar_mediciones", {"gas": "CO2"}),
+                                                     ("consultar_promedio", {"variable": "CO2"})])
+def test_con_el_municipio_quedan_varios_y_solo_se_ofrecen_esos(backend, herramienta, argumentos):
+    backend[0].extend(lagunas(12))
+    _, visto = consultar(herramienta, sitio="Laguna", municipio="Muni 1", **argumentos)
+    assert visto["total_coincidencias"] == 4 and "repetir_con_numero" not in visto
+    assert [o["numero"] for o in visto["preguntar_cual"]["opciones"]] == [1, 4, 7, 10]
+
+
+def test_un_municipio_sin_ese_sitio_ofrece_los_demas_y_lo_dice(backend):
+    backend[0].extend(lagunas(3))
+    _, visto = consultar("consultar_promedio", sitio="Laguna", municipio="Otro", variable="CO2")
+    assert visto["total_coincidencias"] == 3 and len(visto["preguntar_cual"]["opciones"]) == 3
+    assert "municipio='Otro'" in visto["preguntar_cual"]["nota"]
+
+
+def test_con_datos_se_cuentan_los_sitios_que_se_sumaron(backend):
+    backend[0].extend(lagunas(3))
+    backend[1].extend(medicion(n) for n in (1, 2, 3))
+    _, visto = consultar("consultar_mediciones", sitio="Laguna", municipio="Muni 1")
+    assert visto["total_coincidencias"] == 3 and visto["sitio_encontrado"] == "Laguna 1, Laguna 2, Laguna 3"
+    assert not {"preguntar_cual", "repetir_con_numero"} & set(visto)
+
+
 def test_sin_datos_en_los_registros_sumados_se_pregunta(backend):
     backend[0].extend(lagunas(3))
     _, visto = consultar("consultar_mediciones", sitio="Laguna")
