@@ -54,7 +54,8 @@ def unica_completa(texto: str) -> str | None:
 
 
 def _legible(texto: str) -> str:
-    return plano(re.sub("[·⋅•×]", " ", texto))  # «nmol·m⁻²·s⁻¹»
+    """Los espacios seguidos quedan en uno: con miles, los patrones de arriba tardarían minutos."""
+    return " ".join(plano(re.sub("[·⋅•×]", " ", texto)).split())  # «nmol·m⁻²·s⁻¹»
 
 
 def _base(unidad: str) -> str | None:

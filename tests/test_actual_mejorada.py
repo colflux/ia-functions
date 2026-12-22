@@ -7,6 +7,7 @@ mentira con lugares y valores inventados."""
 
 import json
 import re
+import time
 from functools import cache
 
 import pytest
@@ -263,6 +264,19 @@ def test_rc31_25_nmol_pide_la_unidad_completa(mundo, nombre):
                   sesion=SESION, responde="¿Los 25 nmol son por metro cuadrado y por segundo?")
     assert visto(chat)["faltan"] == [PREGUNTAS["unidad"]] and visto(chat)["avisos"] == [AVISO_UNIDAD]
     assert r["pendiente_de_confirmacion"] is None and not chat.base.filas
+
+
+@MEDIDAS
+@pytest.mark.parametrize("texto", [f"{RC21}, m{' ' * 2000}fin", f"{RC21}, m{' ^ - ' * 500}fin"],
+                         ids=["espacios", "espacios y signos"])
+def test_un_mensaje_con_miles_de_espacios_no_detiene_el_servicio(mundo, nombre, texto):
+    """Revisar la unidad corre en el mismo proceso que atiende a todos, y antes de mirar la sesión."""
+    chat = mundo(nombre, "carga")
+    chat.guion(**{quien(nombre, "carga"): [pide(REGISTRO), dice("Listo.")]})
+    inicio = time.perf_counter()
+    chat.preguntar(texto, usuario="anonimo")
+    assert time.perf_counter() - inicio < 1
+    assert AVISO_UNIDAD in json.dumps(visto(chat), ensure_ascii=False) or "error" in visto(chat)
 
 
 # ── cuánto se le envía al modelo ───────────────────────────────────────────
