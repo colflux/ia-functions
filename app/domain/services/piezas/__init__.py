@@ -17,6 +17,7 @@ from app.domain.services.piezas.frase_diccionario import FraseDiccionario
 from app.domain.services.piezas.intencion import ClasificarIntencion, FiltroTema
 from app.domain.services.piezas.oferta_excel import OfertaExcel
 from app.domain.services.piezas.respuestas_fijas import RespuestasFijas
+from app.domain.services.piezas.resultados_compactos import ResultadosCompactos
 from app.domain.services.piezas.sin_tablas_ni_citas import SinTablasNiCitas
 from app.domain.services.piezas.texto_plano import TextoPlano
 from app.domain.services.tool_registry import ToolRegistry
@@ -36,6 +37,7 @@ CONSTRUCTORES: dict[str, Callable[..., Any]] = {
     "clasificar_intencion": lambda servicios, umbral: ClasificarIntencion(servicios.clasificador, umbral),
     "diccionario_previo": lambda servicios, **parametros: DiccionarioPrevio(servicios.tools, **parametros),
     "documentos_previos": lambda servicios, **parametros: DocumentosPrevios(servicios.tools, **parametros),
+    "resultados_compactos": lambda servicios, **parametros: ResultadosCompactos(**parametros),
     "texto_plano": lambda servicios: TextoPlano(),
     "sin_tablas_ni_citas": lambda servicios: SinTablasNiCitas(),
     "frase_diccionario": lambda servicios: FraseDiccionario(servicios.reglas),

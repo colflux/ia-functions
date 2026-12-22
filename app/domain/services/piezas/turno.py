@@ -3,11 +3,22 @@
 Las piezas y el orquestador son una sola instancia para todo el servicio, así que no guardan
 nada de nadie: todo lo que cambia durante una pregunta vive en su Turno, que nace y muere con ella.
 """
+import logging
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.domain.models import Message, PendingConfirmation, ToolSpec
+from app.domain.models import Message, PendingConfirmation, ToolCall, ToolSpec
 from app.domain.ports.clasificador_intencion import Clasificacion
+
+logger = logging.getLogger("uvicorn.error")
+
+
+class Ajuste:
+    """Pieza de `ajustes` de un agente: cambia lo que el modelo recibe de una herramienta."""
+
+    def ajustar(self, herramienta: str, resultado: dict[str, Any]) -> dict[str, Any]:
+        """El resultado para el modelo. El que recibe no se modifica: devuelve otro, o el mismo."""
+        raise NotImplementedError
 
 
 @dataclass
@@ -20,6 +31,7 @@ class Turno:
     clasificacion: Clasificacion | None = None  # None: no se ha pedido; la comparten los pasos
     temas: tuple[str, ...] = ()                 # los que detectó clasificar_intencion
     disponibles: list[ToolSpec] = field(default_factory=list)  # las del agente que responde
+    ajustes: tuple[Ajuste, ...] = ()                           # los del agente que responde
     mensajes: list[Message] = field(default_factory=list)      # la conversación que ve el modelo
     herramientas_usadas: list[str] = field(default_factory=list)
     fuentes: list[dict] = field(default_factory=list)
@@ -30,6 +42,17 @@ class Turno:
     busqueda_diccionario: dict[str, Any] | None = None  # la previa, sin filtrar; None: no se ha hecho
     hay_terminos: bool = False  # esa búsqueda encontró en la pregunta alguna expresión del diccionario
     detenido: bool = False  # se le acabó el tiempo: nadie espera ya lo que encuentre
+
+    def agregar_resultado(self, llamada: ToolCall, resultado: dict[str, Any]) -> None:
+        """Entrega al modelo lo que devolvió una herramienta, pasado por los ajustes del agente. Todo
+        resultado entra a la conversación por aquí: quien necesite el completo lo lee antes."""
+        for ajuste in self.ajustes:
+            try:
+                resultado = ajuste.ajustar(llamada.name, resultado)
+            except Exception:  # sin el ajuste la pregunta se atiende igual
+                logger.exception("AJUSTE %s falló con %s", type(ajuste).__name__, llamada.name)
+        self.mensajes.append(Message(role="tool", tool_call_id=llamada.id, tool_name=llamada.name,
+                                     tool_result=resultado))
 
 
 @dataclass

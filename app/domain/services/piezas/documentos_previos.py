@@ -55,6 +55,6 @@ class DocumentosPrevios(PasoPrevio):
                 fuentes: list[dict]) -> None:
         llamada = ToolCall(name=nombre, arguments=dict(argumentos))
         turno.mensajes.append(Message(role="assistant", text="", tool_calls=[llamada]))
-        turno.mensajes.append(Message(role="tool", tool_call_id=llamada.id, tool_name=nombre, tool_result=resultado))
+        turno.agregar_resultado(llamada, resultado)
         turno.herramientas_usadas.append(nombre)
         turno.fuentes.extend(fuentes)

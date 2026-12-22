@@ -95,12 +95,13 @@ MAS_PARECIDAS = Parametro(ENTERO, 1, 30)
 
 # ── Piezas ─────────────────────────────────────────────────────────────────
 _PARECIDO = {"parecido_minimo": Parametro(DECIMAL, 0, 1), "max_terminos": Parametro(ENTERO, 1, 10)}
+PARTES_DE_AGENTE = ("antes", "ajustes")
 
 
 @dataclass(frozen=True)
 class DefPieza:
     entrada: str
-    parte: str  # «antes» va en el agente; las demás, en la entrada
+    parte: str  # las de PARTES_DE_AGENTE van en el agente; las demás, en la entrada
     parametros: dict[str, Parametro]
     herramienta: str | None = None  # la que el agente debe tener para que la pieza sirva
     rutas: tuple[str, ...] = ()     # las que puede elegir: la entrada debe tenerlas todas
@@ -117,6 +118,9 @@ PIEZAS = {
     "diccionario_previo": DefPieza("texto", "antes", _PARECIDO, "buscar_diccionario"),
     "documentos_previos": DefPieza("texto", "antes", {"parecido_minimo": Parametro(DECIMAL, 0, 1),
                                                      "max_fragmentos": Parametro(ENTERO, 1, 10)}, "buscar_documentos"),
+    # Topes de lo que ve el modelo: el Excel, las fuentes y las piezas de salida usan el resultado completo.
+    "resultados_compactos": DefPieza("texto", "ajustes", {"max_sitios": Parametro(ENTERO, 1, 50),
+                                                         "max_filas": Parametro(ENTERO, 1, 30)}),
     "texto_plano": DefPieza("texto", "salida", {}),
     "sin_tablas_ni_citas": DefPieza("texto", "salida", {}),
     "frase_diccionario": DefPieza("texto", "salida", {}),

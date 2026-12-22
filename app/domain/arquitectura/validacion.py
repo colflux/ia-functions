@@ -24,7 +24,7 @@ _MODELO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}")
 
 _CLAVES_RAIZ = ("nombre", "descripcion", "modelos", "clasificador", "entradas", "respuestas", "agentes")
 _CLAVES_AGENTE = {
-    cat.CHAT: ("modelo", "prompt", "herramientas", "antes"),
+    cat.CHAT: ("modelo", "prompt", "herramientas", *cat.PARTES_DE_AGENTE),
     cat.TEXTO: ("modelo", "prompt"),
     cat.IMAGEN: ("modelo", "instrucciones"),
 }
@@ -422,7 +422,7 @@ class _Validador:
             for uso in dict.fromkeys(uso for uso, _, _ in usos):
                 self._huecos(fragmentos, uso, f"{lugar}.prompt")
 
-        herramientas, antes = None, ()
+        herramientas, antes, ajustes = None, (), ()
         if clase == cat.CHAT:
             if "herramientas" in crudo:
                 herramientas = self._herramientas(crudo["herramientas"], f"{lugar}.herramientas")
@@ -433,9 +433,14 @@ class _Validador:
                 if necesaria and not tiene:
                     self.error(f"{lugar}.antes", f"la pieza «{pieza.nombre}» necesita la herramienta "
                                                  f"«{necesaria}», y el agente no la tiene en herramientas.disponibles")
+            ajustes = self._piezas(crudo, "ajustes", lugar, "texto")
+            if ajustes and "herramientas" not in crudo:
+                self.error(f"{lugar}.ajustes", "cambian lo que devuelven las herramientas, y el agente no tiene "
+                                               "ninguna")
         topes = {limite: self._numero(crudo, limite, lugar, cat.LIMITES[limite]) for limite in limites
                  if limite in crudo}
-        return Agente(nombre, modelo, fragmentos, prompt, MappingProxyType(instrucciones), herramientas, antes, **topes)
+        return Agente(nombre, modelo, fragmentos, prompt, MappingProxyType(instrucciones), herramientas, antes, ajustes,
+                      **topes)
 
     def _que_dice(self, crudo: Mapping, lugar: str, clase: str | None = None) -> None:
         """Un agente trae «prompt» (texto) o «instrucciones» (imágenes), según dónde trabaja."""
@@ -656,6 +661,6 @@ def _piezas_de(entrada: str, parte: str) -> list[str]:
 
 
 def _sitio(pieza: cat.DefPieza) -> str:
-    if pieza.parte == "antes":
-        return "«antes» de un agente de chat"
+    if pieza.parte in cat.PARTES_DE_AGENTE:
+        return f"«{pieza.parte}» de un agente de chat"
     return f"entradas.{pieza.entrada}.{pieza.parte}"

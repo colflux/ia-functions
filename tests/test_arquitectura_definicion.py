@@ -440,6 +440,26 @@ CASOS = {
     "documentos previos sin parámetros": (
         _poner(*GENERAL, "antes", ["documentos_previos"]),
         ["agentes.general.antes.documentos_previos", "parecido_minimo"]),
+    "ajuste desconocido": (_poner(*GENERAL, "ajustes", ["resumir"]),
+                           ["agentes.general.ajustes", "pieza desconocida", "resumir", "resultados_compactos"]),
+    "ajuste sin sus topes": (_poner(*GENERAL, "ajustes", ["resultados_compactos"]),
+                             ["agentes.general.ajustes.resultados_compactos", "falta el parámetro «max_sitios»"]),
+    "ajuste sin uno de sus topes": (
+        _poner(*GENERAL, "ajustes", [{"resultados_compactos": {"max_sitios": 8}}]),
+        ["agentes.general.ajustes.resultados_compactos", "falta el parámetro «max_filas»"]),
+    "ajuste con un tope fuera de rango": (
+        _poner(*GENERAL, "ajustes", [{"resultados_compactos": {"max_sitios": 0, "max_filas": 5}}]),
+        ["agentes.general.ajustes.resultados_compactos.max_sitios", "entre 1 y 50", "0"]),
+    "ajuste en la salida": (
+        _poner(*TEXTO, "salida", [{"resultados_compactos": {"max_sitios": 8, "max_filas": 5}}]),
+        ["entradas.texto.salida", "resultados_compactos", "va en «ajustes» de un agente"]),
+    "ajuste en un agente que no conversa": (
+        _poner("agentes", "revisor_documentos", "ajustes", []),
+        ["agentes.revisor_documentos", "clave desconocida", "ajustes"]),
+    "ajuste en un agente sin herramientas": (
+        lambda d: (_quitar(*GENERAL, "herramientas")(d), _quitar(*GENERAL, "antes")(d),
+                   _poner(*GENERAL, "ajustes", [{"resultados_compactos": {"max_sitios": 8, "max_filas": 5}}])(d)),
+        ["agentes.general.ajustes", "no tiene ninguna"]),
     "agente sin modelo": (_quitar(*GENERAL, "modelo"), ["agentes.general", "falta la clave «modelo»"]),
     "perfil inexistente": (_poner(*GENERAL, "modelo", "rapido"), ["agentes.general.modelo", "rapido", "no existe"]),
     "perfil con nombre reservado": (_poner("modelos", {"env_texto": {"proveedor": "groq", "modelo": "m"}}),
@@ -564,7 +584,8 @@ def test_una_sola_falla_da_un_solo_error(carpeta, datos):
                  "filtro sin la ruta fuera", "intención sin sus rutas", "filtro con un agente en vez de rutas",
                  "filtro sin umbral", "umbral del filtro fuera de rango", "rechazar exige menos que elegir",
                  "saludos después de clasificar", "pasos sin clasificador", "clasificador que nadie usa",
-                 "clasificador sin versión fija", *(c for c in CASOS if c.startswith("a la vez: "))):
+                 "clasificador sin versión fija", "ajuste desconocido", "ajuste sin uno de sus topes",
+                 "ajuste en un agente sin herramientas", *(c for c in CASOS if c.startswith("a la vez: "))):
         propios = copy.deepcopy(datos)
         CASOS[caso][0](propios)
         assert len(errores_de(carpeta, propios).splitlines()) == 2, caso
@@ -577,6 +598,14 @@ def test_pasos_que_clasifican_bien_escritos(carpeta, datos, filtro, intencion):
     a = cargar_arquitectura("actual", carpeta)
     assert [dict(p.parametros) for p in a.entradas["texto"].pasos] == [{}, {"umbral": filtro}, {"umbral": intencion}]
     assert (a.clasificador.proveedor, a.clasificador.modelo) == ("jev", "jev-1.13.0")
+
+
+def test_ajustes_bien_escritos(carpeta, datos):
+    assert cargar_arquitectura("actual").agentes["general"].ajustes == ()  # el bot de hoy no trae ninguno
+    datos["agentes"]["general"]["ajustes"] = [{"resultados_compactos": {"max_sitios": 8, "max_filas": 5}}]
+    (carpeta / "actual.yaml").write_text(yaml.safe_dump(datos), encoding="utf-8")
+    (ajuste,) = cargar_arquitectura("actual", carpeta).agentes["general"].ajustes
+    assert (ajuste.nombre, ajuste.parametros) == ("resultados_compactos", {"max_sitios": 8, "max_filas": 5})
 
 
 def test_varios_agentes_a_la_vez_bien_escritos(carpeta, datos):

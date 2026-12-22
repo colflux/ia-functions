@@ -52,10 +52,9 @@ class DiccionarioPrevio(PasoPrevio):
             return
         llamada = ToolCall(name=HERRAMIENTA_DICCIONARIO, arguments={"texto": turno.texto})
         turno.mensajes.append(Message(role="assistant", text="", tool_calls=[llamada]))
-        turno.mensajes.append(Message(role="tool", tool_call_id=llamada.id, tool_name=HERRAMIENTA_DICCIONARIO,
-                                      tool_result={"resultados": resultados,
-                                                   "nota": "Términos del diccionario de campo muy parecidos a la "
-                                                           "pregunta. Si aplican, úsalos y cítalos."}))
+        turno.agregar_resultado(llamada, {"resultados": resultados,
+                                          "nota": "Términos del diccionario de campo muy parecidos a la pregunta. "
+                                                  "Si aplican, úsalos y cítalos."})
         turno.herramientas_usadas.append(HERRAMIENTA_DICCIONARIO)
         turno.fuentes.extend(fuentes)
 

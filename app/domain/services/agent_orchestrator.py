@@ -33,7 +33,7 @@ from app.domain.services.piezas import Servicios, construir
 from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
 from app.domain.services.piezas.oferta_excel import AVISO_EXCEL, acepta_excel
 from app.domain.services.piezas.seleccion_herramientas import SeleccionHerramientas, agregar
-from app.domain.services.piezas.turno import ElegirRuta, PasoPrevio, Rastro, Responder, Turno
+from app.domain.services.piezas.turno import Ajuste, ElegirRuta, PasoPrevio, Rastro, Responder, Turno
 from app.domain.services.piezas.varios_agentes import (
     INDICACIONES_UNION, a_la_vez, con_aviso, indicaciones_agente, juntar, mensaje_union, repartir, texto_final,
     turno_de_agente,
@@ -71,6 +71,7 @@ class _AgenteListo:
     definicion: Agente
     seleccion: SeleccionHerramientas
     antes: tuple[PasoPrevio, ...]
+    ajustes: tuple[Ajuste, ...]
 
 
 class AgentOrchestrator:
@@ -111,7 +112,7 @@ class AgentOrchestrator:
         self._pasos = construir(entrada.pasos, servicios)
         self._salida = construir(entrada.salida, servicios)
         self._agentes = {nombre: _AgenteListo(agente, SeleccionHerramientas(agente.herramientas, router),
-                                              construir(agente.antes, servicios))
+                                              construir(agente.antes, servicios), construir(agente.ajustes, servicios))
                          for nombre, agente in ((n, definicion.agentes[n]) for n in agentes)}
         self._diccionarios = {ruta.nombre: DiccionarioPrevio(tools, **ruta.varios.diccionario)
                               for ruta in self._rutas.values() if ruta.varios}
@@ -253,6 +254,7 @@ class AgentOrchestrator:
                   prompt: str) -> ModelReply | None:
         """Arma las herramientas del agente, ejecuta sus piezas previas y conversa con su modelo."""
         turno.disponibles = agente.seleccion.disponibles(self._tools.list_tools())
+        turno.ajustes = agente.ajustes
         visibles = agente.seleccion.primera_vuelta(turno)
         for pieza in antes:
             pieza.preparar(turno)
@@ -325,7 +327,7 @@ class AgentOrchestrator:
             result["excel"] = (f"Incluido en el Excel: hoja «{exportar.get('titulo')}» con "
                                f"{len(exportar.get('filas') or [])} filas. El botón de descarga aparece "
                                "debajo de tu respuesta; no pegues las filas en el texto.")
-        turno.mensajes.append(Message(role="tool", tool_call_id=call.id, tool_name=call.name, tool_result=result))
+        turno.agregar_resultado(call, result)
 
     def _ejecutar(self, turno: Turno, call: ToolCall) -> dict[str, Any]:
         """Un agente solo ejecuta lo que tiene disponible, pida lo que pida el modelo. Un
@@ -393,8 +395,7 @@ class AgentOrchestrator:
             turno.herramientas_usadas.append(nombre)
             turno.fuentes.extend(resultado.pop("sources", None) or [])
             turno.mensajes.append(Message(role="assistant", text="", tool_calls=[llamada]))
-            turno.mensajes.append(Message(role="tool", tool_call_id=llamada.id, tool_name=nombre,
-                                          tool_result=resultado))
+            turno.agregar_resultado(llamada, resultado)
 
     @staticmethod
     def _dedupe_sources(sources: list[dict]) -> list[dict]:

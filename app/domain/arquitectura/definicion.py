@@ -62,6 +62,7 @@ class Agente:
     instrucciones: Mapping[str, str] = field(default_factory=lambda: _VACIO)
     herramientas: Herramientas | None = None  # None: sin herramientas
     antes: tuple[Pieza, ...] = ()
+    ajustes: tuple[Pieza, ...] = ()  # cambian lo que el modelo recibe de cada herramienta
     max_vueltas: int | None = None
     max_caracteres: int | None = None
     max_lineas: int | None = None
