@@ -83,6 +83,21 @@ agentes:
     antes:
       - diccionario_previo: { parecido_minimo: 0.86, max_terminos: 2 }
       - seguimiento_de_registro
+      # Busca en los documentos antes de preguntarle al modelo, que contestaba sin consultarlos. Va después de
+      # seguimiento_de_registro: «fue de día» sigue un registro y no se busca.
+      - documentos_previos:
+          # Por debajo, «no se encontró». Provisional: en una medición local (22 de diciembre de 2026,
+          # multilingual-e5-base) el mejor parecido de 35 preguntas con respuesta fue de 0,792 o más, y el de 8
+          # sin respuesta, de 0,717 a 0,80. No hay un corte perfecto; lo confirma la prueba de búsqueda.
+          parecido_minimo: 0.80
+          max_fragmentos: 4            # si la pregunta es de documentos
+          # Un tema es claro desde aquí. Es el umbral de intención medido con las 304 preguntas propias, el
+          # mismo de umbral_carga. Se busca si «documentos» es claro o si ninguno lo es. Con otro tema claro no:
+          # a 0,20, 42 de las 52 preguntas solo de datos marcan también «documentos»; así buscan 8.
+          tema_claro: 0.35
+          max_fragmentos_sin_tema: 2   # si ningún tema es claro ni se detectó «documentos»
+          max_caracteres: 3500         # todo lo que entrega, unos 1.000 tokens
+          busquedas_despues: 1         # las que puede pedir después el modelo; las demás no se ejecutan
     ajustes:
       - unidad_completa
       - avisos_de_lugar: { proyectos: [SWAMP, IDEAM] }

@@ -344,6 +344,7 @@ class _Validador:
                 self.error(f"{_dentro('agentes', nombre)}.{cat.OPCION_PROMPT}",
                            f"necesita el paso «{'» o «'.join(cat.PASOS_CON_TEMAS)}» en entradas.texto.pasos: sin temas, el "
                            "prompt va siempre completo")
+            self._tema_claro(pasos, nombre, agente)
         if cat.PASO_TEMAS in nombres:
             return
         for nombre, agente in agentes.items():
@@ -352,6 +353,21 @@ class _Validador:
                 self.error(f"{_dentro('agentes', nombre)}.herramientas.primera_vuelta.por_tema",
                            f"necesita el paso «{cat.PASO_TEMAS}» en entradas.texto.pasos: es el que dice qué temas toca "
                            "la pregunta")
+
+    def _tema_claro(self, pasos: tuple[Pieza, ...], nombre: str, agente: Agente | None) -> None:
+        """Necesita las probabilidades de los temas, y un tema claro tiene que ser uno detectado."""
+        claro = next((p.parametros.get("tema_claro") for p in (agente.antes if agente else ())
+                      if p.nombre == cat.PIEZA_DOCUMENTOS), None)
+        if not claro:
+            return
+        lugar = f"{_dentro('agentes', nombre)}.antes.{cat.PIEZA_DOCUMENTOS}.tema_claro"
+        paso = next((p for p in pasos if p.nombre in cat.PASOS_CON_TEMAS), None)
+        if paso is None:
+            self.error(lugar, f"necesita el paso «{'» o «'.join(cat.PASOS_CON_TEMAS)}» en entradas.texto.pasos: es el que "
+                              "dice qué temas toca la pregunta")
+        elif (umbral := paso.parametros.get("umbral")) and claro < umbral:
+            self.error(lugar, f"es {visible(claro)} y debe ser al menos el umbral de «{paso.nombre}», {visible(umbral)}: un "
+                              "tema claro es uno que se detectó")
 
     def _usar_agente(self, crudo: Mapping, lugar: str, uso: str, instruccion: str | None = None,
                      clave: str = "agente") -> str:
@@ -417,7 +433,8 @@ class _Validador:
         """Los parámetros ya comprobados, menos «agente», que depende de quién lo usa."""
         if not self._mapa(crudos, lugar):
             return {}
-        self._claves(crudos, lugar, tuple(definidos), tuple(definidos), que="parámetro")
+        self._claves(crudos, lugar, tuple(definidos), tuple(n for n, p in definidos.items() if not p.opcional),
+                     que="parámetro")
         valores: dict[str, Any] = {}
         for nombre, parametro in definidos.items():
             if nombre not in crudos:
@@ -472,6 +489,7 @@ class _Validador:
                 herramientas = self._herramientas(crudo["herramientas"], f"{lugar}.herramientas")
             antes = self._piezas(crudo, "antes", lugar, "texto")
             self._con_su_herramienta(antes, herramientas, f"{lugar}.antes")
+            self._fragmentos_sin_tema(antes, f"{lugar}.antes.{cat.PIEZA_DOCUMENTOS}")
             ajustes = self._piezas(crudo, "ajustes", lugar, "texto")
             if ajustes and "herramientas" not in crudo:
                 self.error(f"{lugar}.ajustes", "cambian lo que reciben o devuelven las herramientas, y el agente no "
@@ -495,6 +513,17 @@ class _Validador:
             if necesaria and not tiene:
                 self.error(lugar, f"la pieza «{pieza.nombre}» necesita la herramienta «{necesaria}», y el agente no la "
                                   "tiene en herramientas.disponibles")
+
+    def _fragmentos_sin_tema(self, antes: Iterable[Pieza], lugar: str) -> None:
+        """`tema_claro` y `max_fragmentos_sin_tema` van juntas: una sola no haría nada."""
+        suyos = next((p.parametros for p in antes if p.nombre == cat.PIEZA_DOCUMENTOS), {})
+        claro, sin_tema = "tema_claro", "max_fragmentos_sin_tema"
+        if (claro in suyos) != (sin_tema in suyos):
+            self.error(lugar, f"«{claro}» y «{sin_tema}» van juntos: falta «{sin_tema if claro in suyos else claro}»")
+        maximo = suyos.get("max_fragmentos")
+        if maximo and suyos.get(sin_tema, 0) > maximo:
+            self.error(f"{lugar}.{sin_tema}", f"es {visible(suyos[sin_tema])} y max_fragmentos es {visible(maximo)}: sin "
+                                              "un tema claro no se entrega más que con él")
 
     def _opciones(self, crudo: Mapping, lugar: str) -> dict[str, bool | int]:
         opciones: dict[str, bool | int] = {opcion: self._si_o_no(crudo, opcion, lugar)

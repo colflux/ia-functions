@@ -41,7 +41,9 @@ from app.domain.ports.user_directory import UserDirectory
 from app.domain.services.consumo import es_anonimo
 from app.domain.services.contexto import autorizacion_actual
 from app.domain.services.piezas import Servicios, construir
-from app.domain.services.piezas.cierre import INDICACION_CIERRE, NOTA_REPETIDA, es_respuesta
+from app.domain.services.piezas.cierre import (
+    INDICACION_CIERRE, NOTA_REPETIDA, NOTA_SIN_MAS_BUSQUEDAS, es_respuesta,
+)
 from app.domain.services.piezas.declaraciones import declarar
 from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
 from app.domain.services.piezas.oferta_excel import AVISO_EXCEL, acepta_excel
@@ -130,6 +132,7 @@ class _Consulta:
     call: ToolCall    # como se ejecuta, revisada por los ajustes
     avisos: list[str] = field(default_factory=list)
     repetida: bool = False  # el modelo ya tiene su resultado, o lo recibe en esta misma vuelta
+    frenada: bool = False   # ya se buscó antes de preguntarle, y no le quedan más búsquedas
     permitida: bool = True  # el agente la tiene disponible
 
 
@@ -376,10 +379,12 @@ class AgentOrchestrator:
                    completo: str) -> ModelReply | None:
         """El bucle de tool-calling: lo que el modelo responde cuando deja de pedir herramientas, o su
         última respuesta si se le acabaron las vueltas. Con cierre_obligado, en la última ya no las
-        puede pedir, y lo que no sea una respuesta no sale de aquí (None)."""
+        puede pedir, y lo que no sea una respuesta no sale de aquí (None). Lo mismo pasa antes si insiste
+        en buscar cuando ya no le quedan búsquedas (`limite_busquedas` del turno)."""
         llm = self._modelos.get(agente.nombre, self._llm)
         tope = agente.consultas_a_la_vez or 1
         reply = None
+        cierre = insiste = False
         for vuelta in range(agente.max_vueltas):
             if turno.detenido:  # ya nadie espera la respuesta: no se gasta otra llamada
                 return None
@@ -394,7 +399,7 @@ class AgentOrchestrator:
             declaradas = declarar(visibles if vuelta == 0 else turno.disponibles, agente.herramientas)
             # El prompt sigue a las herramientas: con todas declaradas hacen falta todos sus bloques.
             prompt = inicial if vuelta == 0 else completo
-            cierre = agente.cierre_obligado and vuelta == agente.max_vueltas - 1
+            cierre = insiste or (agente.cierre_obligado and vuelta == agente.max_vueltas - 1)
             if cierre:
                 reply = llm.converse(turno.mensajes, declaradas, f"{prompt}\n\n{INDICACION_CIERRE}", solo_texto=True)
             else:
@@ -410,7 +415,9 @@ class AgentOrchestrator:
                     return None
                 self._atender_tanda(turno, tanda, tope, encadenadas)
             self._encadenar(turno, encadenadas)
-        if agente.cierre_obligado and not es_respuesta(reply, turno.disponibles):
+            if turno.limite_busquedas:
+                insiste = turno.limite_busquedas.toca_cerrar([c.name for c in reply.tool_calls])
+        if (cierre or agente.cierre_obligado) and not es_respuesta(reply, turno.disponibles):
             # Sin el texto: puede traer lo que escribió la persona.
             logger.warning("AGENTE %s no terminó con una respuesta: se descarta lo que escribió", agente.nombre)
             return None
@@ -438,12 +445,17 @@ class AgentOrchestrator:
         ido una por una."""
         consultas = self._preparar(turno, llamadas)
         resultados = iter(_ejecutar_a_la_vez(
-            [partial(self._llamar, turno, c.call) for c in consultas if c.permitida and not c.repetida], tope))
+            [partial(self._llamar, turno, c.call) for c in consultas
+             if c.permitida and not c.repetida and not c.frenada], tope))
         for consulta in consultas:
             call = consulta.call
             if consulta.repetida:
                 logger.info("HERRAMIENTA %s | repetida: no se ejecuta otra vez", call.name)
                 turno.agregar_resultado(consulta.pedida, {"nota": NOTA_REPETIDA})
+                continue
+            if consulta.frenada:
+                logger.info("HERRAMIENTA %s | ya no quedan búsquedas: no se ejecuta", call.name)
+                turno.agregar_resultado(consulta.pedida, {"nota": NOTA_SIN_MAS_BUSQUEDAS})
                 continue
             if consulta.permitida:
                 result = next(resultados)
@@ -466,10 +478,16 @@ class AgentOrchestrator:
             consulta = _Consulta(pedida, pedida)
             consultas.append(consulta)
             clave = clave_consulta(pedida.name, pedida.arguments)
+            limite = turno.limite_busquedas
+            if limite and limite.frena(pedida.name):  # antes que repetida: una frenada no dejó resultado
+                consulta.frenada = True
+                continue
             if clave in vistas or turno.ya_entregada(pedida.name, pedida.arguments):
                 consulta.repetida = True
                 continue
             vistas.add(clave)
+            if limite:
+                limite.contar(pedida.name)
             for ajuste in turno.ajustes:
                 argumentos, aviso = ajuste.revisar_argumentos(turno, pedida.name, consulta.call.arguments)
                 if aviso:
@@ -559,7 +577,12 @@ class AgentOrchestrator:
             clave = clave_consulta(nombre, argumentos)
             if nombre not in disponibles or clave in hechas or turno.ya_entregada(nombre, argumentos):
                 continue
+            limite = turno.limite_busquedas
+            if limite and limite.frena(nombre):
+                continue
             hechas.add(clave)
+            if limite:
+                limite.contar(nombre)
             llamada = ToolCall(name=nombre, arguments=argumentos)
             resultado = self._tools.call_tool(nombre, argumentos)
             logger.info("ENCADENADA %s | args=%s | resultado=%s", nombre, argumentos, str(resultado)[:400])

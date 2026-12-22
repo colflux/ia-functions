@@ -82,13 +82,14 @@ ENTERO, DECIMAL, LISTA, AGENTE, INSTRUCCION = "entero", "decimal", "lista", "age
 
 @dataclass(frozen=True)
 class Parametro:
-    """Todos son obligatorios: un valor por defecto escondido en el código es justo
-    lo que el YAML quiere evitar."""
+    """Son obligatorios: un valor por defecto escondido en el código es justo lo que el YAML
+    quiere evitar. Uno `opcional` no esconde ninguno: sin él, la pieza no hace esa parte."""
     tipo: str
     minimo: float | None = None
     maximo: float | None = None
     opciones: tuple[str, ...] = ()
     vacia: bool = False  # una lista donde «ninguno» es un valor: se escribe, pero puede ser []
+    opcional: bool = False
 
 
 LIMITES = {
@@ -116,6 +117,7 @@ OPCION_PROMPT = "prompt_por_pregunta"
 _PARECIDO = {"parecido_minimo": Parametro(DECIMAL, 0, 1), "max_terminos": Parametro(ENTERO, 1, 10)}
 PARTES_DE_AGENTE = ("antes", "ajustes")
 PASO_TEMAS = "detectar_temas"  # el que necesita `por_tema`
+PIEZA_DOCUMENTOS = "documentos_previos"
 PASOS_CON_TEMAS = (PASO_TEMAS, "clasificar_intencion")  # los que dicen qué temas toca la pregunta
 
 
@@ -148,8 +150,15 @@ PIEZAS = {
                                             "umbral_carga": Parametro(DECIMAL, 0.05, 0.95)},
                          rutas=(RUTA_CARGA,), clasifica=True, en_vez_de="clasificar_intencion"),
     "diccionario_previo": DefPieza("texto", "antes", _PARECIDO, "buscar_diccionario"),
-    "documentos_previos": DefPieza("texto", "antes", {"parecido_minimo": Parametro(DECIMAL, 0, 1),
-                                                     "max_fragmentos": Parametro(ENTERO, 1, 10)}, "buscar_documentos"),
+    # Sin las opcionales busca siempre y, si no encuentra, el modelo no se entera. `tema_claro` (con
+    # `max_fragmentos_sin_tema`): busca solo si la pregunta es de documentos o si ningún tema llega ahí.
+    # `max_caracteres`: tope de todo lo que entrega. `busquedas_despues`: cuántas veces más puede buscar el modelo.
+    PIEZA_DOCUMENTOS: DefPieza("texto", "antes", {
+        "parecido_minimo": Parametro(DECIMAL, 0, 1), "max_fragmentos": Parametro(ENTERO, 1, 10),
+        "tema_claro": Parametro(DECIMAL, 0.05, 0.95, opcional=True),
+        "max_fragmentos_sin_tema": Parametro(ENTERO, 1, 10, opcional=True),
+        "max_caracteres": Parametro(ENTERO, 1500, 20_000, opcional=True),
+        "busquedas_despues": Parametro(ENTERO, 0, 5, opcional=True)}, "buscar_documentos"),
     "seguimiento_de_registro": DefPieza("texto", "antes", {}, HERRAMIENTA_DE_CARGA),
     "unidad_completa": DefPieza("texto", "ajustes", {}, HERRAMIENTA_DE_CARGA),
     # Cuenta sobre el resultado completo: por eso va antes del recorte. `proyectos` son los nombres

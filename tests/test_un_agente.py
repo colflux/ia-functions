@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 import pytest
 import test_orquestador_caracterizacion as car
 from test_agentes_por_intencion import DICTADO, NO_ES_DE_AQUI, NUEVAS, RECHAZO, SESION, SUYAS, abrir, jev  # noqa: F401  (fixture)
-from test_orquestador_caracterizacion import dice, pide
+from test_orquestador_caracterizacion import dice, fuente, pide
 from test_piezas_intencion import Clasificador
 from test_piezas_intencion import dice as clasifica
 from test_prompt_general_partido import GENERAL, TOTAL_FRASES, frases
@@ -26,6 +26,8 @@ from app.domain.arquitectura.catalogo import HERRAMIENTAS
 from app.domain.models import Message
 from app.domain.ports.clasificador_intencion import TEMAS, Clasificacion
 from app.domain.services.agent_orchestrator import AgentOrchestrator
+from app.domain.services.piezas.cierre import INDICACION_CIERRE, NOTA_SIN_MAS_BUSQUEDAS
+from app.domain.services.piezas.documentos_previos import BUSCAR_COMPLETA, ES_DEL_PROYECTO, NOTA, SIN_RESULTADOS
 from app.domain.services.piezas.respuestas_fijas_cortas import BIENVENIDA_CORTA, RespuestasFijasCortas
 from app.domain.services.piezas.turno import Turno
 from app.domain.services.tool_registry import ToolRegistry
@@ -131,6 +133,131 @@ def test_un_dictado_evidente_va_a_carga_sin_llamar_a_jev(chat):
     assert [v[:2] for v in vueltas(chat)] == [("carga", SUYAS["carga"])] and not chat.clasificadas
 
 
+# ── buscar en los documentos antes de preguntarle al modelo ────────────────
+
+PREGUNTA = "¿qué objetivos tiene el proyecto?"
+FRAGMENTOS = [fuente(f"wiki-{n}", parecido) for n, parecido in enumerate((0.90, 0.89, 0.88, 0.87, 0.86))]
+BUSCAR = "buscar_documentos"
+
+
+def probabilidades(datos=0.05, documentos=0.05, campo=0.05, carga=0.05):
+    return Clasificacion(0.95, {"datos": datos, "documentos": documentos, "campo": campo, "carga": carga})
+
+
+def con_fragmentos(chat, *filas):
+    chat.herramientas.resultados[BUSCAR] = {"resultados": list(filas), "sources": list(filas)}
+
+
+def buscadas(chat):
+    return [argumentos["texto"] for nombre, argumentos in chat.herramientas.llamadas if nombre == BUSCAR]
+
+
+def entregado(chat):
+    """Lo que ya trae de los documentos la primera llamada al modelo; None si no se buscó."""
+    return next((m.tool_result for m in chat.envios[0]["mensajes"] if m.tool_name == BUSCAR), None)
+
+
+@pytest.mark.parametrize("clasificacion,cuantos", [
+    (probabilidades(documentos=0.9), 4),
+    (probabilidades(datos=0.9, documentos=0.6), 4),                # mixta
+    (probabilidades(datos=0.21, campo=0.22, documentos=0.12), 2),  # el caso visto: dos temas apenas detectados
+    (probabilidades(), 2),
+    (probabilidades(datos=0.3, documentos=0.25), 4),               # ninguno claro, y documentos detectado
+    (Clasificacion(causa="caído"), 2),
+    (probabilidades(datos=0.9), 0),
+    (probabilidades(datos=0.92, documentos=0.25), 0),              # así salen casi todas las de solo datos
+    (probabilidades(campo=0.8), 0),
+])
+def test_cuando_se_busca_antes_y_cuanto_se_entrega(chat, clasificacion, cuantos):
+    chat.clasificacion = clasificacion
+    con_fragmentos(chat, *FRAGMENTOS)
+    chat.guion(general=[dice("Listo.")])
+    r = chat.preguntar(PREGUNTA)
+    assert buscadas(chat) == [PREGUNTA] * bool(cuantos)
+    assert len((entregado(chat) or {}).get("resultados", [])) == len(r["sources"]) == cuantos
+    assert BUSCAR in r["herramientas"] or not cuantos
+
+
+@pytest.mark.parametrize("texto", ["dame el CH4 en Excel", "?"])
+def test_sin_clasificar_no_se_busca(chat, texto):
+    chat.guion(general=[dice("Listo.")])
+    chat.preguntar(texto, SESION)
+    assert not buscadas(chat) and entregado(chat) is None
+
+
+def test_un_dato_que_sigue_un_registro_no_se_busca(chat):
+    chat.conversaciones.mensajes += [Message("user", "hoy medí 3 umol/m2/s de CO2 en el sitio 105"),
+                                     Message("assistant", "¿La medición fue de día o de noche?")]
+    chat.clasificacion = probabilidades(carga=0.3)
+    chat.guion(general=[dice("Listo.")])
+    chat.preguntar("fue de día", SESION)
+    assert not buscadas(chat)
+
+
+CONVERSADO = [Message("user", "¿qué es el diplomado?"), Message("assistant", "Un curso.")]
+
+
+@pytest.mark.parametrize("usuario,previos,clasificacion,completa,del_proyecto", [
+    ("ana", [], probabilidades(documentos=0.9), False, True),
+    ("ana", CONVERSADO, probabilidades(), True, True),
+    ("anonimo", CONVERSADO, probabilidades(), False, True),        # esa conversación puede ser de otra persona
+    ("ana", [], Clasificacion(causa="caído"), False, False),       # nadie dijo que sea del proyecto
+])
+def test_si_no_encuentra_el_modelo_lo_sabe(chat, usuario, previos, clasificacion, completa, del_proyecto):
+    chat.conversaciones.mensajes += previos
+    chat.clasificacion = clasificacion
+    con_fragmentos(chat, fuente("lejos", 0.79))
+    chat.guion(general=[dice("No tengo esa información.")])
+    r = chat.preguntar("¿y eso cómo se hace?", usuario=usuario)
+    recibido = entregado(chat)
+    assert recibido["resultados"] == [] and recibido["nota"].startswith(SIN_RESULTADOS)
+    assert "di que no tienes esa información" in recibido["nota"]
+    assert (BUSCAR_COMPLETA in recibido["nota"]) == completa
+    assert (ES_DEL_PROYECTO in recibido["nota"]) == del_proyecto
+    assert r["sources"] == [] and r["answer"] == "No tengo esa información."
+
+
+def test_una_busqueda_que_falla_no_cuenta_como_hecha(chat):
+    chat.clasificacion = jev("documentos")
+    chat.herramientas.resultados[BUSCAR] = {"error": "RuntimeError: base caída"}
+    chat.guion(general=[*(pide((BUSCAR, {"texto": f"otra {n}"})) for n in range(3)), dice("Listo.")])
+    assert chat.preguntar(PREGUNTA)["answer"] == "Listo."
+    assert entregado(chat) is None and len(buscadas(chat)) == 4
+
+
+@pytest.mark.parametrize("filas", [FRAGMENTOS, []], ids=["encontró", "no encontró"])
+def test_si_insiste_con_otras_palabras_busca_una_vez_mas_y_responde(chat, filas):
+    chat.clasificacion = jev("documentos")
+    con_fragmentos(chat, *filas)
+    chat.guion(general=[pide((BUSCAR, {"texto": "metas"})), pide((BUSCAR, {"texto": "propósitos"})), dice("Listo.")])
+    assert chat.preguntar(PREGUNTA)["answer"] == "Listo."
+    assert buscadas(chat) == [PREGUNTA, "metas"]
+    assert [e["solo_texto"] for e in chat.envios] == [False, False, True]
+    assert chat.envios[-1]["mensajes"][-1].tool_result == {"nota": NOTA_SIN_MAS_BUSQUEDAS}
+    assert BUSCAR in {t.name for t in chat.envios[-1]["herramientas"]}  # sigue declarada
+
+
+def test_los_topes_se_cambian_en_el_yaml(tmp_path):
+    carpeta = tmp_path / "arquitecturas"
+    shutil.copytree(CARPETA, carpeta, ignore=shutil.ignore_patterns("*.py", "__pycache__"))
+    archivo = carpeta / "un-agente.yaml"
+    texto = archivo.read_text(encoding="utf-8")
+    for antes, despues in (("parecido_minimo: 0.80", "parecido_minimo: 0.875"), ("max_caracteres: 3500", "max_caracteres: 1500"),
+                           ("busquedas_despues: 1", "busquedas_despues: 0"), ("tema_claro: 0.35", "tema_claro: 0.95")):
+        assert texto.count(antes) == 1
+        texto = texto.replace(antes, despues)
+    archivo.write_text(texto, encoding="utf-8")
+    filas = [fuente(f"wiki-{n}", p) | {"content": f"Frase {n}. " * 60} for n, p in enumerate((0.90, 0.89, 0.88, 0.87))]
+    herramientas = car._Herramientas({BUSCAR: {"resultados": filas, "sources": filas}})
+    modelo = Modelo(vueltas=9)
+    motor = AgentOrchestrator(modelo, ToolRegistry([herramientas]), car._Conversaciones([], None),
+                              clasificador=Clasificador(clasifica(datos=0.9)), usuarios=MagicMock(),
+                              definicion=cargar_arquitectura("un-agente", carpeta))
+    salida = motor.respond(PREGUNTA, "ana")
+    assert [f["source"] for f in salida["sources"]] == ["wiki-0", "wiki-1"]  # el tercero llega al mínimo y no cabe
+    assert [ll["nombre"] for ll in herramientas.llamadas].count(BUSCAR) == 1  # ninguna después de la previa
+
+
 # ── JEV: una llamada como máximo, y si falla responde el general con todo ──
 
 @pytest.mark.parametrize("texto,clasificacion,llamadas", [
@@ -168,7 +295,7 @@ def test_apagado_el_general_recibe_todas_las_frases_de_general_txt_en_todas_las_
     encendido = archivo.read_text(encoding="utf-8")
     assert encendido.count("activo: true") == 1
     archivo.write_text(encendido.replace("activo: true", "activo: false"), encoding="utf-8")
-    modelo = Modelo(vueltas=3)
+    modelo = Modelo(vueltas=3 + (tema == "documentos"))  # lo que se buscó antes ya cuenta como una consulta
     motor = AgentOrchestrator(modelo, ToolRegistry([car._Herramientas({})]), car._Conversaciones([], None),
                               clasificador=Clasificador(clasifica(**{tema: 0.9})), usuarios=MagicMock(),
                               definicion=cargar_arquitectura("un-agente", carpeta))
@@ -176,7 +303,8 @@ def test_apagado_el_general_recibe_todas_las_frases_de_general_txt_en_todas_las_
     todas = frases(GENERAL.read_text(encoding="utf-8"))
     assert len(todas) == TOTAL_FRASES and len(modelo.prompts) == 3
     for recibido in modelo.prompts:
-        assert recibido == COMPLETO and not [f for f in todas if f not in recibido]
+        assert recibido.removesuffix(f"\n\n{INDICACION_CIERRE}") == COMPLETO
+        assert not [f for f in todas if f not in recibido]
     # Las herramientas se siguen eligiendo por tema (el doble no registra todas).
     assert set(modelo.recibido[0]["ofrecidas"]) == (FIJAS | PAQUETES[tema]) & set(car.CATALOGO)
 

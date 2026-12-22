@@ -51,6 +51,35 @@ class Ajuste:
 
 
 @dataclass
+class LimiteBusquedas:
+    """Cuántas veces más se ejecuta una herramienta en esta pregunta, después de que una pieza previa ya la
+    usó. Sin esto el modelo seguía buscando lo mismo con otras palabras hasta gastar todas las vueltas."""
+    herramienta: str
+    restantes: int
+    vueltas: int = field(init=False)  # las que puede gastar pidiendo solo esa herramienta
+
+    def __post_init__(self) -> None:
+        self.vueltas = self.restantes
+
+    def frena(self, herramienta: str) -> bool:
+        """Si esta petición ya no se ejecuta."""
+        return herramienta == self.herramienta and not self.restantes
+
+    def contar(self, herramienta: str) -> None:
+        """Anota una que sí se va a ejecutar."""
+        if herramienta == self.herramienta:
+            self.restantes -= 1
+
+    def toca_cerrar(self, pedidas: list[str]) -> bool:
+        """Se llama al final de cada vuelta. True si el modelo volvió a pedir solo esa herramienta cuando ya
+        no le quedaban vueltas para hacerlo: en la siguiente responde con lo que tiene."""
+        if self.herramienta not in pedidas:
+            return False
+        self.vueltas -= 1
+        return self.vueltas < 0 and set(pedidas) == {self.herramienta}
+
+
+@dataclass
 class Turno:
     texto: str
     con_sesion: bool = False
@@ -78,6 +107,7 @@ class Turno:
     detenido: bool = False  # se le acabó el tiempo: nadie espera ya lo que encuentre
     sin_repetir: bool = False  # la opción no_repetir_consultas del agente que responde
     entregadas: set[tuple[str, str]] = field(default_factory=set)  # las consultas que el modelo ya tiene
+    limite_busquedas: LimiteBusquedas | None = None  # lo pone documentos_previos; None: sin límite
 
     def ya_entregada(self, nombre: str, argumentos: dict[str, Any]) -> bool:
         """El agente no repite consultas y el modelo ya tiene en la conversación el resultado de esta,

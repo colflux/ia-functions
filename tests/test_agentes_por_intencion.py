@@ -208,15 +208,16 @@ def test_arranca_solo_con_cambiar_la_variable(abrir, nombre, caplog):
 
 
 # Lo que el general de un-agente tiene de más sobre actual-mejorada.
-PROPIO_DE_UN_AGENTE = {"ajustes": {"lugar_consultado": "resultados_compactos",  # ajuste: delante de cuál va
+PROPIO_DE_UN_AGENTE = {"antes": ("documentos_previos",),
+                       "ajustes": {"lugar_consultado": "resultados_compactos",  # ajuste: delante de cuál va
                                    "documentos_relevantes": "resultados_compactos"}}
 
 
 @pytest.mark.parametrize("nombre", NUEVAS)
 def test_el_general_y_lo_que_no_es_el_chat_son_los_de_actual_mejorada(nombre):
     """Archivos, imágenes y grupos, con sus agentes, prompts y límites; el general y la salida del chat.
-    En un-agente, el general cambia en cómo elige las herramientas, en cómo arma el prompt y en que hace a la
-    vez las consultas de una vuelta, y en nada más."""
+    En un-agente, el general cambia en cómo elige las herramientas, en cómo arma el prompt, en que busca antes en
+    los documentos y en que hace a la vez las consultas de una vuelta, y en nada más."""
     nueva, mejorada = cargar_arquitectura(nombre), cargar_arquitectura("actual-mejorada")
     for entrada in set(mejorada.entradas) - {"texto"}:
         assert nueva.entradas[entrada] == mejorada.entradas[entrada], entrada
@@ -225,6 +226,7 @@ def test_el_general_y_lo_que_no_es_el_chat_son_los_de_actual_mejorada(nombre):
         if (nombre, agente) == ("un-agente", "general"):
             suyo = replace(suyo, prompt=definido.prompt, fragmentos=definido.fragmentos, prompt_por_pregunta=None,
                            consultas_a_la_vez=None,
+                           antes=tuple(p for p in suyo.antes if p.nombre not in PROPIO_DE_UN_AGENTE["antes"]),
                            ajustes=tuple(p for p in suyo.ajustes if p.nombre not in PROPIO_DE_UN_AGENTE["ajustes"]),
                            herramientas=replace(suyo.herramientas,
                                                 primera_vuelta=definido.herramientas.primera_vuelta))

@@ -22,7 +22,9 @@ from app.adapters.llm.registro_consumo import LLMConConsumo
 from app.config import settings
 from app.domain.models import Message, ModelReply, ToolCall, ToolSpec
 from app.domain.ports.llm_provider import LLMProvider, ProveedorNoDisponible
-from app.domain.services.piezas.cierre import INDICACION_CIERRE, NOTA_REPETIDA, es_respuesta
+from app.domain.services.piezas.cierre import (
+    INDICACION_CIERRE, NOTA_REPETIDA, NOTA_SIN_MAS_BUSQUEDAS, es_respuesta,
+)
 from evaluacion.medicion import LLMDeParte, LLMMedido, observar_rechazos
 
 dice, pide = car.dice, car.pide
@@ -238,6 +240,90 @@ def test_tampoco_llega_si_la_escribe_antes_de_la_ultima_vuelta():
 ])
 def test_una_respuesta_de_verdad_si_pasa(texto):
     assert es_respuesta(dice(texto), SITIOS)
+
+
+# ── después de buscar en los documentos antes de preguntar ─────────────────
+
+HALLADO = {"buscar_documentos": {"resultados": [FUENTE], "sources": [FUENTE]}}
+OTRA = ("consultar_mediciones", {"gas": "CH4"})
+
+
+def buscar(texto):
+    return "buscar_documentos", {"texto": texto}
+
+
+def con_previa(despues=1, **opciones):
+    """El general con búsqueda previa; `despues` None es sin límite, como en agentes-union."""
+    limite = {} if despues is None else {"busquedas_despues": despues}
+    previa = [{"documentos_previos": {"parecido_minimo": 0.8, "max_fragmentos": 4, **limite}}]
+    return con(**{"vueltas": 5, "no_repetir_consultas": True, "cierre_obligado": True, **opciones}, antes=previa)
+
+
+def insistir():
+    numeros = iter(range(1000))
+    return lambda: pide(buscar(f"con otras palabras {next(numeros)}"))
+
+
+def ejecutar(modelo, definicion, resultados=HALLADO):
+    respuesta, ejecutadas, _ = preguntar(modelo, definicion, resultados, texto="los objetivos")
+    return respuesta, [e["argumentos"].get("texto", e["nombre"]) for e in ejecutadas]
+
+
+@pytest.mark.parametrize("resultados", [HALLADO, {}], ids=["encontró", "no encontró"])
+@pytest.mark.parametrize("despues,llamadas", [(None, 5), (0, 2), (1, 3), (2, 4)])
+def test_quien_solo_insiste_en_buscar_responde_pronto(despues, llamadas, resultados):
+    """Sin el límite se gastaban las cinco vueltas buscando lo mismo con otras palabras."""
+    modelo = Modelo(insistir(), cierre=dice("Listo."))
+    respuesta, ejecutadas = ejecutar(modelo, con_previa(despues), resultados)
+    assert respuesta["answer"] == "Listo." and len(modelo.llamadas) == llamadas
+    assert len(ejecutadas) == 1 + (4 if despues is None else despues)
+    assert modelo.llamadas[-1]["opciones"] == {"solo_texto": True}
+    assert "buscar_documentos" in modelo.llamadas[-1]["herramientas"]
+
+
+def test_repetir_la_misma_pregunta_tampoco_alarga():
+    modelo = Modelo(pide(buscar("los objetivos")), pide(buscar("las metas")), cierre=dice("Listo."))
+    respuesta, ejecutadas = ejecutar(modelo, con_previa())
+    assert ejecutadas == ["los objetivos", "las metas"]
+    assert respuesta["answer"] == "Listo." and len(modelo.llamadas) == 3
+
+
+@pytest.mark.parametrize("a_la_vez", [{}, {"consultas_a_la_vez": 4}])
+def test_de_varias_busquedas_en_una_vuelta_solo_corre_la_primera(a_la_vez):
+    modelo = Modelo(pide(buscar("uno"), OTRA, buscar("dos"), buscar("tres")), dice("Listo."))
+    _, ejecutadas = ejecutar(modelo, con_previa(**a_la_vez))
+    assert sorted(ejecutadas) == ["consultar_mediciones", "los objetivos", "uno"]
+    assert [r.get("nota") for r in recibidos(modelo)[-2:]] == [NOTA_SIN_MAS_BUSQUEDAS] * 2
+    mensajes = modelo.llamadas[-1]["mensajes"]
+    assert [m.tool_call_id for m in mensajes if m.role == "tool"] == [c.id for m in mensajes for c in m.tool_calls]
+
+
+def test_repetir_una_que_no_se_ejecuto_no_dice_que_ya_tiene_el_resultado():
+    modelo = Modelo(pide(buscar("uno"), buscar("dos")), pide(buscar("dos"), OTRA), dice("Listo."))
+    ejecutar(modelo, con_previa())
+    assert [r.get("nota") for r in recibidos(modelo)][-3:] == [NOTA_SIN_MAS_BUSQUEDAS, NOTA_SIN_MAS_BUSQUEDAS, None]
+
+
+def test_las_demas_herramientas_no_tienen_ese_limite():
+    otras = [("listar_sitios", {"municipio": f"M{n}"}) for n in range(3)]
+    modelo = Modelo(pide(buscar("uno"), otras[0]), pide(buscar("dos"), otras[1]), pide(otras[2]), dice("Listo."))
+    _, ejecutadas = ejecutar(modelo, con_previa())
+    assert ejecutadas == ["los objetivos", "uno", *["listar_sitios"] * 3]
+    assert [ll["opciones"] for ll in modelo.llamadas] == [{}] * 4  # pidió algo más: no toca cerrar
+
+
+def test_si_en_ese_cierre_escribe_una_llamada_sale_el_respaldo():
+    modelo = Modelo(insistir(), cierre=dice(ESCRITAS["código"]))
+    respuesta, _ = ejecutar(modelo, con_previa(cierre_obligado=False))
+    assert respuesta["answer"].startswith(CON_FUENTES) and len(modelo.llamadas) == 3
+
+
+def test_el_limite_es_de_cada_pregunta():
+    modelo = Modelo(pide(buscar("uno")), dice("Listo."), pide(buscar("dos")), dice("Listo."))
+    orquestador, herramientas, _ = motor.armar(con_previa(), modelo, HALLADO)
+    for _ in range(2):
+        orquestador.respond("los objetivos", "ana")
+    assert [ll["argumentos"]["texto"] for ll in herramientas.llamadas] == ["los objetivos", "uno", "los objetivos", "dos"]
 
 
 # ── dentro de los agentes de una mixta ─────────────────────────────────────

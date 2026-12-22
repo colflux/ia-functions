@@ -340,6 +340,11 @@ def _temas(cambiar=lambda d: None, umbral=0.2, carga=0.35, filtro=0.05, disponib
     return cambio
 
 
+def _previos(**opciones):
+    """El general busca antes en los documentos, con esas opciones además de las obligatorias."""
+    return _poner(*GENERAL, "antes", [{"documentos_previos": {"parecido_minimo": 0.8, "max_fragmentos": 3, **opciones}}])
+
+
 POR_PREGUNTA = (*GENERAL, "prompt_por_pregunta")
 BLOQUE = (*POR_PREGUNTA, "bloques", "registro")
 
@@ -473,6 +478,25 @@ CASOS = {
     "documentos previos sin parámetros": (
         _poner(*GENERAL, "antes", ["documentos_previos"]),
         ["agentes.general.antes.documentos_previos", "parecido_minimo"]),
+    "documentos previos con un tope mínimo": (
+        _previos(max_caracteres=100), ["agentes.general.antes.documentos_previos.max_caracteres", "entre 1500 y 20000"]),
+    "documentos previos con demasiadas búsquedas": (
+        _previos(busquedas_despues=6), ["agentes.general.antes.documentos_previos.busquedas_despues", "entre 0 y 5"]),
+    "documentos previos con una opción mal escrita": (
+        _previos(max_caracter=3500), ["agentes.general.antes.documentos_previos", "parámetro desconocido", "max_caracter"]),
+    "documentos previos sin los fragmentos del tema dudoso": (
+        _previos(tema_claro=0.35), ["agentes.general.antes.documentos_previos", "falta «max_fragmentos_sin_tema»"]),
+    "documentos previos sin tema_claro": (
+        _previos(max_fragmentos_sin_tema=2), ["agentes.general.antes.documentos_previos", "falta «tema_claro»"]),
+    "documentos previos con más fragmentos si el tema es dudoso": (
+        _previos(tema_claro=0.35, max_fragmentos_sin_tema=4),
+        ["agentes.general.antes.documentos_previos.max_fragmentos_sin_tema", "max_fragmentos es «3»"]),
+    "documentos previos sin quien detecte los temas": (
+        _previos(tema_claro=0.35, max_fragmentos_sin_tema=2),
+        ["agentes.general.antes.documentos_previos.tema_claro", "detectar_temas"]),
+    "documentos previos con un tema claro sin detectar": (
+        lambda d: (_temas(umbral=0.35)(d), _previos(tema_claro=0.2, max_fragmentos_sin_tema=2)(d)),
+        ["agentes.general.antes.documentos_previos.tema_claro", "al menos el umbral de «detectar_temas»"]),
     "ajuste desconocido": (_poner(*GENERAL, "ajustes", ["resumir"]),
                            ["agentes.general.ajustes", "pieza desconocida", "resumir", "resultados_compactos"]),
     "ajuste sin sus topes": (_poner(*GENERAL, "ajustes", ["resultados_compactos"]),
@@ -815,6 +839,19 @@ def test_prompt_por_pregunta_bien_escrito(carpeta, datos, activo):
     assert [(b.nombre, b.fragmento, b.texto, b.con_herramientas, b.al_pedir_excel) for b in opcion.bloques] == [
         ("registro", "general_registro", registro, ("registrar_medicion",), False),
         ("excel", "general_excel", excel, (), True)]
+
+
+def test_documentos_previos_bien_escritos(carpeta, datos):
+    """Sin las opcionales no aparece ninguna: la pieza trabaja como antes."""
+    def leer(**opciones):
+        _temas()(datos)
+        _previos(**opciones)(datos)
+        (carpeta / "actual.yaml").write_text(yaml.safe_dump(datos), encoding="utf-8")
+        return dict(cargar_arquitectura("actual", carpeta).agentes["general"].antes[0].parametros)
+
+    todas = {"tema_claro": 0.35, "max_fragmentos_sin_tema": 2, "max_caracteres": 3500, "busquedas_despues": 0}
+    assert leer() == {"parecido_minimo": 0.8, "max_fragmentos": 3}
+    assert leer(**todas) == {"parecido_minimo": 0.8, "max_fragmentos": 3, **todas}
 
 
 def test_ajustes_bien_escritos(carpeta, datos):

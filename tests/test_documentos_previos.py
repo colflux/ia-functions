@@ -2,6 +2,8 @@
 
 Sin red ni modelos: el modelo y la búsqueda son dobles; las herramientas de RAG son las de verdad."""
 
+import json
+import re
 import shutil
 
 import pytest
@@ -12,7 +14,9 @@ from app.adapters.arquitectura.cargador import CARPETA, cargar_arquitectura
 from app.adapters.tools.rag_tool_provider import RagToolProvider
 from app.domain.models import ModelReply, RetrievedChunk, ToolCall, ToolSpec
 from app.domain.services.agent_orchestrator import AgentOrchestrator
+from app.domain.services.piezas.documentos_previos import NOTA as NOTA_FRAGMENTOS
 from app.domain.services.piezas.documentos_previos import DocumentosPrevios
+from app.domain.services.piezas.documentos_relevantes import DocumentosRelevantes
 from app.domain.services.piezas.turno import Turno
 from app.domain.services.tool_registry import ToolRegistry
 
@@ -155,3 +159,97 @@ def test_junto_a_diccionario_previo(armar):
     assert {"buscar_diccionario", "buscar_documentos"} <= set(primera["herramientas"])
     assert salida["tools_used"] == ["buscar_diccionario", "buscar_documentos"]
     assert [s["source"] for s in salida["sources"]] == [TERMINO.source, "acta.pdf"]
+
+
+# ── el tope de caracteres ──────────────────────────────────────────────────
+
+TOPE = 3500
+FRASE = "La turba «viva» guarda 3.5 veces más carbono que el suelo seco. "
+
+
+def _filas(*largos, desde=0.9):
+    return [{"source": f"{n}.pdf", "content": (f"Parte {n}. " + FRASE * 200)[:largo], "score": desde - n / 100}
+            for n, largo in enumerate(largos)]
+
+
+def _preparar(filas, archivos=None, ajustes=(), texto=PREGUNTA, **opciones):
+    """El turno después de la pieza, con lo que devuelven la búsqueda y la lista de archivos."""
+    class Herramientas:
+        def call_tool(self, name, arguments):
+            if name == "consultar_archivos_subidos":
+                return {"archivos": archivos, "sources": [{"source": "lista", "content": "", "score": 1.0}]}
+            tambien = {"herramienta": "consultar_archivos_subidos", "argumentos": {"solo_lista": True}}
+            return {"resultados": [dict(f) for f in filas], "sources": [dict(f) for f in filas],
+                    **({"consultar_tambien": tambien} if archivos is not None else {})}
+
+    turno = Turno(texto, ajustes=tuple(ajustes), disponibles=[
+        ToolSpec(n, "", {}) for n in ("buscar_documentos", "consultar_archivos_subidos")])
+    opciones = {"parecido_minimo": 0.8, "max_fragmentos": 4, "max_caracteres": TOPE, **opciones}
+    DocumentosPrevios(Herramientas(), **opciones).preparar(turno)
+    return turno
+
+
+def _entregados(turno):
+    return {m.tool_name: m.tool_result for m in turno.mensajes if m.role == "tool"}
+
+
+def _caracteres(turno):
+    """Lo que leerá el modelo, como lo escriben los proveedores."""
+    return sum(len(json.dumps(r, ensure_ascii=False)) for r in _entregados(turno).values())
+
+
+@pytest.mark.parametrize("largos,quedan", [
+    ((500, 500, 500, 500), 4), ((900, 900, 900, 900), 3), ((1400, 1400, 900), 2), ((3000, 900), 1), ((9000, 100), 1)])
+def test_lo_que_entrega_nunca_pasa_del_tope(largos, quedan):
+    filas = _filas(*largos)
+    assert sum(largos) <= 2000 or _caracteres(_preparar(filas, max_caracteres=None)) > TOPE - 600
+    turno = _preparar(filas)
+    assert _caracteres(turno) <= TOPE
+    entregados = _entregados(turno)["buscar_documentos"]["resultados"]
+    assert [f["source"] for f in entregados] == [f"{n}.pdf" for n in range(quedan)]  # se van los menos parecidos
+    assert [f["source"] for f in turno.fuentes] == [f"{n}.pdf" for n in range(quedan)]  # y no se citan
+
+
+def test_si_el_primero_solo_ya_se_pasa_se_corta_en_un_fin_de_frase():
+    turno = _preparar(_filas(9000))
+    (unico,) = _entregados(turno)["buscar_documentos"]["resultados"]
+    assert TOPE - 200 < _caracteres(turno) <= TOPE
+    assert unico["content"].endswith("que el suelo seco.")  # y no en el punto de «3.5»
+
+
+@pytest.mark.parametrize("contenido", ["palabra " * 1000, "\n\"" * 4000, "x" * 9000])
+def test_un_texto_sin_frases_tampoco_pasa_del_tope(contenido):
+    turno = _preparar([{"source": "a.pdf", "content": contenido, "score": 0.9}])
+    assert _caracteres(turno) <= TOPE and _entregados(turno)["buscar_documentos"]["resultados"]
+
+
+@pytest.mark.parametrize("cuantos,va", [(5, True), (200, False)])
+def test_la_lista_de_archivos_cuenta_en_el_tope(cuantos, va):
+    """Si ocupa más de la mitad no va, y el modelo sabe que la puede pedir."""
+    turno = _preparar(_filas(900, 900, 900), archivos=[{"archivo": f"entrevista {n}.pdf"} for n in range(cuantos)],
+                      texto="entrevistas")
+    entregados = _entregados(turno)
+    assert _caracteres(turno) <= TOPE and ("consultar_archivos_subidos" in entregados) == va
+    assert ("consultar_archivos_subidos no cabe" in entregados["buscar_documentos"]["nota"]) != va
+    assert ("lista" in [f["source"] for f in turno.fuentes]) == va
+
+
+def test_sin_tope_se_entrega_todo_como_antes():
+    turno = _preparar(_filas(*[1400] * 4), max_caracteres=None)
+    assert _caracteres(turno) > TOPE and len(turno.fuentes) == 4
+    assert _entregados(turno)["buscar_documentos"]["nota"] == NOTA_FRAGMENTOS and turno.limite_busquedas is None
+
+
+def test_respeta_documentos_relevantes_y_no_cita_lo_que_descarta():
+    filas = _filas(500, 500, 500)
+    filas[2]["score"] = 0.81  # a más de 0,04 del mejor
+    turno = _preparar(filas, ajustes=[DocumentosRelevantes(max_fragmentos=4, margen=0.04)])
+    assert [f["source"] for f in _entregados(turno)["buscar_documentos"]["resultados"]] == ["0.pdf", "1.pdf"]
+    assert [f["source"] for f in turno.fuentes] == ["0.pdf", "1.pdf"]
+
+
+def test_sin_resultados_tambien_llega_la_lista_de_archivos():
+    """«entrevistas» puede preguntar qué hay: decir que no está sería falso."""
+    turno = _preparar([], archivos=[{"archivo": "entrevista.pdf"}], texto="entrevistas", busquedas_despues=1)
+    assert list(_entregados(turno)) == ["buscar_documentos", "consultar_archivos_subidos"]
+    assert not re.search("no cabe", _entregados(turno)["buscar_documentos"]["nota"])

@@ -115,14 +115,14 @@ def preguntar(chat, veces=1):
                         dice("Esto hace.")])
     respuesta = chat.preguntar(PREGUNTA)
     visto = [m.tool_result for m in chat.envios[-1]["mensajes"] if m.tool_name == "buscar_documentos"
-             and m.role == "tool"]
+             and m.role == "tool" and "resultados" in m.tool_result]
     return [[f["source"] for f in r["resultados"]] for r in visto], [s["source"] for s in respuesta["sources"]]
 
 
 @pytest.mark.parametrize("veces", [1, 2])
 def test_en_un_agente_el_modelo_recibe_y_se_cita_lo_mismo(abrir, veces):  # noqa: F811
     vistos, citadas = preguntar(abrir("un-agente"), veces)
-    assert vistos == [["a", "b", "plan"]] * veces
+    assert vistos == [["a", "plan"], ["a", "b", "plan"]]
     assert citadas == ["plan", "a", "b"]  # las citas siguen ordenadas por parecido
 
 
