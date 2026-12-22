@@ -42,7 +42,11 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://ollama:11434"
     ollama_model: str = "llama3.1"
 
-    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    # JEV, de TypeSafe: clasificador de tema e intención. Solo la necesitan las arquitecturas que
+    # lo usan, y la versión de JEV va en su YAML. El juez de la evaluación lee la misma variable.
+    typesafe_api_key: str = ""
+
+    embedding_model: str ="sentence-transformers/all-MiniLM-L6-v2"
 
     database_url: str = "postgresql://colflux:colflux@db:5432/colflux_ia"
 
@@ -84,7 +88,7 @@ class Settings(BaseSettings):
     class Config:
         env_file = ".env"
         # El .env es compartido: también trae variables de docker-compose (puertos, Postgres,
-        # Telegram) y de la evaluación (EVAL_API_PUBLICA_URL, TYPESAFE_API_KEY). Fuera de Docker,
+        # Telegram) y de la evaluación (EVAL_API_PUBLICA_URL, JUEZ_MODELO). Fuera de Docker,
         # pydantic-settings rechazaría esas líneas del archivo; se ignoran, como ya pasa con el
         # entorno (una errata en un nombre tampoco avisa: entorno.verificar revisa la llave del bot).
         extra = "ignore"

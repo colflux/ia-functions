@@ -1,0 +1,5 @@
+Pregunta: ¿La persona quiere registrar, dictar o corregir una medición suya?
+
+Sí: Pide anotar, guardar, reportar o corregir un valor que midió; dicta uno con su lugar o su fecha; avisa que tiene lecturas para entregar o pregunta cómo dictarlas; o completa los datos de una medición que venía dictando.
+
+No: Pide ver o comparar mediciones que ya están registradas, quiere subir un documento, una foto o un audio, o solo describe el terreno sin querer que se anote un valor.

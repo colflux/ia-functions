@@ -23,3 +23,5 @@ Pillow>=10
 # Transcripción local de audios de los grupos de Telegram
 faster-whisper==1.2.1
 PyYAML==6.0.2
+# JEV, el clasificador de tema e intención: la misma versión de evaluacion/requirements-juez.txt
+typesafe-sdk==0.7.2

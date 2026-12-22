@@ -29,6 +29,7 @@ logger = logging.getLogger("uvicorn.error")
 ORIGEN_PRODUCCION = "produccion"
 ORIGEN_EVALUACION = "evaluacion"  # las corridas de evaluacion/: la alerta diaria no las suma
 USUARIO_ANONIMO = "anonimo"
+COMPONENTE_CLASIFICADOR = "clasificador"  # el de tema e intención; suma en la alerta como los demás
 
 
 def es_anonimo(usuario: str | None) -> bool:

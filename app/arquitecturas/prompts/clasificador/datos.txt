@@ -1,0 +1,5 @@
+Pregunta: ¿Para responder hay que consultar mediciones registradas o los sitios de medición?
+
+Sí: Pide valores, promedios, fechas, comparaciones, listas o un Excel de lo medido (gases, temperatura, humedad, nivel del agua, carbono, biomasa); o pregunta qué puntos, sitios, veredas o municipios hay, dónde quedan o si tienen datos.
+
+No: Solo pregunta qué significa algo, pide información del proyecto, de un documento o de un grupo, o solo quiere anotar una medición propia sin consultar las que ya hay.

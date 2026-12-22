@@ -21,12 +21,14 @@ pytest.importorskip("psycopg")
 pytest.importorskip("fastapi")
 pytest.importorskip("pydantic_settings")
 
+from app.adapters.clasificacion.consumo import ClasificadorConConsumo  # noqa: E402
 from app.adapters.llm.registro_consumo import ImagenesConConsumo, LLMConConsumo  # noqa: E402
 # Las rutas se importan antes de sustituir nada en el container: así toman sus funciones reales.
 from app.api import grupos, routes  # noqa: E402,F401
 from app.bootstrap import container as c  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.domain.models import Consumo, ModelReply, RegistroConsumo, TotalConsumo  # noqa: E402
+from app.domain.ports.clasificador_intencion import Clasificacion, ClasificadorIntencion  # noqa: E402
 from app.domain.ports.consumo_repository import ConsumoRepository  # noqa: E402
 from app.domain.ports.llm_provider import LLMProvider  # noqa: E402
 from app.domain.services.consumo import (  # noqa: E402
@@ -222,6 +224,44 @@ def test_un_error_del_modelo_se_propaga_igual_y_no_deja_fila():
     with pytest.raises(ValueError):
         LLMConConsumo(roto, "orquestador", repo, "produccion").converse([], [])
     assert repo.registros == []
+
+
+class ClasificadorFalso(ClasificadorIntencion):
+    def __init__(self, clasificacion: Clasificacion) -> None:
+        self.clasificacion = clasificacion
+
+    def clasificar(self, pregunta, anterior=None):
+        return self.clasificacion
+
+
+def test_el_clasificador_deja_su_fila_y_suma_en_la_alerta_diaria():
+    repo = RepoMemoria()
+    hecha = Clasificacion(0.9, {"datos": 0.8}, consumo=Consumo("typesafe", "jev-1.13.0", 900, 5, 0.3, 0.6))
+    clasificador = ClasificadorConConsumo(ClasificadorFalso(hecha), repo, "produccion")
+    with en_conversacion("c-1", "usuario-1"):
+        assert clasificador.clasificar("¿qué es una turbera?") is hecha
+    (fila,) = repo.registros
+    assert (fila.componente, fila.origen, fila.proveedor, fila.modelo) == (
+        "clasificador", "produccion", "typesafe", "jev-1.13.0")
+    assert (fila.tokens_entrada, fila.tokens_salida, fila.latencia_s, fila.costo_usd) == (900, 5, 0.3, 0.6)
+    assert (fila.conversacion_id, fila.usuario) == ("c-1", "usuario-1")
+
+    LLMConConsumo(LLMFalso(), "orquestador", repo, "produccion").converse([], [])
+    with en_conversacion(None, None, origen="evaluacion"):
+        clasificador.clasificar("otra")
+    hoy = datetime.now(ZONA).date()
+    alerta = revisar_consumo_diario(repo, hoy, ZONA, umbral_usd=0.5, umbral_tokens=0)
+    assert alerta.superada and alerta.total.llamadas == 2  # la de evaluación no cuenta
+    assert alerta.total.costo_usd == pytest.approx(0.6012)
+
+
+def test_el_clasificador_sin_llamada_no_deja_fila_y_un_registro_caido_no_lo_afecta():
+    repo = RepoMemoria()
+    sin_llamada = Clasificacion(causa="sin llave válida")
+    assert ClasificadorConConsumo(ClasificadorFalso(sin_llamada), repo, "produccion").clasificar("x") is sin_llamada
+    assert repo.registros == []
+    hecha = Clasificacion(0.9, {}, consumo=Consumo("typesafe", "jev-1.13.0", 1, 1))
+    assert ClasificadorConConsumo(ClasificadorFalso(hecha), RepoQueFalla(), "produccion").clasificar("x") is hecha
 
 
 # ── conversacion_id ───────────────────────────────────────────────────────
