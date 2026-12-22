@@ -4,12 +4,12 @@ Va por su endpoint compatible con OpenAI, con la imagen en base64 dentro del men
 pregunta y cómo se lee la respuesta es de quien la usa (app/domain/services/piezas)."""
 import base64
 import logging
-import re
 import time
 
-from openai import APIError, APIStatusError, OpenAI
+from openai import APIError, OpenAI
 
 from app.adapters.llm.consumo import construir_consumo
+from app.adapters.llm.errores import causa
 from app.adapters.llm.gemini import BASE_URL
 from app.domain.models import ModelReply
 from app.domain.ports.image_model import ImageModel
@@ -27,18 +27,6 @@ class _SinImagenes(logging.Filter):
 
 
 logging.getLogger("openai._base_client").addFilter(_SinImagenes())
-
-
-def _causa(exc: APIError) -> str:
-    """Qué falló, sin el mensaje de Gemini: puede repetir la llave («Consumer 'api_key:…' has
-    been suspended») o un trozo de la imagen («Invalid value at …»)."""
-    if not isinstance(exc, APIStatusError):
-        return type(exc).__name__
-    cuerpo = exc.body[0] if isinstance(exc.body, list) and exc.body else exc.body
-    error = cuerpo.get("error", cuerpo) if isinstance(cuerpo, dict) else None
-    estado = error.get("status") if isinstance(error, dict) else None
-    conocido = isinstance(estado, str) and re.fullmatch(r"[A-Z_]{3,40}", estado)
-    return f"HTTP {exc.status_code}" + (f" {estado}" if conocido else "")
 
 
 class GeminiImagenes(ImageModel):
@@ -60,7 +48,7 @@ class GeminiImagenes(ImageModel):
                 ]}],
             )
         except APIError as exc:
-            raise ProveedorNoDisponible(f"gemini: {_causa(exc)}") from None
+            raise ProveedorNoDisponible(f"gemini: {causa(exc)}") from None
         # Sin opciones (Gemini bloqueó la respuesta) es una respuesta vacía, que también se cobra.
         texto = (respuesta.choices[0].message.content if respuesta.choices else None) or ""
         uso = respuesta.usage

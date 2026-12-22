@@ -3,7 +3,6 @@ concretas y decide, según config.py, cuál usar detrás de cada puerto."""
 
 import hashlib
 import logging
-import sys
 import threading
 import time
 from functools import lru_cache
@@ -333,7 +332,8 @@ def armar_tool_registry(top_k: int | None = None, min_score: float | None = None
             # Degradación controlada: si un servidor MCP no responde (o no
             # está desplegado todavía), el agente sigue funcionando solo
             # con RAG en vez de caerse.
-            print(f"[mcp] no se pudo conectar a '{name}' ({url}): {exc}", file=sys.stderr)
+            logger.warning("MCP el servidor «%s» no responde (%s): el chat sigue sin sus herramientas",
+                           _visible(name), type(exc).__name__)
     return ToolRegistry(providers)
 
 

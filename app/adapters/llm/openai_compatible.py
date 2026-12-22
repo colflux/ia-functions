@@ -18,6 +18,7 @@ import time
 from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 
 from app.adapters.llm.consumo import construir_consumo
+from app.adapters.llm.errores import causa
 from app.adapters.llm._openai_compat import (
     parse_openai_tool_calls,
     to_openai_messages,
@@ -77,10 +78,10 @@ class OpenAICompatibleProvider(LLMProvider):
                 except (TypeError, ValueError):
                     espera = PAUSA_CUOTA
             nivel = logging.WARNING if exc.status_code in (402, 413, 429) or exc.status_code >= 500 else logging.ERROR
-            logger.log(nivel, "LLM %s rechazó la llamada: HTTP %s %s", self.nombre, exc.status_code, str(exc)[:300])
-            raise ProveedorNoDisponible(f"{self.nombre}: HTTP {exc.status_code}", espera) from exc
+            logger.log(nivel, "LLM %s rechazó la llamada: %s", self.nombre, causa(exc))
+            raise ProveedorNoDisponible(f"{self.nombre}: {causa(exc)}", espera) from None
         except (APIConnectionError, APITimeoutError) as exc:
-            raise ProveedorNoDisponible(f"{self.nombre}: {type(exc).__name__}") from exc
+            raise ProveedorNoDisponible(f"{self.nombre}: {causa(exc)}") from None
         message = response.choices[0].message
         raw_tool_calls = [
             {"id": tc.id, "function": {"name": tc.function.name, "arguments": tc.function.arguments}}

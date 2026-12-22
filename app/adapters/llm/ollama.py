@@ -5,6 +5,7 @@ import requests
 
 from app.adapters.llm._openai_compat import to_openai_messages, to_openai_tools, to_reply
 from app.adapters.llm.consumo import construir_consumo
+from app.adapters.llm.errores import ErrorProveedor, causa
 from app.config import settings
 from app.domain.models import Message, ModelReply, ToolCall, ToolSpec
 from app.domain.ports.llm_provider import LLMProvider
@@ -23,17 +24,20 @@ class OllamaProvider(LLMProvider):
     ) -> ModelReply:
         inicio = time.monotonic()
         msgs = to_openai_messages(messages, system)
-        response = requests.post(
-            f"{self._base_url}/api/chat",
-            json={
-                "model": self._model,
-                "messages": msgs,
-                "tools": to_openai_tools(tools) if tools else None,
-                "stream": False,
-            },
-            timeout=120,
-        )
-        response.raise_for_status()
+        try:
+            response = requests.post(
+                f"{self._base_url}/api/chat",
+                json={
+                    "model": self._model,
+                    "messages": msgs,
+                    "tools": to_openai_tools(tools) if tools else None,
+                    "stream": False,
+                },
+                timeout=120,
+            )
+            response.raise_for_status()
+        except requests.RequestException as exc:
+            raise ErrorProveedor(f"ollama: {causa(exc)}") from None
         datos = response.json()
         message = datos.get("message", {})
 

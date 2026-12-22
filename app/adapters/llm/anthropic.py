@@ -4,6 +4,7 @@ import time
 import anthropic
 
 from app.adapters.llm.consumo import construir_consumo
+from app.adapters.llm.errores import ErrorProveedor, causa
 from app.config import settings
 from app.domain.models import Message, ModelReply, ToolCall, ToolSpec
 from app.domain.ports.llm_provider import LLMProvider
@@ -59,13 +60,16 @@ class AnthropicProvider(LLMProvider):
             kwargs["tools"] = _to_anthropic_tools(tools)
 
         inicio = time.monotonic()
-        response = self._client.messages.create(
-            model=self._model,
-            max_tokens=1024,
-            system=system or "",
-            messages=_to_anthropic_messages(messages),
-            **kwargs,
-        )
+        try:
+            response = self._client.messages.create(
+                model=self._model,
+                max_tokens=1024,
+                system=system or "",
+                messages=_to_anthropic_messages(messages),
+                **kwargs,
+            )
+        except anthropic.APIError as exc:
+            raise ErrorProveedor(f"anthropic: {causa(exc)}") from None
 
         text = "".join(b.text for b in response.content if b.type == "text")
         tool_calls = [
