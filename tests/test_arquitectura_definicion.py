@@ -305,6 +305,28 @@ def _clasifica(filtro=0.2, intencion=0.6, clasificador=JEV, sin_rutas=(), pasos=
     return cambio
 
 
+MIXTA = (*TEXTO, "rutas", "mixta")
+
+
+def _a_la_vez(cambiar=lambda d: None):
+    """La ruta «mixta» con tres agentes y su unión; sin cambios es una arquitectura válida."""
+    def cambio(d):
+        _clasifica()(d)
+        for nombre in ("datos", "documentos", "campo"):
+            d["agentes"][nombre] = {"modelo": "env_texto", "prompt": ["general"], "max_vueltas": 3,
+                                    "herramientas": {"disponibles": ["listar_sitios"]}}
+        d["agentes"]["union"] = {"modelo": "env_texto", "prompt": ["general"]}
+        d["entradas"]["texto"]["rutas"]["mixta"] = {
+            "agentes": {t: t for t in ("datos", "documentos", "campo")}, "union": "union", "max_agentes": 3,
+            "segundos_por_agente": 30, "diccionario": {"parecido_minimo": 0.86, "max_terminos": 2}}
+        cambiar(d)
+    return cambio
+
+
+def _con_ruta_de_carga(d):
+    d["entradas"]["texto"]["rutas"]["carga"] = {"agente": "campo"}
+
+
 # caso: (cambio sobre actual.yaml, lo que el mensaje debe nombrar: lugar, regla y valor)
 CASOS = {
     "pieza desconocida": (_poner(*TEXTO, "salida", ["resumir"]),
@@ -476,6 +498,50 @@ CASOS = {
                                       ["clasificador.modelo", "versión fija", "jev-latest"]),
     "clasificador con llave": (_clasifica(clasificador={**JEV, "api_key": "abc"}),
                                ["clasificador", "clave desconocida", "api_key"]),
+    # Varios agentes a la vez
+    "a la vez: tema carga": (_a_la_vez(_poner(*MIXTA, "agentes", {"datos": "datos", "campo": "campo", "carga": "general",
+                                                                  "documentos": "documentos"})),
+                             ["entradas.texto.rutas.mixta.agentes", "«carga» no puede ir aquí"]),
+    "a la vez: agente con la herramienta de carga": (
+        _a_la_vez(_poner("agentes", "campo", "herramientas", "disponibles", ["registrar_medicion"])),
+        ["rutas.mixta.agentes.campo", "«campo» no puede ir aquí", "registrar_medicion"]),
+    "a la vez: agente con todas las herramientas": (
+        _a_la_vez(_poner("agentes", "campo", "herramientas", "disponibles", "todas")),
+        ["rutas.mixta.agentes.campo", "«campo» no puede ir aquí", "registrar_medicion"]),
+    "a la vez: el agente de la ruta carga": (_a_la_vez(_con_ruta_de_carga),
+                                             ["rutas.mixta.agentes.campo", "es el de la ruta «carga»"]),
+    "a la vez: sin unión": (_a_la_vez(lambda d: (_quitar(*MIXTA, "union")(d), _quitar("agentes", "union")(d))),
+                            ["entradas.texto.rutas.mixta", "falta la clave «union»"]),
+    "a la vez: unión inexistente": (
+        _a_la_vez(lambda d: (_poner(*MIXTA, "union", "nadie")(d), _quitar("agentes", "union")(d))),
+        ["rutas.mixta.union", "nadie", "no existe"]),
+    "a la vez: unión con herramientas": (
+        _a_la_vez(_poner("agentes", "union", "herramientas", {"disponibles": ["listar_sitios"]})),
+        ["agentes.union", "clave desconocida", "herramientas"]),
+    "a la vez: más agentes que el máximo": (_a_la_vez(_poner(*MIXTA, "max_agentes", 2)),
+                                            ["rutas.mixta.agentes", "son 3 agentes", "max_agentes es 2"]),
+    "a la vez: máximo fuera de rango": (_a_la_vez(_poner(*MIXTA, "max_agentes", 4)),
+                                        ["rutas.mixta.max_agentes", "entre 2 y 3", "4"]),
+    "a la vez: un solo agente": (
+        _a_la_vez(lambda d: (_poner(*MIXTA, "agentes", {"datos": "datos", "campo": "datos"})(d),
+                             _quitar("agentes", "campo")(d), _quitar("agentes", "documentos")(d))),
+        ["rutas.mixta.agentes", "al menos 2 agentes distintos", "datos"]),
+    "a la vez: tema desconocido": (_a_la_vez(_poner(*MIXTA, "agentes", "clima", "campo")),
+                                   ["rutas.mixta.agentes", "tema desconocido", "clima"]),
+    "a la vez: sin tiempo": (_a_la_vez(_quitar(*MIXTA, "segundos_por_agente")),
+                             ["entradas.texto.rutas.mixta", "falta la clave «segundos_por_agente»"]),
+    "a la vez: tiempo fuera de rango": (_a_la_vez(_poner(*MIXTA, "segundos_por_agente", 600)),
+                                        ["rutas.mixta.segundos_por_agente", "entre 5 y 60", "600"]),
+    "a la vez: diccionario sin umbral": (_a_la_vez(_quitar(*MIXTA, "diccionario", "parecido_minimo")),
+                                         ["rutas.mixta.diccionario", "falta el parámetro «parecido_minimo»"]),
+    "a la vez: en otra ruta": (
+        _a_la_vez(lambda d: d["entradas"]["texto"]["rutas"].update(datos=d["entradas"]["texto"]["rutas"]["mixta"],
+                                                                   mixta=dict(AGENTE))),
+        ["entradas.texto.rutas.datos", "solo la ruta «mixta»"]),
+    "a la vez: por_defecto sin agente": (
+        _a_la_vez(lambda d: (_poner(*TEXTO, "rutas", "por_defecto", {"respuesta": "fija"})(d),
+                             d.update(respuestas={"fija": "Hola"}))),
+        ["entradas.texto.rutas.por_defecto", "debe llevar a un agente"]),
 }
 
 
@@ -498,7 +564,7 @@ def test_una_sola_falla_da_un_solo_error(carpeta, datos):
                  "filtro sin la ruta fuera", "intención sin sus rutas", "filtro con un agente en vez de rutas",
                  "filtro sin umbral", "umbral del filtro fuera de rango", "rechazar exige menos que elegir",
                  "saludos después de clasificar", "pasos sin clasificador", "clasificador que nadie usa",
-                 "clasificador sin versión fija"):
+                 "clasificador sin versión fija", *(c for c in CASOS if c.startswith("a la vez: "))):
         propios = copy.deepcopy(datos)
         CASOS[caso][0](propios)
         assert len(errores_de(carpeta, propios).splitlines()) == 2, caso
@@ -511,6 +577,18 @@ def test_pasos_que_clasifican_bien_escritos(carpeta, datos, filtro, intencion):
     a = cargar_arquitectura("actual", carpeta)
     assert [dict(p.parametros) for p in a.entradas["texto"].pasos] == [{}, {"umbral": filtro}, {"umbral": intencion}]
     assert (a.clasificador.proveedor, a.clasificador.modelo) == ("jev", "jev-1.13.0")
+
+
+def test_varios_agentes_a_la_vez_bien_escritos(carpeta, datos):
+    _a_la_vez()(datos)
+    (carpeta / "actual.yaml").write_text(yaml.safe_dump(datos), encoding="utf-8")
+    texto = cargar_arquitectura("actual", carpeta).entradas["texto"]
+    varios = texto.rutas["mixta"].varios
+    assert dict(varios.agentes) == {t: t for t in ("datos", "documentos", "campo")}
+    assert (varios.union, varios.max_agentes, varios.segundos_por_agente) == ("union", 3, 30)
+    assert dict(varios.diccionario) == {"parecido_minimo": 0.86, "max_terminos": 2}
+    assert sorted(texto.rutas["mixta"].agentes) == ["campo", "datos", "documentos", "union"]
+    assert sorted(texto.agentes) == ["campo", "datos", "documentos", "general", "union"]
 
 
 def test_perfil_de_gemini_sin_respaldo_sirve_para_imagenes(carpeta, datos):
@@ -540,9 +618,10 @@ def test_un_validador_no_falla_con_tipos_raros(carpeta, datos):
             yield from caminos(nodo[clave], (*previo, clave))
 
     # Lo que actual.yaml no trae, para recorrerlo también.
+    _a_la_vez()(datos)
     datos["modelos"] = {"p": {"proveedor": "groq", "modelo": "m", "respaldo": ["gemini"]}}
     datos["respuestas"] = {"fuera": "Hola"}
-    datos["entradas"]["texto"]["rutas"] = {"por_defecto": {"agente": "general"}, "fuera": {"respuesta": "fuera"}}
+    datos["entradas"]["texto"]["rutas"]["fuera"] = {"respuesta": "fuera"}
     todos = list(caminos(datos))
     assert len(todos) > 80
     for camino in todos:

@@ -13,7 +13,7 @@ from typing import Any
 from app.domain.arquitectura import catalogo as cat
 from app.domain.arquitectura.definicion import (
     Agente, Arquitectura, Entrada, ErrorArquitectura, Herramientas, PerfilClasificador, PerfilModelo, Pieza,
-    PrimeraVuelta, Ruta,
+    PrimeraVuelta, Ruta, VariosAgentes,
 )
 from app.domain.arquitectura.llaves import parece_llave, visible
 from app.domain.arquitectura.prompts import huecos, unir
@@ -28,6 +28,7 @@ _CLAVES_AGENTE = {
     cat.TEXTO: ("modelo", "prompt"),
     cat.IMAGEN: ("modelo", "instrucciones"),
 }
+_CLAVES_VARIOS = ("agentes", "union", *cat.TOPES_VARIOS, "diccionario")
 _LISTAS_PRIMERA_VUELTA = ("siempre", "con_sesion", "si_pide_excel")
 _QUE_ES = {cat.CHAT: "el chat", cat.TEXTO: "texto", cat.IMAGEN: "imágenes"}
 
@@ -112,6 +113,8 @@ class _Validador:
         entradas = self._entradas(datos)
         clasificador = self._clasificador(datos)
         agentes = {clave: self._agente(clave, crudo) for clave, crudo in self._agentes.items()}
+        if "texto" in entradas:
+            self._sin_carga_a_la_vez(entradas["texto"].rutas, agentes)
         if self.errores:
             return None
         return Arquitectura(declarado, descripcion.strip(), MappingProxyType(entradas), MappingProxyType(agentes),
@@ -248,6 +251,9 @@ class _Validador:
             self._identificador(nombre, lugar)
             if not self._mapa(cruda, suyo):
                 continue
+            if "agentes" in cruda:
+                rutas[nombre] = Ruta(nombre, varios=self._varios(nombre, cruda, suyo))
+                continue
             self._claves(cruda, suyo, ("agente", "respuesta"), ())
             if ("agente" in cruda) == ("respuesta" in cruda):
                 self.error(suyo, f"lleva «agente» o «respuesta», uno de los dos: {visible(dict(cruda))}")
@@ -260,16 +266,66 @@ class _Validador:
                 self.error(f"{suyo}.respuesta", f"la respuesta {visible(respuesta)} no existe; "
                                                 f"respuestas: {_lista(_seguros(self._respuestas))}")
             rutas[nombre] = Ruta(nombre, respuesta=respuesta)
+        general = rutas.get(cat.RUTA_POR_DEFECTO)
+        if general and general.respuesta and any(r.varios for r in rutas.values()):
+            self.error(_dentro(lugar, cat.RUTA_POR_DEFECTO), "debe llevar a un agente: es el que responde si fallan "
+                                                             f"los de «{cat.RUTA_MIXTA}»")
         return rutas
 
-    def _usar_agente(self, crudo: Mapping, lugar: str, uso: str, instruccion: str | None = None) -> str:
-        """Lee la clave «agente» y anota que ese agente trabaja en `uso`."""
-        agente = self._texto(crudo, "agente", lugar)
+    def _varios(self, nombre: Any, cruda: Mapping, lugar: str) -> VariosAgentes:
+        """La ruta de las mixtas: un agente por tema, a la vez, y otro que une lo que encuentran."""
+        if nombre != cat.RUTA_MIXTA:
+            self.error(lugar, f"solo la ruta «{cat.RUTA_MIXTA}» puede llevar «agentes»; aquí va «agente» o «respuesta»")
+        self._claves(cruda, lugar, _CLAVES_VARIOS, _CLAVES_VARIOS)
+        topes = {clave: self._numero(cruda, clave, lugar, parametro) if clave in cruda else 0
+                 for clave, parametro in cat.TOPES_VARIOS.items()}
+        agentes, suyo = {}, f"{lugar}.agentes"
+        if self._mapa(cruda["agentes"], suyo):
+            for tema in cruda["agentes"]:
+                if tema == cat.RUTA_CARGA:
+                    self.error(suyo, f"«{cat.RUTA_CARGA}» no puede ir aquí: registrar una medición no se mezcla con "
+                                     "otra cosa")
+                elif tema not in cat.TEMAS_A_LA_VEZ:
+                    self.error(suyo, f"tema desconocido {visible(tema)}; opciones: {_lista(cat.TEMAS_A_LA_VEZ)}")
+                else:
+                    agentes[tema] = self._usar_agente(cruda["agentes"], suyo, "texto", clave=tema)
+            distintos = list(dict.fromkeys(a for a in agentes.values() if a))
+            if topes["max_agentes"] and len(distintos) > topes["max_agentes"]:
+                self.error(suyo, f"son {len(distintos)} agentes ({_lista(_seguros(distintos))}) y max_agentes es "
+                                 f"{topes['max_agentes']}")
+            elif len(distintos) < cat.MIN_AGENTES_A_LA_VEZ and len(agentes) == len(cruda["agentes"]):
+                self.error(suyo, f"deben ser al menos {cat.MIN_AGENTES_A_LA_VEZ} agentes distintos, y hay: "
+                                 f"{_lista(_seguros(distintos))}")
+        union = self._usar_agente(cruda, lugar, "union", clave="union")
+        diccionario = self._valores(cat.DICCIONARIO_COMUN, cruda["diccionario"], f"{lugar}.diccionario") \
+            if "diccionario" in cruda else {}
+        return VariosAgentes(MappingProxyType(agentes), union, diccionario=MappingProxyType(diccionario), **topes)
+
+    def _sin_carga_a_la_vez(self, rutas: Mapping[str, Ruta], agentes: Mapping[str, Agente | None]) -> None:
+        """Quien registra mediciones no trabaja a la vez con otros, tampoco si entra con otro tema."""
+        de_carga = rutas[cat.RUTA_CARGA].agente if cat.RUTA_CARGA in rutas else None
+        for ruta in rutas.values():
+            for tema, nombre in (ruta.varios.agentes if ruta.varios else {}).items():
+                suyas = agentes[nombre].herramientas if agentes.get(nombre) else None
+                if suyas and (suyas.disponibles is None or cat.HERRAMIENTA_DE_CARGA in suyas.disponibles):
+                    motivo = f"tiene la herramienta «{cat.HERRAMIENTA_DE_CARGA}»"
+                elif nombre and nombre == de_carga:
+                    motivo = f"es el de la ruta «{cat.RUTA_CARGA}»"
+                else:
+                    continue
+                self.error(f"entradas.texto.rutas.{ruta.nombre}.agentes.{tema}",
+                           f"el agente {visible(nombre)} no puede ir aquí: {motivo}, y registrar una medición no se "
+                           "mezcla con otra cosa")
+
+    def _usar_agente(self, crudo: Mapping, lugar: str, uso: str, instruccion: str | None = None,
+                     clave: str = "agente") -> str:
+        """Lee en `clave` el nombre de un agente y anota que ese agente trabaja en `uso`."""
+        agente = self._texto(crudo, clave, lugar)
         if not agente:
             return ""
         if agente not in self._agentes:
-            self.error(f"{lugar}.agente", f"el agente {visible(agente)} no existe; "
-                                          f"agentes: {_lista(_seguros(self._agentes))}")
+            self.error(f"{lugar}.{clave}", f"el agente {visible(agente)} no existe; "
+                                           f"agentes: {_lista(_seguros(self._agentes))}")
             return agente
         self._usos.setdefault(agente, []).append((uso, lugar, instruccion))
         return agente
@@ -309,11 +365,18 @@ class _Validador:
 
     def _parametros(self, pieza: str, definida: cat.DefPieza, crudos: Any, lugar: str) -> dict[str, Any]:
         crudos = {} if crudos is None else crudos
+        valores = self._valores(definida.parametros, crudos, lugar)
+        if "agente" in definida.parametros and isinstance(crudos, Mapping) and "agente" in crudos:
+            valores["agente"] = self._usar_agente(crudos, lugar, pieza, valores.get("instruccion"))
+        return valores
+
+    def _valores(self, definidos: Mapping[str, cat.Parametro], crudos: Any, lugar: str) -> dict[str, Any]:
+        """Los parámetros ya comprobados, menos «agente», que depende de quién lo usa."""
         if not self._mapa(crudos, lugar):
             return {}
-        self._claves(crudos, lugar, tuple(definida.parametros), tuple(definida.parametros), que="parámetro")
+        self._claves(crudos, lugar, tuple(definidos), tuple(definidos), que="parámetro")
         valores: dict[str, Any] = {}
-        for nombre, parametro in definida.parametros.items():
+        for nombre, parametro in definidos.items():
             if nombre not in crudos:
                 continue
             if parametro.tipo in (cat.ENTERO, cat.DECIMAL):
@@ -322,8 +385,6 @@ class _Validador:
                 valores[nombre] = self._textos(crudos, nombre, lugar, que="valor", opciones=parametro.opciones)
             elif parametro.tipo == cat.INSTRUCCION:
                 valores[nombre] = self._texto(crudos, nombre, lugar)
-        if "agente" in definida.parametros and "agente" in crudos:
-            valores["agente"] = self._usar_agente(crudos, lugar, pieza, valores.get("instruccion"))
         return valores
 
     # ── agentes ────────────────────────────────────────────────────────────

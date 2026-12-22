@@ -68,11 +68,29 @@ class Agente:
 
 
 @dataclass(frozen=True)
+class VariosAgentes:
+    """Los agentes que trabajan a la vez en una pregunta mixta y el que une lo que encuentran."""
+    agentes: Mapping[str, str]  # tema → agente
+    union: str
+    max_agentes: int
+    segundos_por_agente: int
+    diccionario: Mapping[str, Any]  # los parámetros de la búsqueda previa, común a todos
+
+
+@dataclass(frozen=True)
 class Ruta:
-    """Adónde va un mensaje: a un agente o a una respuesta fija, nunca a los dos."""
+    """Adónde va un mensaje: a un agente, a varios a la vez o a una respuesta fija; solo uno de los tres."""
     nombre: str
     agente: str | None = None
     respuesta: str | None = None
+    varios: VariosAgentes | None = None
+
+    @property
+    def agentes(self) -> tuple[str, ...]:
+        """Todos los que pueden trabajar en ella; el de unión, al final."""
+        if self.varios:
+            return (*dict.fromkeys(self.varios.agentes.values()), self.varios.union)
+        return (self.agente,) if self.agente else ()
 
 
 @dataclass(frozen=True)
@@ -87,6 +105,13 @@ class Entrada:
     salida: tuple[Pieza, ...] = ()
     despues: tuple[Pieza, ...] = ()
     en_segundo_plano: tuple[Pieza, ...] = ()
+
+    @property
+    def agentes(self) -> tuple[str, ...]:
+        """Los que la atienden, por cualquiera de sus rutas y sin repetir."""
+        if self.agente:
+            return (self.agente,)
+        return tuple(dict.fromkeys(a for ruta in self.rutas.values() for a in ruta.agentes))
 
 
 @dataclass(frozen=True)

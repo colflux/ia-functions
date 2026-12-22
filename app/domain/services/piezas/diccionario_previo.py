@@ -47,15 +47,9 @@ class DiccionarioPrevio(PasoPrevio):
     def preparar(self, turno: Turno) -> None:
         if HERRAMIENTA_DICCIONARIO not in {t.name for t in turno.disponibles}:
             return
-        try:
-            resultado = self._tools.call_tool(HERRAMIENTA_DICCIONARIO, {"texto": turno.texto})
-        except Exception:  # sin diccionario la pregunta se atiende igual
-            logger.exception("DICCIONARIO PREVIO falló")
-            return
-        resultados = self._cercanos(turno.texto, resultado.get("resultados"))
+        resultados, fuentes = self.terminos(turno)
         if not resultados:
             return
-        logger.info("DICCIONARIO PREVIO %s", [(r.get("source"), round(r.get("score", 0), 3)) for r in resultados])
         llamada = ToolCall(name=HERRAMIENTA_DICCIONARIO, arguments={"texto": turno.texto})
         turno.mensajes.append(Message(role="assistant", text="", tool_calls=[llamada]))
         turno.mensajes.append(Message(role="tool", tool_call_id=llamada.id, tool_name=HERRAMIENTA_DICCIONARIO,
@@ -63,7 +57,22 @@ class DiccionarioPrevio(PasoPrevio):
                                                    "nota": "Términos del diccionario de campo muy parecidos a la "
                                                            "pregunta. Si aplican, úsalos y cítalos."}))
         turno.herramientas_usadas.append(HERRAMIENTA_DICCIONARIO)
-        turno.fuentes.extend(self._cercanos(turno.texto, resultado.get("sources")))
+        turno.fuentes.extend(fuentes)
+
+    def terminos(self, turno: Turno) -> tuple[list[dict], list[dict]]:
+        """(términos que nombra la pregunta, sus fuentes). Busca una sola vez por pregunta: lo que
+        trajo la búsqueda queda en el turno para quien lo necesite después."""
+        if turno.busqueda_diccionario is None:
+            try:
+                turno.busqueda_diccionario = self._tools.call_tool(HERRAMIENTA_DICCIONARIO, {"texto": turno.texto})
+            except Exception:  # sin diccionario la pregunta se atiende igual
+                logger.exception("DICCIONARIO PREVIO falló")
+                turno.busqueda_diccionario = {}
+        resultados = self._cercanos(turno.texto, turno.busqueda_diccionario.get("resultados"))
+        if not resultados:
+            return [], []
+        logger.info("DICCIONARIO PREVIO %s", [(r.get("source"), round(r.get("score", 0), 3)) for r in resultados])
+        return resultados, self._cercanos(turno.texto, turno.busqueda_diccionario.get("sources"))
 
     def _cercanos(self, texto: str, filas: list[dict] | None) -> list[dict]:
         pregunta = _normalizar_termino(texto)

@@ -15,23 +15,29 @@ cada pregunta vive en su Turno, nunca en self."""
 
 import json
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from app.arquitecturas import PROMPT_GENERAL as SYSTEM_PROMPT
 from app.domain.arquitectura.catalogo import RUTA_POR_DEFECTO
 from app.domain.arquitectura.definicion import Agente, Arquitectura, Ruta
 from app.domain.arquitectura.por_defecto import arquitectura_por_defecto
-from app.domain.models import Message, PendingConfirmation, ToolCall
+from app.domain.models import Message, ModelReply, PendingConfirmation, ToolCall
 from app.domain.ports.clasificador_intencion import ClasificadorIntencion
 from app.domain.ports.conversation_repository import ConversationRepository
 from app.domain.ports.llm_provider import LLMProvider
 from app.domain.services.contexto import autorizacion_actual
 from app.domain.services.piezas import Servicios, construir
+from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
 from app.domain.services.piezas.oferta_excel import AVISO_EXCEL, acepta_excel
 from app.domain.services.piezas.seleccion_herramientas import SeleccionHerramientas, agregar
 from app.domain.services.piezas.turno import ElegirRuta, PasoPrevio, Rastro, Responder, Turno
+from app.domain.services.piezas.varios_agentes import (
+    INDICACIONES_UNION, a_la_vez, con_aviso, indicaciones_agente, juntar, mensaje_union, repartir, texto_final,
+    turno_de_agente,
+)
 from app.domain.services.tool_registry import ToolRegistry
 
 logger = logging.getLogger("uvicorn.error")
@@ -90,7 +96,7 @@ class AgentOrchestrator:
         self._respuestas = definicion.respuestas
         # Una entrada con «agente» es una entrada con una sola ruta.
         self._rutas = entrada.rutas or {RUTA_POR_DEFECTO: Ruta(RUTA_POR_DEFECTO, agente=entrada.agente)}
-        agentes = list(dict.fromkeys(r.agente for r in self._rutas.values() if r.agente))
+        agentes = entrada.agentes
         if system_prompt and len(agentes) != 1:
             raise ValueError(f"No se puede inyectar system_prompt en la arquitectura «{definicion.nombre}»: su entrada "
                              f"«texto» lleva a {len(agentes)} agentes ({', '.join(agentes) or 'ninguno'}) y debe "
@@ -107,6 +113,8 @@ class AgentOrchestrator:
         self._agentes = {nombre: _AgenteListo(agente, SeleccionHerramientas(agente.herramientas, router),
                                               construir(agente.antes, servicios))
                          for nombre, agente in ((n, definicion.agentes[n]) for n in agentes)}
+        self._diccionarios = {ruta.nombre: DiccionarioPrevio(tools, **ruta.varios.diccionario)
+                              for ruta in self._rutas.values() if ruta.varios}
 
     def respond(self, question: str, external_user_id: str, autorizacion: str | None = None,
                 rastro: Rastro | None = None) -> dict:
@@ -144,15 +152,24 @@ class AgentOrchestrator:
 
         ruta = self._ruta(turno.ruta)
         self._llenar_rastro(rastro, turno, ruta)
-        self._registrar_ruta(ruta.nombre, ruta.agente)
-        if ruta.agente is None:
+        if ruta.respuesta:
+            self._registrar_ruta(ruta.nombre, None)
             return self._responder_fijo(external_user_id, text, self._respuestas[ruta.respuesta])
-        return self._responder_con_agente(turno, self._agentes[ruta.agente], external_user_id)
+        if ruta.varios:
+            unida = self._responder_con_varios(turno, ruta, external_user_id, rastro)
+            if unida:
+                return unida
+        # Si los de una mixta no pudieron, la pregunta la atiende el general desde el principio.
+        agente = ruta.agente or self._rutas[RUTA_POR_DEFECTO].agente
+        rastro.agentes += (agente,)
+        self._registrar_ruta(ruta.nombre, agente)
+        return self._responder_con_agente(turno, self._agentes[agente], external_user_id)
 
     @staticmethod
     def _llenar_rastro(rastro: Rastro, turno: Turno, ruta: Ruta) -> None:
+        """Los agentes no van aquí: cada uno se anota cuando se llama."""
         rastro.ruta, rastro.temas = ruta.nombre, turno.temas
-        rastro.agentes = (ruta.agente,) if ruta.agente else ()
+        rastro.agentes = rastro.fallaron = ()
         if turno.clasificacion is not None:
             rastro.clasificada, rastro.causa = True, turno.clasificacion.causa
             rastro.es_del_tema = turno.clasificacion.es_del_tema
@@ -174,14 +191,77 @@ class AgentOrchestrator:
         return {"answer": respuesta, "sources": [], "tools_used": [], "pending_confirmation": None}
 
     def _responder_con_agente(self, turno: Turno, agente: _AgenteListo, external_user_id: str) -> dict:
+        reply = self._trabajar(turno, agente, agente.antes, self._system_prompt or agente.definicion.prompt)
+        if reply and reply.text:
+            answer = reply.text
+        elif turno.fuentes:
+            answer = ("Encontré información relacionada, pero no alcancé a armar la respuesta. "
+                      "Pregúntamelo de nuevo de forma más concreta, o por partes.")
+        else:
+            answer = ("No pude completar la consulta con las herramientas disponibles. "
+                      "Intenta reformular la pregunta o indicar el sitio por su nombre o número.")
+        return self._entregar(turno, answer, external_user_id)
+
+    def _responder_con_varios(self, turno: Turno, ruta: Ruta, external_user_id: str, rastro: Rastro) -> dict | None:
+        """Los agentes de los temas trabajan a la vez y el de unión escribe la respuesta (ver
+        piezas/varios_agentes.py). None si no la hubo: no se guardó nada y `turno` sigue como
+        estaba, salvo la búsqueda en el diccionario, que ya no hay que repetir."""
+        varios = ruta.varios
+        terminos, fuentes = self._diccionarios[ruta.nombre].terminos(turno)
+        reparto = repartir(varios.agentes, turno.temas, bool(terminos))
+        if not reparto:
+            logger.warning("ARQUITECTURA %s | la ruta %s no tiene agente para todos los temas", self._nombre,
+                           ruta.nombre)
+            return None
+        rastro.agentes += tuple(reparto)
+        self._registrar_ruta(ruta.nombre, ", ".join(reparto))
+
+        turnos = {nombre: turno_de_agente(turno, terminos) for nombre in reparto}
+        textos = a_la_vez({nombre: partial(self._investigar, turnos[nombre], self._agentes[nombre], temas)
+                           for nombre, temas in reparto.items()}, varios.segundos_por_agente)
+        fallaron = [nombre for nombre, texto in textos.items() if texto is None]
+        for nombre in fallaron:
+            turnos[nombre].detenido = True
+        rastro.fallaron += tuple(fallaron)
+        if len(fallaron) == len(reparto):
+            return None
+
+        faltaron = [tema for nombre in fallaron for tema in reparto[nombre]]
+        mensaje = mensaje_union(turno.texto, terminos, {reparto[n]: t for n, t in textos.items() if t is not None},
+                                faltaron)
+        rastro.agentes += (varios.union,)
+        self._registrar_ruta(ruta.nombre, varios.union)
+        respuesta = a_la_vez({varios.union: partial(self._unir, mensaje, varios.union)},
+                             varios.segundos_por_agente)[varios.union]
+        if respuesta is None:
+            rastro.fallaron += (varios.union,)
+            return None
+        unido = juntar(turno, [t for n, t in turnos.items() if n not in fallaron], fuentes, bool(terminos))
+        return self._entregar(unido, con_aviso(respuesta, faltaron), external_user_id)
+
+    def _investigar(self, turno: Turno, agente: _AgenteListo, temas: tuple[str, ...]) -> str | None:
+        """Lo que entrega uno de los agentes que trabajan a la vez. El diccionario ya se buscó."""
+        antes = [pieza for pieza in agente.antes if not isinstance(pieza, DiccionarioPrevio)]
+        prompt = f"{agente.definicion.prompt}\n\n{indicaciones_agente(temas)}"
+        return texto_final(self._trabajar(turno, agente, antes, prompt))
+
+    def _unir(self, mensaje: Message, nombre: str) -> str | None:
+        prompt = f"{self._agentes[nombre].definicion.prompt}\n\n{INDICACIONES_UNION}"
+        return texto_final(self._modelos.get(nombre, self._llm).converse([mensaje], [], prompt))
+
+    def _trabajar(self, turno: Turno, agente: _AgenteListo, antes: Iterable[PasoPrevio],
+                  prompt: str) -> ModelReply | None:
+        """Arma las herramientas del agente, ejecuta sus piezas previas y conversa con su modelo."""
         turno.disponibles = agente.seleccion.disponibles(self._tools.list_tools())
         visibles = agente.seleccion.primera_vuelta(turno)
-        for pieza in agente.antes:
+        for pieza in antes:
             pieza.preparar(turno)
         # Lo que consultó una pieza ya aparece en la conversación: se declara también.
         visibles = agregar(visibles, turno.disponibles, turno.herramientas_usadas)
+        return self._conversar(turno, agente.definicion, visibles, prompt)
 
-        answer = self._conversar(turno, agente.definicion, visibles)
+    def _entregar(self, turno: Turno, answer: str, external_user_id: str) -> dict:
+        """Lo que se hace una sola vez con la respuesta: piezas de salida, Excel, guardar el turno."""
         for pieza in self._salida:
             answer = pieza.aplicar(turno, answer)
         fuentes = self._dedupe_sources(turno.fuentes)
@@ -199,12 +279,14 @@ class AgentOrchestrator:
             "descargas": descargas,
         }
 
-    def _conversar(self, turno: Turno, agente: Agente, visibles: list) -> str:
-        """El bucle de tool-calling: lo que el modelo responde cuando deja de pedir herramientas."""
+    def _conversar(self, turno: Turno, agente: Agente, visibles: list, prompt: str) -> ModelReply | None:
+        """El bucle de tool-calling: lo que el modelo responde cuando deja de pedir herramientas, o su
+        última respuesta si se le acabaron las vueltas."""
         llm = self._modelos.get(agente.nombre, self._llm)
-        prompt = self._system_prompt or agente.prompt
         reply = None
         for vuelta in range(agente.max_vueltas):
+            if turno.detenido:  # ya nadie espera la respuesta: no se gasta otra llamada
+                return None
             # La primera vuelta va con la seleccion del enrutador, que es donde esta
             # el ahorro. Si hace falta una segunda, la pregunta ya demostro que
             # necesita varios pasos: ahi importa mas no dejar al modelo sin la
@@ -219,15 +301,7 @@ class AgentOrchestrator:
             for call in reply.tool_calls:
                 self._atender_llamada(turno, call, encadenadas)
             self._encadenar(turno, encadenadas)
-        if reply and reply.text:
-            return reply.text
-        return (
-            "Encontré información relacionada, pero no alcancé a armar la respuesta. "
-            "Pregúntamelo de nuevo de forma más concreta, o por partes."
-            if turno.fuentes else
-            "No pude completar la consulta con las herramientas disponibles. "
-            "Intenta reformular la pregunta o indicar el sitio por su nombre o número."
-        )
+        return reply
 
     def _atender_llamada(self, turno: Turno, call: ToolCall, encadenadas: list[dict]) -> None:
         result = self._ejecutar(turno, call)

@@ -390,9 +390,7 @@ def armar_orquestador(tools: ToolRegistry | None = None, system_prompt: str | No
     ARQUITECTURA); la evaluación inyecta el prompt, las herramientas (con su top_k) o el
     nombre de la arquitectura de la corrida sin tocar /chat."""
     definicion = get_arquitectura(arquitectura)
-    entrada = definicion.entradas["texto"]
-    rutas = entrada.rutas.values() if entrada.rutas else [entrada]
-    modelos = {r.agente: llm_de_agente(definicion, r.agente) for r in rutas if r.agente}
+    modelos = {nombre: llm_de_agente(definicion, nombre) for nombre in definicion.entradas["texto"].agentes}
     return AgentOrchestrator(llm_para("orquestador"), tools or get_tool_registry(),
                              get_conversation_repository(),
                              ToolRouter(get_embedding_provider()),

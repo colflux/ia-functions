@@ -24,6 +24,8 @@ HERRAMIENTAS = (
 )
 # Solo las ejecuta el orquestador tras «confirmo»: ningún agente las puede tener.
 HERRAMIENTAS_OCULTAS = ("guardar_medicion",)
+# La que propone guardar una medición. El agente que la tiene no trabaja a la vez con otros.
+HERRAMIENTA_DE_CARGA = "registrar_medicion"
 # Las que devuelven filas para el Excel. Solo tras una de ellas, con datos, el chat lo ofrece.
 HERRAMIENTAS_EXPORTABLES = ("consultar_mediciones", "consultar_datos_campo", "consultar_mediciones_chat",
                             "consultar_observaciones_grupo")
@@ -64,6 +66,7 @@ USOS = {
     "documento": Uso(TEXTO, limites=("max_caracteres",)),
     "foto_de_grupo": Uso(IMAGEN, ("esquema",), FORMAT),
     "texto_de_grupo": Uso(TEXTO, ("esquema",), FORMAT, ("max_caracteres",)),
+    "union": Uso(TEXTO),  # escribe la respuesta con lo que encontraron varios agentes
     # piezas que llaman a un agente
     "validar_datos": Uso(TEXTO, ("categorias",), REEMPLAZO, ("max_lineas",)),
     "detallar_foto": Uso(IMAGEN),
@@ -125,6 +128,16 @@ PIEZAS = {
     "detallar_foto": DefPieza("foto_de_grupo", "en_segundo_plano",
                               {"agente": Parametro(AGENTE), "instruccion": Parametro(INSTRUCCION)}),
 }
+
+# ── Varios agentes a la vez (la ruta «mixta») ──────────────────────────────
+TEMAS_A_LA_VEZ = tuple(t for t in TEMAS if t != RUTA_CARGA)
+MIN_AGENTES_A_LA_VEZ = 2
+TOPES_VARIOS = {
+    "max_agentes": Parametro(ENTERO, MIN_AGENTES_A_LA_VEZ, 3),
+    # Corre a la vez para todos y otra vez para la unión. Nginx corta la petición a los 120 s.
+    "segundos_por_agente": Parametro(ENTERO, 5, 60),
+}
+DICCIONARIO_COMUN = _PARECIDO  # la búsqueda que hace el código antes de repartir
 
 
 # ── Entradas ───────────────────────────────────────────────────────────────

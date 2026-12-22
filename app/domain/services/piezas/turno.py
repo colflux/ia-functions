@@ -27,6 +27,8 @@ class Turno:
     propuesta: PendingConfirmation | None = None
     hubo_datos: bool = False                # lo anota oferta_excel
     frase_diccionario: str | None = None    # la anota frase_diccionario
+    busqueda_diccionario: dict[str, Any] | None = None  # la previa, sin filtrar; None: no se ha hecho
+    detenido: bool = False  # se le acabó el tiempo: nadie espera ya lo que encuentre
 
 
 @dataclass
@@ -35,7 +37,8 @@ class Rastro:
     `respond`, que lo llena: no viaja en la respuesta ni queda en el orquestador. No lleva textos
     de la persona."""
     ruta: str | None = None           # None: «confirmo» o una respuesta fija, antes de elegir ruta
-    agentes: tuple[str, ...] = ()     # los que responden; vacío si fue un texto fijo
+    agentes: tuple[str, ...] = ()     # los que se llamaron, en orden; vacío si fue un texto fijo
+    fallaron: tuple[str, ...] = ()    # de una mixta: los que no entregaron nada, a tiempo o del todo
     temas: tuple[str, ...] = ()       # los detectados, también si la pregunta siguió al general
     clasificada: bool = False         # se le preguntó al clasificador
     causa: str = ""                   # por qué no pudo clasificar
