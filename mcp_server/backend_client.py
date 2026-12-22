@@ -5,24 +5,133 @@ de datos."""
 import json
 import math
 import re
+import threading
+import time
+from concurrent.futures import Future
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 
 import httpx
 
-from mcp_server.config import BACKEND_API_BASE_URL
+from mcp_server.config import BACKEND_API_BASE_URL, MCP_CACHE_SEGUNDOS
 from mcp_server.texto import normalizar
 
 GASES = {"CO2", "CH4", "N2O"}
 
+# ── Conexión ──────────────────────────────────────────────────────────────
+
+# Por debajo de los 75 s a los que nginx cierra por defecto una conexión ociosa.
+_SEGUNDOS_CONEXION_OCIOSA = 60
+# La conexión reutilizada se cerró justo al usarla: no llegó respuesta.
+_CONEXION_CERRADA = (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError)
+
+_cliente: httpx.Client | None = None
+_cliente_base = ""
+_candado_cliente = threading.Lock()
+
+
+def _nuevo_cliente() -> httpx.Client:
+    # Sin cookies: la conexión la comparten todas las personas.
+    return httpx.Client(base_url=BACKEND_API_BASE_URL, timeout=30,
+                        cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
+                        limits=httpx.Limits(keepalive_expiry=_SEGUNDOS_CONEXION_OCIOSA))
+
+
+def _cliente_compartido() -> httpx.Client:
+    global _cliente, _cliente_base
+    with _candado_cliente:
+        if _cliente is None or _cliente_base != BACKEND_API_BASE_URL:
+            _cliente, _cliente_base = _nuevo_cliente(), BACKEND_API_BASE_URL
+        return _cliente
+
+
+def _pedir(path: str, params: dict | None = None) -> httpx.Response:
+    params = {k: v for k, v in (params or {}).items() if v is not None}
+    try:
+        response = _cliente_compartido().get(path, params=params)
+    except _CONEXION_CERRADA:
+        # Solo hay GET, así que repetir es seguro. Con un cliente nuevo, porque
+        # las demás conexiones guardadas pueden estar igual de cerradas.
+        with _nuevo_cliente() as client:
+            response = client.get(path, params=params)
+    response.raise_for_status()
+    return response
+
 
 def _get(path: str, params: dict | None = None) -> dict:
-    with httpx.Client(base_url=BACKEND_API_BASE_URL, timeout=30) as client:
-        response = client.get(path, params={k: v for k, v in (params or {}).items() if v is not None})
-        response.raise_for_status()
-        return response.json()
+    return _pedir(path, params).json()
+
+
+# ── Caché ─────────────────────────────────────────────────────────────────
+# Solo para la lista de sitios y los resúmenes: son públicos e iguales para
+# todos. Nada que dependa de una persona o de una sesión debe pasar por aquí.
+# Se guarda el cuerpo sin interpretar, así cada quien recibe su propia copia.
+
+_MAX_ENTRADAS = 256  # los filtros los elige el modelo: que no crezca sin fin
+
+_guardadas: dict[tuple, tuple[float, bytes]] = {}  # clave → (vence, cuerpo)
+_en_curso: dict[tuple, Future] = {}
+_candado_cache = threading.Lock()
+
+
+def limpiar_cache() -> None:
+    with _candado_cache:
+        _guardadas.clear()
+
+
+def _es_valida(data) -> bool:
+    """Tiene la forma de GeoJSON que se espera; si no, no vale la pena guardarla."""
+    features = data.get("features") if isinstance(data, dict) else None
+    return isinstance(features, list) and all(
+        isinstance(f, dict) and isinstance(f.get("properties"), dict) for f in features)
+
+
+def _guardar(clave: tuple, vence: float, cuerpo: bytes) -> None:
+    """Se llama con _candado_cache tomado."""
+    ahora = time.monotonic()
+    for vieja in [k for k, (v, _) in _guardadas.items() if v <= ahora]:
+        del _guardadas[vieja]
+    _guardadas.pop(clave, None)
+    while len(_guardadas) >= _MAX_ENTRADAS:
+        del _guardadas[next(iter(_guardadas))]
+    _guardadas[clave] = (vence, cuerpo)
+
+
+def _get_con_cache(path: str, params: dict | None = None) -> dict:
+    """Como _get, guardando la respuesta MCP_CACHE_SEGUNDOS. Si varios hilos piden
+    lo mismo a la vez, uno descarga y los demás esperan su resultado (o su error)."""
+    if MCP_CACHE_SEGUNDOS <= 0:
+        return _get(path, params)
+    clave = (BACKEND_API_BASE_URL, path,
+             tuple(sorted((k, str(v)) for k, v in (params or {}).items() if v is not None)))
+    with _candado_cache:
+        guardada = _guardadas.get(clave)
+        if guardada and time.monotonic() < guardada[0]:
+            return json.loads(guardada[1])
+        descarga = _en_curso.get(clave)
+        primero = descarga is None
+        if primero:
+            descarga = _en_curso[clave] = Future()
+    if not primero:
+        return json.loads(descarga.result())
+    try:
+        vence = time.monotonic() + MCP_CACHE_SEGUNDOS
+        response = _pedir(path, params)
+        data = response.json()
+    except BaseException as error:
+        with _candado_cache:
+            del _en_curso[clave]
+        descarga.set_exception(error)
+        raise
+    with _candado_cache:
+        del _en_curso[clave]
+        if _es_valida(data):
+            _guardar(clave, vence, response.content)
+    descarga.set_result(response.content)
+    return data
 
 
 def get_sitios(filtro: str | None = None) -> list[dict]:
-    data = _get("/api/geo/sitios/")
+    data = _get_con_cache("/api/geo/sitios/")
     sitios = []
     for feature in data.get("features", []):
         props = feature.get("properties", {})
@@ -73,7 +182,7 @@ def resolve_sitio(nombre: str) -> tuple[dict | None, dict | None]:
 def get_resumen(nivel: str, gas: str | None = None, desde: str | None = None,
                 hasta: str | None = None, sitio: int | None = None,
                 categoria: str | None = None) -> dict:
-    return _get("/api/geo/resumen/", {"nivel": nivel, "gas": gas, "desde": desde, "hasta": hasta, "sitio": sitio, "categoria": categoria})
+    return _get_con_cache("/api/geo/resumen/", {"nivel": nivel, "gas": gas, "desde": desde, "hasta": hasta, "sitio": sitio, "categoria": categoria})
 
 
 def get_series(gas: str | None = None, desde: str | None = None,
@@ -146,19 +255,12 @@ def sitios_cerca(latitud: float, longitud: float, limite: int = 5) -> list[dict]
     return salida[:limite]
 
 
-_GEO_IDS: list[dict] | None = None
-
-
 def get_geo_ids() -> list[dict]:
     """Ids de vereda, municipio y departamento de cada sitio.
 
     El endpoint de sitios solo trae los nombres, pero los filtros del backend
-    piden ids. Se consulta una vez y se guarda en memoria."""
-    global _GEO_IDS
-    if _GEO_IDS is None:
-        data = _get("/api/geo/resumen/", {"nivel": "sitio"})
-        _GEO_IDS = [f.get("properties", {}) for f in data.get("features", [])]
-    return _GEO_IDS
+    piden ids: salen del resumen por sitio."""
+    return [f.get("properties", {}) for f in get_resumen("sitio").get("features", [])]
 
 
 def get_mediciones(gas: str | None = None, desde: str | None = None,
