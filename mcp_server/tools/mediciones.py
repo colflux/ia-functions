@@ -8,6 +8,7 @@ from mcp_server import backend_client
 from mcp_server.backend_client import GASES
 from mcp_server.catalogo import CATEGORIAS
 from mcp_server.texto import normalizar
+from mcp_server.tools.mediciones_gei import NOTA_METODO
 from mcp_server.geografia import id_de_nivel, nivel_de
 
 
@@ -17,8 +18,13 @@ NOTA_SIN_UNIDAD = (
 )
 
 
-NOTA_MEZCLA = ("Este grupo mezcla unidades distintas, así que no existe un promedio único: "
-               "cada unidad tiene el suyo. Muéstralos por separado y no los combines.")
+NOTA_MEZCLA = ("Este grupo mezcla unidades distintas: no hay un promedio único. No son equivalentes: "
+               "muéstralas por separado, sin combinarlas ni compararlas.")
+
+
+def _nota_mezcla(grupos: list[dict]) -> dict:
+    """La nota solo si de verdad hay más de una unidad: con una sola sería falsa."""
+    return {"nota": NOTA_MEZCLA} if len(grupos) > 1 else {}
 
 
 def _por_unidad(gas, desde, hasta, sitio_id=None, **lugar) -> list[dict]:
@@ -96,12 +102,14 @@ def consultar_promedio(variable: str = "", sitio: str | int | None = None,
             return {"variable": etiqueta, "categoria": cat,
                     "sitio": sitio_obj["nombre"], "sin_datos": True}
         unidad = resumen.get("unidad")
+        metodo = {"metodo": NOTA_METODO} if cat == "flujos" else {}
         if not unidad and cat == "flujos":
+            grupos = _por_unidad(gas, desde, hasta, sitio_obj["id"])
             return {"variable": etiqueta, "categoria": cat, "sitio": sitio_obj["nombre"],
-                    "n": props.get("total_muestras"),
-                    "por_unidad": _por_unidad(gas, desde, hasta, sitio_obj["id"]),
-                    "nota": NOTA_MEZCLA}
+                    "n": props.get("total_muestras"), "por_unidad": grupos,
+                    **_nota_mezcla(grupos), **metodo}
         return {
+            **metodo,
             "variable": etiqueta, "categoria": cat, "sitio": sitio_obj["nombre"],
             "n": props.get("total_muestras"), "promedio": props.get("promedio"),
             "minimo": props.get("minimo"), "maximo": props.get("maximo"),
@@ -144,7 +152,7 @@ def consultar_promedio(variable: str = "", sitio: str | int | None = None,
     if not grupos:
         return {"variable": etiqueta, "sitio": ambito, "sin_datos": True}
     return {"variable": etiqueta, "categoria": cat, "sitio": ambito,
-            "por_unidad": grupos, "nota": NOTA_MEZCLA,
+            "por_unidad": grupos, **_nota_mezcla(grupos), "metodo": NOTA_METODO,
             "siguiente_paso": ("Esto es el promedio de todos los sitios juntos. Para saber qué sitio "
                                "tiene el valor más alto, usa consultar_mediciones: trae el mayor de "
                                "cada unidad con su sitio.")}
@@ -172,7 +180,8 @@ def consultar_ultima_medicion(variable: str = "", sitio: str | int | None = None
         props = backend_client.buscar_feature(resumen, sitio_obj["id"])
         if props is None or not props.get("ultima_medicion"):
             return {"variable": etiqueta, "categoria": cat, "sitio": sitio_obj["nombre"], "sin_datos": True}
-        return {"variable": etiqueta, "categoria": cat, "sitio": sitio_obj["nombre"], "ultima": props["ultima_medicion"]}
+        return {"variable": etiqueta, "categoria": cat, "sitio": sitio_obj["nombre"], "ultima": props["ultima_medicion"],
+                **({"metodo": NOTA_METODO} if cat == "flujos" else {})}
 
     if cat != "flujos":
         resumen = backend_client.get_resumen("departamento", categoria=cat)
@@ -185,4 +194,5 @@ def consultar_ultima_medicion(variable: str = "", sitio: str | int | None = None
     series = backend_client.get_series(gas=gas)
     if not series:
         return {"variable": etiqueta, "sin_datos": True}
-    return {"variable": etiqueta, "categoria": cat, "ultima": max(series, key=lambda s: s["fecha"])}
+    return {"variable": etiqueta, "categoria": cat, "ultima": max(series, key=lambda s: s["fecha"]),
+            "metodo": NOTA_METODO}

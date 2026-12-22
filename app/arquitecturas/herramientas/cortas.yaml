@@ -75,9 +75,9 @@ consultar_datos_campo:
 
 consultar_promedio:
   descripcion: >-
-    Promedio, mínimo y máximo. categoria: flujos (variable CO2, CH4 o N2O), biomasa, cos o produccion
-    (biomasa producida, g). Vereda y municipio solo en flujos; las demás ignoran variable y agrupan por
-    departamento. No mezcles unidades.
+    Promedio, mínimo y máximo; no solo de gases. categoria: flujos (variable CO2, CH4 o N2O), biomasa,
+    cos (carbono orgánico del suelo) o produccion (biomasa producida, g). Vereda y municipio solo en
+    flujos; las demás ignoran variable y agrupan por departamento. No mezcles unidades.
   parametros:
     desde: "AAAA-MM-DD"
     hasta: "AAAA-MM-DD"

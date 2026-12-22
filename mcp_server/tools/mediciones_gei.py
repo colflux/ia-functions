@@ -13,8 +13,10 @@ RADIO_CERCANOS_M = 50   # se nombran aparte, sin sumar sus mediciones
 MAX_RADIO_M = 1000
 MAX_SITIOS_PUNTO = 40   # sitios que se consultan como máximo para una coordenada
 
-NOTA = ("Cada medición trae su propia unidad y un mismo lugar mezcla unidades "
-        "distintas. Muestra cada valor con su unidad y no los sumes ni promedies.")
+NOTA = ("Muestra cada valor con su unidad. Unidades distintas no son equivalentes: no compares, "
+        "sumes ni promedies entre ellas.")
+# Ni /api/geo/series/ ni /api/geo/resumen/ dicen el método: solo el nombre del analizador.
+NOTA_METODO = "Estos datos no indican si se midió con cámara o torre: no lo supongas."
 
 
 def _resumir(filas: list[dict]) -> dict:
@@ -194,6 +196,7 @@ def consultar_mediciones(gas: str = "CO2", sitio: str | int = "", vereda: str = 
         for f in sorted(filas, key=lambda x: x.get("fecha") or "", reverse=True)[:tope]
     ]
     salida["nota"] = NOTA
+    salida["metodo"] = NOTA_METODO
     if len(filas) > tope:
         salida["nota_muestra"] = (f"'mediciones' son solo las {tope} más recientes de {len(filas)}: no sirven "
                                   "para decir cuál es el mayor, el menor ni el promedio. Para comparar sitios "

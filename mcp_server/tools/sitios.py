@@ -10,9 +10,9 @@ from mcp_server.texto import en_cifras, normalizar
 
 logger = logging.getLogger(__name__)
 
-NOTA_DATOS = ("'sitios'/'total_sitios' son los sitios registrados; 'con_mediciones' son los que "
-              "tienen mediciones de gases con valor (CO2, CH4, N2O). Si preguntan de qué sitios hay "
-              "datos, responde con 'con_mediciones' y no con el total de registrados. Los lugares "
+NOTA_DATOS = ("Cuántos sitios hay es 'total_sitios' (registrados): da ese y di aparte cuántos "
+              "tienen mediciones de gases (CO2, CH4, N2O). Si preguntan de qué sitios hay datos, "
+              "responde con 'con_mediciones' y no con el total. Los lugares "
               "sin mediciones no aparecen en 'elige_uno_de': no los menciones salvo que pregunten "
               "por sitios registrados. No menciones tablas ni listas internas, y no ofrezcas Excel "
               "de una lista de sitios.")
