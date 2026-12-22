@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import json
+import random
+import shutil
 from pathlib import Path
 
 import pytest
+import test_orquestador_caracterizacion as car
+import yaml
 
+from app.adapters.arquitectura.cargador import CARPETA, cargar_arquitectura
 from app.config import settings
-from app.domain.models import Consumo
+from app.domain.models import Consumo, Message, ModelReply
 from app.domain.ports.clasificador_intencion import TEMAS, Clasificacion, ClasificadorIntencion
+from app.domain.services.agent_orchestrator import AgentOrchestrator
+from app.domain.services.piezas.turno import Rastro
+from app.domain.services.tool_registry import ToolRegistry
 from evaluacion import medir_intencion as m
 
 PRECIOS = '{"jev-1.13.0": [2.0, 10.0]}'
@@ -216,3 +224,69 @@ def test_con_el_adaptador_real_y_http_simulado(tmp_path, monkeypatch):
     assert m.main(["--salida", str(tmp_path), "--pausa", "0", "--solo-ajuste", "--llamar"]) == 0
     assert len(peticiones) == _distintas(m.AJUSTE)
     assert "clave-falsa" not in "".join(p.read_text(encoding="utf-8") for p in tmp_path.iterdir())
+
+
+# ── la misma decisión que el motor ─────────────────────────────────────────
+
+# Estas las resuelve el código antes de mirar los umbrales: el motor no clasifica y ``decidir``, que mide a
+# JEV, sí lo hace. Es la única diferencia y es a propósito.
+SIN_CLASIFICAR = {
+    "dictado": {"A-CAR01", "A-CAR12", "C-CAR01", "C-CAR10"},    # a «carga» por una regla
+    "excel": {"A-SEG11", "C-DAT12"},                            # al general, que arma el archivo
+    "texto fijo": {"A-DOC07", "C-MIX19", "C-FUE06"},            # saludos y demás: ni siquiera hay ruta
+}
+RUTA_SIN_CLASIFICAR = {"dictado": "carga", "excel": "por_defecto", "texto fijo": None}
+
+
+class _Guion(ClasificadorIntencion):
+    respuesta: Clasificacion
+
+    def clasificar(self, pregunta, anterior=None):
+        return self.respuesta
+
+
+class _Modelo:
+    def converse(self, messages, tools, system=None):
+        return ModelReply(text="respuesta")
+
+
+@pytest.mark.parametrize("filtro,intencion", [(None, None), (0.2, 0.6), (0.5, 0.5)])
+def test_decide_la_misma_ruta_que_los_pasos_del_motor(tmp_path, filtro, intencion):
+    """Con las preguntas propias y respuestas simuladas, muchas justo en el umbral. ``None``: los
+    umbrales con que quedó ``agentes.yaml``."""
+    carpeta = tmp_path / "arquitecturas"
+    shutil.copytree(CARPETA, carpeta, ignore=shutil.ignore_patterns("*.py", "__pycache__"))
+    datos = yaml.safe_load((carpeta / "agentes.yaml").read_text(encoding="utf-8"))
+    pasos = {k: v for p in datos["entradas"]["texto"]["pasos"] if isinstance(p, dict) for k, v in p.items()}
+    if filtro is None:
+        filtro, intencion = pasos["filtro_tema"]["umbral"], pasos["clasificar_intencion"]["umbral"]
+    pasos["filtro_tema"]["umbral"], pasos["clasificar_intencion"]["umbral"] = filtro, intencion
+    (carpeta / "agentes.yaml").write_text(yaml.safe_dump(datos, allow_unicode=True), encoding="utf-8")
+
+    guion, azar = _Guion(), random.Random(7)
+    conversaciones = car._Conversaciones([], None)
+    motor = AgentOrchestrator(_Modelo(), ToolRegistry([car._Herramientas({})]), conversaciones,
+                              definicion=cargar_arquitectura("agentes", carpeta), clasificador=guion)
+
+    def cerca(umbral: float) -> float:
+        return azar.choice([0.0, umbral - 0.001, umbral, umbral + 0.001, 1.0])
+
+    por_codigo = {i: motivo for motivo, ids in SIN_CLASIFICAR.items() for i in ids}
+    vistas = set()
+    for caso in [*m.casos_propios(m.AJUSTE), *m.casos_propios(m.COMPROBACION)]:
+        conversaciones.historial = ([Message("user", caso.anterior), Message("assistant", "Listo.")]
+                                    if caso.anterior else [])
+        for _ in range(4):
+            fila = {"es_del_tema": cerca(filtro), "temas": {t: cerca(intencion) for t in TEMAS}}
+            guion.respuesta = Clasificacion(fila["es_del_tema"], fila["temas"])
+            rastro = Rastro()
+            motor.respond(caso.texto, "ana", rastro=rastro)
+            if caso.id in por_codigo:
+                assert (rastro.ruta, rastro.clasificada) == (RUTA_SIN_CLASIFICAR[por_codigo[caso.id]], False), caso.id
+                continue
+            ruta, si = m.decidir(fila, caso.anterior is not None, filtro, intencion)
+            vistas.add(ruta)
+            assert rastro.ruta == ("por_defecto" if ruta == "general" else ruta), (caso.id, fila)
+            if ruta != "fuera":  # a la que no es del tema el motor ya no le mira los temas
+                assert set(rastro.temas) == si, (caso.id, fila)
+    assert vistas == {*TEMAS, "mixta", "general", "fuera"}

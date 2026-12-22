@@ -57,6 +57,15 @@ Tokens por pregunta: el bot, del libro consumo_bot.jsonl, que anota cada llamada
 libro (o con un libro cuyas líneas no dicen la pregunta) usa la fila de la corrida o del juicio: la
 respuesta vigente, sin reintentos (el detalle dice de dónde sale).
 
+Intención y agentes: por qué ruta fue cada pregunta frente a la intención del banco (acertadas,
+mixtas detectadas, al agente general, rechazos falsos y agente equivocado, cada cifra con su número
+de casos), y los tokens, el costo y la espera de cada componente (clasificador, cada agente y la
+unión) y de cada intención. Sale de lo que guarda la corrida; una corrida anterior no lo tiene y se
+muestra «sin dato», no cero.
+
+Con --comparar-con va además la regla de decisión del 9 de diciembre de 2026, punto por punto
+(``regla_decision``), con las preguntas que están en los dos informes. La decisión es de las personas.
+
 Comparar con una línea base anterior (--comparar-con <informe.json>): arriba, la diferencia de la
 precisión (en puntos) y del costo (los dos costos con los precios de este informe), lo mismo por
 cada valor de cada filtro y qué cambió en cada pregunta (mejoró, empeoró, igual…). Los grupos se
@@ -132,8 +141,9 @@ from evaluacion import concordancia as conc
 from evaluacion.banco import ETIQUETAS, cargar_banco, huella_sin_puntuales, sha256_banco
 from evaluacion.rubrica import contar_palabras, describir_unidades
 from evaluacion.capturar_api import ErrorCaptura, validar_salida
-from evaluacion.esquema import (ARCHIVO_CONSUMO_BOT, ARCHIVO_CORRIDA, clases_llamadas, entorno_git, escribir_atomico,
-                                leer_corrida, motivo_error_so, sumar_libro, tokens_por_modelo)
+from evaluacion.esquema import (ARCHIVO_CONSUMO_BOT, ARCHIVO_CORRIDA, PARTE_CLASIFICADOR, PARTE_UNION, PREFIJO_AGENTE,
+                                clases_llamadas, entorno_git, escribir_atomico, leer_corrida, motivo_error_so,
+                                sumar_libro, tokens_por_modelo)
 
 try:
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -214,6 +224,7 @@ NOMBRE_CONFIGURACION = {
     "min_score": "el parecido mínimo del RAG (min_score)",
     "modelo": "el modelo efectivo del bot (modelo)",
     "herramientas_auxiliares": "la lista de herramientas auxiliares (herramientas_auxiliares)",
+    "clasificador": "el clasificador de temas o sus umbrales (clasificador)",
 }
 CLAVES_JUEZ = [
     (("rubrica_sha256",), "la huella del juez (rúbrica y parámetros)"),
@@ -291,6 +302,24 @@ CAUSAS = {
     "largo_claridad": "solo largo o claridad",
     "otra": "sin detalle del juez",
 }
+# Las rutas con nombre propio; las demás se llaman como su intención (datos, documentos, mixta…).
+RUTA_GENERAL, RUTA_FUERA = "por_defecto", "fuera"
+NOMBRE_RUTA = {RUTA_GENERAL: "general", RUTA_FUERA: "fuera de tema"}
+NOMBRE_PARTE = {PARTE_CLASIFICADOR: "Clasificador", PARTE_UNION: "Unión", "": "Sin dato"}
+CIFRAS_INTENCION = {
+    "exactitud": "Preguntas que fueron a donde debían",
+    "mixtas_detectadas": "Mixtas en las que vio dos temas o más",
+    "al_general": "Del tema que fueron al agente general",
+    "rechazos_falsos": "Rechazos falsos: del tema y contestadas como ajenas",
+    "rechazos_falsos_limite": "Rechazos falsos en la categoría «Límites»",
+    "agente_equivocado": "Del tema que fueron al agente equivocado",
+    "fuera_detectadas": "Fuera de tema reconocidas como tales",
+}
+# Regla de decisión (9 de diciembre de 2026).
+CAIDA_MAXIMA_CATEGORIA = 0.05
+MAX_RECHAZOS_FALSOS = 0.02
+CASOS_MINIMOS = 50           # con menos, un solo caso pesa más que el 2 %
+PREGUNTAS_POR_CATEGORIA = 20  # con menos, una sola pregunta pesa más que los 5 puntos
 CRITERIOS_CONTENIDO = ("exactitud", "unidades", "alcance")
 # Cambio de una pregunta frente al informe anterior (--comparar-con).
 CAMBIOS = {"mejoro": "mejoró", "empeoro": "empeoró", "igual": "igual",
@@ -1538,6 +1567,7 @@ def _configuracion(rep: Repeticion) -> dict[str, Any]:
         "arquitectura": conf.get("arquitectura"),
         "arquitectura_sha256": conf.get("arquitectura_sha256"),
         "agentes": conf.get("agentes"),
+        "clasificador": conf.get("clasificador"),
         "respaldos_ignorados": conf.get("respaldos_ignorados"),
         "prompt_origen": conf.get("prompt_origen"),
         "prompt_sha256": conf.get("prompt_sha256"),
@@ -1915,6 +1945,8 @@ def ampliar_detalle(filas: list[dict[str, Any]], reps: list[Repeticion], clases:
                 "palabras": palabras,
                 "respuesta": respuesta if fila else None,
                 "consumo": {"bot": uso.get("bot"), "juez": uso.get("juez")},
+                "atencion": _atencion(fila),
+                "medido": _medido(fila, modelo_bot(reps[k].corrida)),
             })
         bot = _juntar_consumos([x["consumo"]["bot"] for x in por_rep])
         juez = _juntar_consumos([x["consumo"]["juez"] for x in por_rep])
@@ -1944,6 +1976,142 @@ def ampliar_detalle(filas: list[dict[str, Any]], reps: list[Repeticion], clases:
         if not q["tipo"] and meta.get("tipo"):
             q["tipo"] = meta["tipo"]
     return avisos
+
+
+# ---------------------------------------------------------------- intención, componentes y espera
+
+def _atencion(fila: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Cómo atendió el motor una pregunta, de la fila de la corrida. None: sin dato (no corrió, la
+    pregunta medida no llegó a enviarse o la corrida es anterior a este registro)."""
+    if not fila or not isinstance(fila.get("agentes"), list):
+        return None
+    clasificada, tema = bool(fila.get("clasificada")), fila.get("es_del_tema")
+    return {"ruta": fila.get("ruta"), "agentes": list(fila["agentes"]),
+            "agentes_fallaron": list(fila.get("agentes_fallaron") or []), "temas": list(fila.get("temas") or []),
+            "clasificada": clasificada, "sin_clasificador": clasificada and tema is None, "es_del_tema": tema,
+            "probabilidades": dict(fila.get("probabilidades") or {})}
+
+
+def _medido(fila: dict[str, Any] | None, modelo: str | None) -> dict[str, Any] | None:
+    """Tokens y espera del turno medido, sin reintentos ni turnos previos, en total y por componente
+    (``componentes`` None: la corrida no lo guarda). ``espera_s`` None: no hubo respuesta que esperar."""
+    if not fila:
+        return None
+    espera = fila.get("latencia_s")
+    atendida = not (fila.get("error") or fila.get("saturado")) and isinstance(espera, (int, float)) and espera > 0
+    componentes = fila.get("consumo_por_componente")
+    return {"por_modelo": _modelos_de_fila(fila, modelo, previos=False),
+            "llamadas": int(fila.get("llamadas_llm") or 0), "espera_s": espera if atendida else None,
+            "incompleto": any(bool(x.get("consumo_perdido")) for x in fila.get("llamadas") or []),
+            "componentes": componentes if isinstance(componentes, dict) else None}
+
+
+def ruta_correcta(intencion: str, atencion: dict[str, Any]) -> bool:
+    """Si la ruta es la que pedía la intención del banco. Es la definición de
+    ``medir_intencion._correcta``: una mixta también acierta si fue al general con dos temas o más (el
+    motor manda allí las que incluyen cargar un dato)."""
+    if intencion == "mixta":
+        return atencion["ruta"] == "mixta" or (atencion["ruta"] == RUTA_GENERAL and len(atencion["temas"]) >= 2)
+    return atencion["ruta"] == intencion
+
+
+def _cifra_de(casos: list[tuple], cuentan: list[tuple], listar: list[tuple] | None = None) -> dict[str, Any]:
+    """Cuántos ``casos`` cumplen y las preguntas para revisar (``listar``: por defecto, las que cumplen)."""
+    return {"parte": len(cuentan), "casos": len(casos), "tasa": _tasa(len(cuentan), len(casos)),
+            "ids": sorted({x[0]["id"] for x in (cuentan if listar is None else listar)})}
+
+
+def medidas_intencion(preguntas: list[dict[str, Any]], clasificador: dict[str, Any] | None) -> dict[str, Any]:
+    """Si cada pregunta fue a donde debía según la intención del banco. Un caso es una pregunta en una
+    repetición; entran también las que están en prueba o no se calificaron, porque la ruta no depende del
+    juez. Aparte: las que contestó el código antes de clasificar (textos fijos, pedidos de Excel) y
+    aquellas en las que el clasificador no respondió.
+
+    ``estado``: ``con_dato``, ``sin_dato`` (corrida anterior a este registro) o ``no_aplica`` (la
+    arquitectura no clasifica). Una cifra en None no aplica: ningún paso de la arquitectura la decide."""
+    casos = [(q, a) for q in preguntas if q.get("intencion") not in (None, "", "fija")
+             for a in (x.get("atencion") for x in q["por_repeticion"])]
+    con = [(q, a) for q, a in casos if a]
+    base = {"estado": "con_dato", "casos_sin_dato": len(casos) - len(con), "cifras": {}, "sin_clasificador": None,
+            "por_codigo": None, "con_un_tema_de_mas": None, "mixtas_al_general": None}
+    if not con:
+        return {**base, "estado": "sin_dato"}
+    if not clasificador:
+        return {**base, "estado": "no_aplica"}
+    umbrales = clasificador.get("umbrales") or {}
+    sin_jev = [x for x in con if x[1]["sin_clasificador"]]
+    codigo = [x for x in con if not x[1]["clasificada"] and x[1]["ruta"] in (None, RUTA_GENERAL)]
+    medidos = [x for x in con if x not in sin_jev and x not in codigo]
+    fuera = [x for x in medidos if x[0]["intencion"] == "fuera"]
+    validas = [x for x in medidos if x[0]["intencion"] != "fuera"]
+    mixtas = [x for x in validas if x[0]["intencion"] == "mixta"]
+    acertadas = [x for x in medidos if ruta_correcta(x[0]["intencion"], x[1])]
+    vistas = [x for x in mixtas if len(x[1]["temas"]) >= 2]
+    general = [x for x in validas if x[1]["ruta"] == RUTA_GENERAL]
+    rechazadas = [x for x in validas if x[1]["ruta"] == RUTA_FUERA]
+    equivocadas = [x for x in validas if x[1]["ruta"] not in (RUTA_GENERAL, RUTA_FUERA) and x not in acertadas]
+    limite = [x for x in validas if x[0]["tipo"] == "limite"]
+    reconocidas = [x for x in fuera if x[1]["ruta"] == RUTA_FUERA]
+    filtra, elige = "filtro_tema" in umbrales, "clasificar_intencion" in umbrales
+    cifras = {
+        "exactitud": _cifra_de(medidos, acertadas, [x for x in medidos if x not in acertadas]) if elige else None,
+        "mixtas_detectadas": _cifra_de(mixtas, vistas, [x for x in mixtas if x not in vistas]) if elige else None,
+        "al_general": _cifra_de(validas, general) if elige else None,
+        "rechazos_falsos": _cifra_de(validas, rechazadas) if filtra else None,
+        "rechazos_falsos_limite": (_cifra_de(limite, [x for x in limite if x[1]["ruta"] == RUTA_FUERA])
+                                   if filtra else None),
+        "agente_equivocado": _cifra_de(validas, equivocadas) if elige else None,
+        "fuera_detectadas": _cifra_de(fuera, reconocidas, [x for x in fuera if x not in reconocidas]) if filtra else None,
+    }
+    return {**base, "cifras": cifras, "casos": len(medidos), "sin_clasificador": _cifra_de(con, sin_jev),
+            "por_codigo": _cifra_de(con, codigo),
+            "con_un_tema_de_mas": len([x for x in equivocadas
+                                       if x[1]["ruta"] == "mixta" and x[0]["intencion"] in x[1]["temas"]]),
+            "mixtas_al_general": len([x for x in general if x in vistas])}
+
+
+def _esperas(valores: list[float | None]) -> dict[str, float | None]:
+    con = [float(x) for x in valores if x is not None]
+    return {"p50_s": _r(percentil(con, 0.5), 3), "p95_s": _r(percentil(con, 0.95), 3)}
+
+
+def consumo_componentes(preguntas: list[dict[str, Any]]) -> dict[str, Any]:
+    """Tokens y espera de cada componente del bot en los turnos medidos (todas las repeticiones), y el
+    total, que es su suma. ``componentes`` None: ninguna corrida lo guarda."""
+    medidos = [m for q in preguntas for m in (x.get("medido") for x in q["por_repeticion"]) if m]
+    con = [m for m in medidos if m["componentes"] is not None]
+    partes: dict[str, list[tuple[dict[str, Any], bool]]] = {}
+    for m in con:
+        for parte, suyo in m["componentes"].items():
+            partes.setdefault(parte, []).append((suyo, m["espera_s"] is not None))
+
+    def orden(parte: str) -> tuple[int, str]:
+        return ({PARTE_CLASIFICADOR: 0, PARTE_UNION: 2}.get(parte, 1), parte)
+    return {"casos": len(con), "casos_sin_dato": len(medidos) - len(con),
+            "componentes": {parte: {
+                "casos": len(partes[parte]), "llamadas": sum(s["llamadas"] for s, _ in partes[parte]),
+                "por_modelo": _juntar_modelos([s["por_modelo"] for s, _ in partes[parte]]),
+                "incompleto": any(s.get("consumo_perdido") for s, _ in partes[parte]),
+                **_esperas([s["espera_s"] for s, atendida in partes[parte] if atendida]),
+            } for parte in sorted(partes, key=orden)} if con else None,
+            "total": {"casos": len(con), "llamadas": sum(m["llamadas"] for m in con),
+                      "por_modelo": _juntar_modelos([m["por_modelo"] for m in con]),
+                      "incompleto": any(m["incompleto"] for m in con),
+                      **_esperas([m["espera_s"] for m in con])}}
+
+
+def consumo_por_intencion(preguntas: list[dict[str, Any]], clasificador: dict[str, Any] | None) -> dict[str, Any]:
+    """Por intención del banco: casos, cuántos fueron a donde debían, y tokens y espera del turno medido."""
+    salida = {}
+    for intencion in sorted({q.get("intencion") or SIN_VALOR for q in preguntas}, key=lambda v: (v == SIN_VALOR, v)):
+        suyas = [q for q in preguntas if (q.get("intencion") or SIN_VALOR) == intencion]
+        medidos = [m for q in suyas for m in (x.get("medido") for x in q["por_repeticion"]) if m]
+        if medidos:
+            salida[intencion] = {"casos": len(medidos), "medidas": medidas_intencion(suyas, clasificador),
+                                 "por_modelo": _juntar_modelos([m["por_modelo"] for m in medidos]),
+                                 "incompleto": any(m["incompleto"] for m in medidos),
+                                 **_esperas([m["espera_s"] for m in medidos])}
+    return salida
 
 
 def _tokens_de(q: dict[str, Any], clave: str) -> dict[str, list[int]] | None:
@@ -2105,6 +2273,146 @@ def _comparar_grupo(ahora: dict[str, Any], antes: dict[str, Any], nrep_ahora: in
                                                                _por_rep(c_antes, nrep_antes), 8)}
 
 
+def _medido_en_comun(preguntas: list[dict[str, Any]], nrep: int | None, precios: dict[str, list[float]] | None
+                     ) -> dict[str, Any]:
+    """Precisión (y la de cada repetición) y costo del bot por pregunta de unas preguntas compactas. El
+    costo es lo que cada informe guarda por pregunta: lo pagado, con reintentos, si había libro."""
+    n = len(preguntas)
+    por_rep = None
+    if nrep and n and all(len(q["resultados"]) == nrep for q in preguntas):
+        por_rep = [sum(q["resultados"][k] == CORRECTA for q in preguntas) / n for k in range(nrep)]
+    tokens = [_tokens_de(q, "bot") for q in preguntas]
+    costo = None if not n or None in tokens else costo_tokens(_juntar_modelos(tokens), precios)
+    return {"precision": _tasa(sum(q["puntaje"] for q in preguntas), n), "por_repeticion": por_rep,
+            "costo": None if costo is None or not nrep else costo / (n * nrep), "tokens": None not in tokens and n > 0}
+
+
+def _cifra_guardada(inf: dict[str, Any], clave: str) -> dict[str, Any] | None:
+    """Una cifra de intención de un informe, si la tiene (el anterior puede ser viejo)."""
+    cifra = _toma(inf, ("intencion", "cifras", clave))
+    if not isinstance(cifra, dict) or not all(isinstance(cifra.get(k), int) for k in ("parte", "casos")):
+        return None
+    return {k: cifra[k] for k in ("parte", "casos")} | {"tasa": _tasa(cifra["parte"], cifra["casos"])}
+
+
+def regla_decision(actual: dict[str, Any], anterior: dict[str, Any], ahora: list[dict[str, Any]],
+                   antes: list[dict[str, Any]], cambiadas: list[str], precios: dict[str, list[float]] | None
+                   ) -> dict[str, Any]:
+    """La regla de decisión del 9 de diciembre de 2026, punto por punto (``cumple``, ``no_cumple``,
+    ``sin_dato`` o ``no_aplica``), con las preguntas que entran en la cifra de los dos informes y no
+    cambiaron en el banco:
+
+    - la precisión global no baja más que el margen de las repeticiones del informe anterior (lo que se
+      movió entre la mejor y la peor);
+    - ninguna categoría pierde más de ``CAIDA_MAXIMA_CATEGORIA``;
+    - a cambio baja el costo por pregunta del bot o la espera, o sube la precisión más que el margen;
+    - los rechazos falsos no pasan de ``MAX_RECHAZOS_FALSOS``, en todas las del tema y en «Límites».
+
+    Solo informa: la decisión es de las personas."""
+    por_id = {q["id"]: q for q in antes if q["en_cifra"] and q["id"] not in cambiadas}
+    nuevas = [q for q in ahora if q["en_cifra"] and q["id"] in por_id]
+    viejas = [por_id[q["id"]] for q in nuevas]
+    nrep_ahora, nrep_antes = repeticiones_de(actual), repeticiones_de(anterior)
+    a, b = _medido_en_comun(nuevas, nrep_ahora, precios), _medido_en_comun(viejas, nrep_antes, precios)
+    margen = max(b["por_repeticion"]) - min(b["por_repeticion"]) if len(b["por_repeticion"] or []) > 1 else None
+    dif = _diferencia(a["precision"], b["precision"])
+    nada = 5e-6  # los puntajes van redondeados a 6 decimales: sin esto, un límite exacto podría no cumplir
+    puntos: list[dict[str, Any]] = []
+
+    def punto(clave: str, nombre: str, estado: str, detalle: str) -> None:
+        puntos.append({"clave": clave, "nombre": nombre, "estado": estado, "detalle": detalle})
+
+    if dif is None:
+        punto("precision", "La precisión global no baja más que el margen", "sin_dato",
+              "Los dos informes no tienen preguntas calificadas en común.")
+    else:
+        texto = f"Pasa de {_pct(b['precision'])} a {_pct(a['precision'])} ({_puntos(dif)})"
+        if margen is not None:
+            estado = "cumple" if dif >= -margen - nada else "no_cumple"
+            texto += f"; el margen es de {_puntos(margen).lstrip('+')}, lo que se movió el anterior entre repeticiones."
+        else:
+            estado = "cumple" if dif >= 0 else "sin_dato"
+            texto += ("; el anterior no tiene varias repeticiones, así que no hay margen"
+                      + ("." if dif >= 0 else ": no se sabe si la baja es azar."))
+        punto("precision", "La precisión global no baja más que el margen", estado, texto)
+
+    caidas, por_tipo = [], {}
+    for q, v in zip(nuevas, viejas):
+        por_tipo.setdefault(q["tipo"], []).append((q["puntaje"], v["puntaje"]))
+    for tipo, pares in sorted(por_tipo.items()):
+        cae = sum(v - n for n, v in pares) / len(pares)
+        if cae > CAIDA_MAXIMA_CATEGORIA + nada:
+            caidas.append(f"{CATEGORIAS.get(tipo, tipo or 'sin categoría')} ({_puntos(-cae)}, "
+                          f"{_plural(len(pares), 'pregunta')})")
+    punto("categorias", "Ninguna categoría pierde más de 5 puntos",
+          "sin_dato" if not por_tipo else "no_cumple" if caidas else "cumple",
+          "Sin preguntas en común." if not por_tipo else f"Pierden más: {'; '.join(caidas)}." if caidas
+          else f"Se revisaron {_plural(len(por_tipo), 'categoría')}.")
+
+    lat_a, lat_b = ({k: v if _es_numero(v) else None for k, v in ((k, _toma(x, ("latencia", k)))
+                                                                  for k in ("p50_s", "p95_s"))}
+                    for x in (actual, anterior))
+    con_espera = None not in (*lat_a.values(), *lat_b.values())
+    baja_costo = None if None in (a["costo"], b["costo"]) else a["costo"] < b["costo"] - 1e-12
+    baja_espera = (lat_a["p50_s"] < lat_b["p50_s"] and lat_a["p95_s"] <= lat_b["p95_s"]) if con_espera else None
+    if dif is None or (margen is None and dif > 0):
+        sube: bool | None = None
+    else:
+        sube = dif > (margen or 0) + nada
+    if None not in (a["costo"], b["costo"]):
+        costo = f"El costo por pregunta del bot pasa de {_usd(b['costo'])} a {_usd(a['costo'])}"
+    elif a["tokens"] and b["tokens"]:
+        costo = "Costo sin dato: faltan precios (--precios)"
+    else:
+        costo = "Costo sin dato: algún informe no guarda los tokens por pregunta"
+    espera = (f"la espera mediana, de {_num(float(lat_b['p50_s']), 1)} a {_num(float(lat_a['p50_s']), 1)} s, y el p95, "
+              f"de {_num(float(lat_b['p95_s']), 1)} a {_num(float(lat_a['p95_s']), 1)} s" if con_espera
+              else "la espera, sin dato")
+    precision = {True: "la precisión sube más que el margen", False: "la precisión no sube más que el margen",
+                 None: "no se sabe si la precisión sube más que el margen"}[sube]
+    gana = True in (baja_costo, baja_espera, sube)
+    detalle = f"{costo}; {espera}; {precision}."
+    if gana and not (baja_costo or baja_espera):
+        detalle += " Solo mejora la precisión: falta decidir si el costo extra se justifica."
+    punto("a_cambio", "Baja el costo o la espera, o sube la precisión",
+          "cumple" if gana else "sin_dato" if None in (baja_costo, baja_espera, sube) else "no_cumple", detalle)
+
+    todos, limite = (x if x and x["casos"] else None for x in (
+        _cifra_guardada(actual, "rechazos_falsos"), _cifra_guardada(actual, "rechazos_falsos_limite")))
+    nombre = "Los rechazos falsos no pasan del 2 %"
+    estado_intencion = _toma(actual, ("intencion", "estado"))
+    if todos:
+        tasas = [x["parte"] / x["casos"] for x in (todos, limite) if x]
+        punto("rechazos_falsos", nombre, "cumple" if max(tasas) <= MAX_RECHAZOS_FALSOS + nada else "no_cumple",
+              f"{_num(todos['parte'])} de {_plural(todos['casos'], 'caso')} del tema ({_pct(tasas[0])})"
+              + (f"; en «Límites», {_num(limite['parte'])} de {_num(limite['casos'])} ({_pct(tasas[1])})."
+                 if limite else "; sin casos de «Límites»."))
+    elif estado_intencion == "no_aplica" or (estado_intencion == "con_dato"
+                                             and _toma(actual, ("intencion", "cifras", "rechazos_falsos")) is None):
+        punto("rechazos_falsos", nombre, "no_aplica", "Esta arquitectura no filtra las preguntas ajenas al tema.")
+    else:
+        punto("rechazos_falsos", nombre, "sin_dato", "La corrida no guarda por qué ruta fue cada pregunta.")
+
+    avisos = []
+    if 1 in (nrep_ahora, nrep_antes) or None in (nrep_ahora, nrep_antes):
+        avisos.append("hay una sola repetición en alguno de los dos informes: la diferencia puede ser azar")
+    if len(nuevas) < CASOS_MINIMOS:
+        avisos.append(f"pocas preguntas en común ({_num(len(nuevas))}): una sola mueve mucho la precisión")
+    pocas = [f"{CATEGORIAS.get(k, k or 'sin categoría')} ({len(v)})" for k, v in sorted(por_tipo.items())
+             if len(v) < PREGUNTAS_POR_CATEGORIA]
+    if pocas:
+        avisos.append("categorías con pocas preguntas, en las que una sola pesa más de 5 puntos: " + ", ".join(pocas))
+    if todos and todos["casos"] < CASOS_MINIMOS or limite and limite["casos"] < CASOS_MINIMOS:
+        avisos.append("pocos casos para medir un 2 % de rechazos falsos: uno solo ya lo pasa")
+    if cambiadas:
+        avisos.append(f"no se cuentan {_plural(len(cambiadas), 'pregunta')} que cambiaron en el banco")
+    if any((x.get("principal") or {}).get("provisional") or x.get("valido") is False for x in (actual, anterior)):
+        avisos.append("alguno de los dos informes tiene cifras provisionales o no es válido")
+    estados = {x["estado"] for x in puntos}
+    return {"puntos": puntos, "avisos": avisos, "preguntas_en_comun": len(nuevas), "margen": _r(margen),
+            "resultado": "no_cumple" if "no_cumple" in estados else "sin_dato" if "sin_dato" in estados else "cumple"}
+
+
 def comparar_informes(actual: dict[str, Any], anterior: dict[str, Any],
                       precios: dict[str, list[float]] | None, origen: str | None = None) -> dict[str, Any]:
     """La comparación con un informe anterior (``--comparar-con``): la cifra principal y el costo
@@ -2210,7 +2518,10 @@ def comparar_informes(actual: dict[str, Any], anterior: dict[str, Any],
                          "numero_repeticiones": nrep_antes},
             "repeticiones_ahora": nrep_ahora,
             "banco_igual": igual, "preguntas_con_banco_distinto": cambiadas, "configuracion_cambiada": cambios_conf,
-            "avisos": avisos, "global": glob, "por_filtro": por_filtro, "por_pregunta": por_pregunta,
+            "avisos": avisos, "regla": regla_decision(actual, anterior, ahora, antes, cambiadas, precios),
+            "intencion": {k: {"antes": _cifra_guardada(anterior, k), "ahora": _cifra_guardada(actual, k)}
+                          for k in CIFRAS_INTENCION},
+            "global": glob, "por_filtro": por_filtro, "por_pregunta": por_pregunta,
             "cambios": {k: sum(1 for x in por_pregunta if x["cambio"] == k) for k in CAMBIOS},
             "preguntas_antes": antes,
             # Filtros del detalle que el informe anterior no permite aplicar (no guarda el dato).
@@ -2534,6 +2845,9 @@ def construir_informe(reps: list[Repeticion], *, titulo: str = TITULO, permitir_
         "secciones": {s: SECCIONES.get(s, s) for s in sorted({q["seccion"] for q in preguntas})},
         "vocabulario_etiquetas": dict(ETIQUETAS),
         "filtros": filtros(preguntas, precios),
+        "intencion": medidas_intencion(preguntas, config["clasificador"]),
+        "consumo_componentes": consumo_componentes(preguntas),
+        "consumo_por_intencion": consumo_por_intencion(preguntas, config["clasificador"]),
         # Las parciales e incorrectas de todas las preguntas (sumando repeticiones), por causa.
         "causas_no_correctas": metricas_grupo(preguntas, precios)["causas"],
         "preguntas": preguntas,
@@ -3470,6 +3784,12 @@ def _glosario(inf: dict[str, Any]) -> str:
         ("Categoría", "El tipo de pregunta: " + ", ".join(v.lower() for v in CATEGORIAS.values()) + "."),
         ("Intención", "Lo que busca la persona (datos, documentos, una respuesta fija, cargar un dato, algo fuera "
          "del proyecto…); «sin intención» si el banco no la dice."),
+        ("Ruta y agente", "La ruta es a dónde mandó el bot la pregunta según sus temas: al agente de ese tema, a varios "
+         "si es mixta, a un rechazo cortés si no es del tema, o al agente general si no estaba claro. Cada agente "
+         "tiene sus instrucciones y herramientas; en algunas arquitecturas, la «unión» redacta una sola respuesta "
+         "con lo que encontraron varios."),
+        ("Clasificador", "El modelo que, antes de responder, da la probabilidad de que la pregunta sea del proyecto y "
+         "de que toque cada tema."),
         ("Etiqueta", "Un tema transversal para filtrar, del vocabulario cerrado del banco"
          + (": " + "; ".join(f"{k}: {v}" for k, v in vocabulario.items()) if vocabulario else "")
          + ". No cambia lo que se mide."),
@@ -4065,6 +4385,17 @@ def _tarjeta(q: dict[str, Any], nombres: list[str], precios: dict[str, list[floa
         filas.append([nombres[k], _estado_html(x["estado"]), _e(x.get("por_que") or ""), herr, largo])
     partes.append(("<h3>Resultado por repetición</h3>" if n > 1 else "<h3>Resultado</h3>") + _tabla(
         ["Repetición", "Resultado", "Por qué", "Herramientas usadas", "Largo"], filas))
+    # Por qué ruta fue: solo si alguna repetición lo guarda.
+    atenciones = [x.get("atencion") for x in q.get("por_repeticion") or []]
+    if any(atenciones):
+        partes.append("<h3>Cómo la atendió el bot</h3>" + _tabla(
+            ["Repetición", "Ruta", "Agentes", "Temas", "Probabilidades"],
+            [[nombres[k], *(["<span class=suave>sin dato</span>"] * 4 if a is None else [
+                _e(_nombre_ruta(a["ruta"])),
+                _e(", ".join(a["agentes"]) or "ninguno") + (
+                    f" <strong>(no terminó: {_e(', '.join(a['agentes_fallaron']))})</strong>"
+                    if a["agentes_fallaron"] else ""),
+                _e(", ".join(a["temas"]) or "ninguno"), _e(_probabilidades(a))])] for k, a in enumerate(atenciones)]))
     # En qué falló y la respuesta del bot, juntos por repetición (abierta si no fue correcta)
     bloques = []
     alguna_falla = False
@@ -4219,6 +4550,13 @@ def comparacion_html(inf: dict[str, Any]) -> str:
          f"<strong>{diferencia_html(g['tokens_ahora'], g['tokens_antes'], precios, dividir_ahora=na, dividir_antes=nb)}"
          "</strong>" if na and nb else "sin dato"],
     ]))
+    partes.append(regla_html(comp["regla"]))
+    if any(x["antes"] or x["ahora"] for x in comp["intencion"].values()):
+        partes.append("<h3>Intención, antes y ahora</h3>" + _tabla(
+            ["Cifra", "Informe anterior", "Ahora"],
+            [[_e(CIFRAS_INTENCION[k]), _cuantos(x["antes"]), _cuantos(x["ahora"])]
+             for k, x in comp["intencion"].items() if x["antes"] or x["ahora"]]))
+    partes.append("<h3>Qué cambió</h3>")
     cambios = comp["cambios"]
     partes.append("<p>Por pregunta: " + "; ".join(f"{_num(v)} {_e(CAMBIOS[k])}" for k, v in cambios.items() if v)
                   + ".</p>")
@@ -4249,6 +4587,131 @@ def comparacion_html(inf: dict[str, Any]) -> str:
                                 "Diferencia", "Costo antes", "Costo ahora", "Diferencia de costo",
                                 "Diferencia de costo por repetición"], filas)
                       + "</details>")
+    return "".join(partes)
+
+
+def _nombre_parte(parte: str) -> str:
+    return NOMBRE_PARTE.get(parte) or f"Agente {parte.removeprefix(PREFIJO_AGENTE)}"
+
+
+def _nombre_ruta(ruta: str | None) -> str:
+    return "texto fijo" if ruta is None else NOMBRE_RUTA.get(ruta, ruta)
+
+
+def _probabilidades(a: dict[str, Any]) -> str:
+    if a["es_del_tema"] is None:
+        return "el clasificador no respondió" if a["sin_clasificador"] else "no se clasificó"
+    return " · ".join([f"del proyecto {_num(float(a['es_del_tema']))}",
+                       *(f"{t} {_num(float(v))}" for t, v in a["probabilidades"].items())])
+
+
+def _cuantos(c: dict[str, Any] | None, si_falta: str = "sin dato") -> str:
+    """«12 de 15 (80,0 %)», o por qué no hay cifra."""
+    if c is None:
+        return f"<span class=suave>{si_falta}</span>"
+    if not c["casos"]:
+        return "<span class=suave>sin casos</span>"
+    return f"<strong>{_num(c['parte'])}</strong> de {_num(c['casos'])} <span class=suave>({_pct(c['tasa'])})</span>"
+
+
+def intencion_html(inf: dict[str, Any]) -> str:
+    """Si cada pregunta fue a donde debía, y cuánto consumió y tardó cada componente y cada intención."""
+    m, comp, por = inf["intencion"], inf["consumo_componentes"], inf["consumo_por_intencion"]
+    precios = inf["costo"].get("precios")
+    partes = []
+    if m["estado"] == "sin_dato":
+        partes.append("<p>Sin dato: no se guardó por qué ruta fue cada pregunta (la corrida es anterior a ese registro) "
+                      "o el banco no dice la intención.</p>")
+    elif m["estado"] == "no_aplica":
+        partes.append("<p>No aplica: esta arquitectura no clasifica las preguntas; todas van al mismo agente.</p>")
+    else:
+        partes.append(f"<p class=suave>Sobre {_plural(m['casos'], 'caso')} (una pregunta en una repetición), según la "
+                      "intención que tiene en el banco. Cuentan también las que están en prueba o sin calificar: la "
+                      "ruta no depende del juez.</p>")
+        fallan = {"exactitud", "mixtas_detectadas", "fuera_detectadas"}
+        notas = {"agente_equivocado": m["con_un_tema_de_mas"]
+                 and f"{_num(m['con_un_tema_de_mas'])} por ver un tema de más", "al_general": m["mixtas_al_general"]
+                 and f"{_num(m['mixtas_al_general'])} mixtas que debían ir allí"}
+        filas = []
+        for clave, nombre in CIFRAS_INTENCION.items():
+            cifra = m["cifras"][clave]
+            if cifra is None:
+                continue
+            filas.append([_e(nombre), _cuantos(cifra) + (f"<br><span class=suave>{_e(notas[clave])}</span>"
+                                                         if notas.get(clave) else ""),
+                          (f"<span class=suave>{'Fallaron' if clave in fallan else 'Cuáles'}:</span> "
+                           + _lista_preguntas(cifra["ids"])) if cifra["ids"] else "<span class=suave>ninguna</span>"])
+        partes.append(_tabla(["Cifra", "Casos", "Preguntas"], filas))
+        if m["sin_clasificador"]["parte"]:
+            partes.append(f"<div class=aviso>El clasificador no respondió en "
+                          f"{_plural(m['sin_clasificador']['parte'], 'caso')} "
+                          f"({_lista_preguntas(m['sin_clasificador']['ids'])}): los atendió el agente general y no "
+                          "entran en estas cifras, pero sí en la precisión.</div>")
+        if m["por_codigo"]["parte"]:
+            partes.append(f"<p class=suave>Aparte, {_plural(m['por_codigo']['parte'], 'caso')} que el bot resuelve sin "
+                          "clasificar, como los pedidos de Excel: "
+                          f"{_lista_preguntas(m['por_codigo']['ids'])}.</p>")
+        if m["casos_sin_dato"]:
+            partes.append(f"<p class=suave>Sin dato de ruta: {_plural(m['casos_sin_dato'], 'caso')} (no corrieron o se "
+                          "cortaron antes).</p>")
+
+    def tokens(c: dict[str, Any]) -> Num:
+        return Num(_suma_tokens(c["por_modelo"]))
+
+    def costo(c: dict[str, Any], dividir: int | None = None) -> str:
+        return costo_html(c["por_modelo"], precios, dividir=dividir) + (" (incompleto)" if c["incompleto"] else "")
+
+    def espera(c: dict[str, Any]) -> list[str]:
+        return [Num(_seg(c["p50_s"])), Num(_seg(c["p95_s"]))]
+    partes.append("<h3>Consumo por componente</h3>")
+    if comp["componentes"] is None:
+        partes.append("<p>Sin dato: la corrida no separa el consumo por componente.</p>")
+    else:
+        total = comp["total"]
+        partes.append("<p class=suave>Solo la pregunta medida, sin turnos anteriores de la conversación ni reintentos "
+                      "(el total pagado está en «Costo»). Los tokens van como entrada / salida.</p>")
+        partes.append(_tabla(
+            ["Componente", "Casos", "Llamadas", "Tokens", "Costo", "Espera p50", "Espera p95"],
+            [[_e(_nombre_parte(k)), Num(_num(x["casos"])), Num(_num(x["llamadas"])), tokens(x), costo(x), *espera(x)]
+             for k, x in comp["componentes"].items()]
+            + [["<strong>Toda la respuesta</strong>", Num(_num(total["casos"])), Num(_num(total["llamadas"])),
+                tokens(total), costo(total), *espera(total)]]))
+        partes.append("<p class=suave>Las esperas no se suman: en una mixta varios agentes pueden trabajar a la vez, y "
+                      "la de toda la respuesta incluye buscar y guardar.</p>")
+        if comp["casos_sin_dato"]:
+            partes.append(f"<p class=suave>Sin separar: {_plural(comp['casos_sin_dato'], 'caso')}.</p>")
+    partes.append("<h3>Consumo por intención</h3>")
+    filas = []
+    for intencion, x in por.items():
+        medidas = x["medidas"]
+        exactitud = medidas["cifras"].get("exactitud")
+        si_falta = "sin dato" if medidas["estado"] == "sin_dato" and intencion not in ("fija", SIN_VALOR) else "no aplica"
+        filas.append([_e(_nombre_valor("intencion", intencion, inf)), Num(_num(x["casos"])),
+                      _cuantos(exactitud, si_falta), tokens(x), costo(x), costo(x, x["casos"]), *espera(x)])
+    partes.append(_tabla(["Intención", "Casos", "Fue a donde debía", "Tokens", "Costo", "Costo por caso", "Espera p50",
+                          "Espera p95"], filas) if filas else "<p>Sin dato.</p>")
+    return "".join(partes)
+
+
+NOMBRE_PUNTO = {"cumple": ("Cumple", "ok"), "no_cumple": ("No cumple", "alerta"),
+                "sin_dato": ("No se puede saber todavía", "aviso"), "no_aplica": ("No aplica", "aviso")}
+CONCLUSION_REGLA = {"cumple": "Cumple todos los puntos que aplican.", "no_cumple": "No cumple la regla.",
+                    "sin_dato": "Todavía no se puede decir si cumple."}
+
+
+def regla_html(regla: dict[str, Any]) -> str:
+    """La regla de decisión, un bloque por punto (se lee igual en una pantalla angosta)."""
+    partes = ["<h3 id=regla>Regla de decisión</h3><p class=suave>La acordada el 9 de diciembre de 2026, sobre las "
+              f"{_plural(regla['preguntas_en_comun'], 'pregunta')} que se calificaron en los dos informes. Usa los "
+              "precios con que se armó el informe, no los que se cambien en esta página.</p>"]
+    for x in regla["puntos"]:
+        estado, clase = NOMBRE_PUNTO[x["estado"]]
+        partes.append(f"<div class={clase}><strong>{_e(x['nombre'])}: {_e(estado.lower())}.</strong> "
+                      f"{_e(x['detalle'])}</div>")
+    if regla["avisos"]:
+        partes.append("<p><strong>Antes de decidir, ten en cuenta:</strong></p><ul>"
+                      + "".join(f"<li>{_e(_frase(a))}</li>" for a in regla["avisos"]) + "</ul>")
+    partes.append(f"<p><strong>{_e(CONCLUSION_REGLA[regla['resultado']])}</strong> La decisión es de las personas.</p>")
     return "".join(partes)
 
 
@@ -4347,6 +4810,7 @@ def html_informe(inf: dict[str, Any]) -> str:
     indice = [("resumen", "Resumen"), *([("comparacion", "Comparación")] if inf.get("comparacion") else []),
               ("calificacion", "Calificación"), ("control", "Control del juez"), ("fuera", "Fuera de la precisión"),
               *([("inestables", "Inestables")] if n > 1 else []), ("costo", "Costo"), ("tiempos", "Tiempos"),
+              ("intencion", "Intención y agentes"),
               ("detalle-titulo", "Detalle por pregunta"), ("como-leer", "Cómo leer"), ("anexo", "Anexo técnico")]
     w("<nav class=indice aria-label='Secciones del informe'><ul class=marco>"
       + "".join(f"<li><a href='#{a}'>{_e(b)}</a></li>" for a, b in indice) + "</ul></nav>")
@@ -4636,6 +5100,8 @@ def html_informe(inf: dict[str, Any]) -> str:
                  [[nombres[k], _num(x["n"]), _seg(x["p50_s"]), _seg(x["p95_s"])]
                   for k, x in enumerate(lat["por_repeticion"])]))
 
+    w("<h2 id=intencion>Intención y agentes</h2>" + intencion_html(inf))
+
     # Parte 2: detalle por pregunta, con filtros
     w("<p class=parte>Parte 2 · Detalle por pregunta</p>")
     w(f"<h2 id=detalle-titulo>Detalle por pregunta</h2>{detalle_html(inf, nombres)}")
@@ -4675,6 +5141,9 @@ def html_informe(inf: dict[str, Any]) -> str:
         *([["Respaldos del YAML", "ignorados en la evaluación: " + _e("; ".join(
             f"{n}: {', '.join(r)}" for n, r in conf["respaldos_ignorados"].items()))]]
           if conf.get("respaldos_ignorados") else []),
+        *([["Clasificador", _e(conf["clasificador"].get("modelo")) + " <span class=suave>("
+            + _e(" · ".join(f"{k}: {_num(float(v))}" for k, v in (conf["clasificador"].get("umbrales") or {}).items()))
+            + ")</span>"]] if conf.get("clasificador") else []),
         ["Embeddings", f"{_e(conf['embeddings'])} <span class=suave>({_e(conf['dimension_embeddings'])} "
                        "dimensiones)</span>"],
         ["Fragmentos del RAG (top_k)", _e(conf["top_k"])],
@@ -5071,8 +5540,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fecha-precios", metavar="AAAA-MM-DD", help="día en que se consultaron los precios")
     parser.add_argument("--comparar-con", type=Path, metavar="INFORME_JSON",
                         help="informe.json de una línea base anterior: muestra arriba y por filtro la diferencia "
-                             "(puntos de precisión y costo, con los precios de este informe) y qué cambió en cada "
-                             "pregunta, y avisa si los bancos difieren en lo que se mide")
+                             "(puntos de precisión y costo, con los precios de este informe), qué cambió en cada "
+                             "pregunta y la regla de decisión punto por punto, y avisa si los bancos difieren en lo que se mide")
     a = parser.parse_args(argv)
     try:
         a.precios = validar_precios(a.precios) if a.precios is not None else None
@@ -5143,6 +5612,12 @@ def main(argv: list[str] | None = None) -> int:
               + ", ".join(f"{v} {CAMBIOS[k]}" for k, v in comp["cambios"].items() if v))
         for aviso in comp["avisos"]:
             print(f"  Aviso de la comparación: {aviso}")
+        regla = comp["regla"]
+        print(f"  Regla de decisión: {CONCLUSION_REGLA[regla['resultado']]} La decisión es de las personas.")
+        for x in regla["puntos"]:
+            print(f"    - {x['nombre']}: {NOMBRE_PUNTO[x['estado']][0].lower()}. {x['detalle']}")
+        for aviso in regla["avisos"]:
+            print(f"    Aviso: {aviso}")
     print(f"  Abre el informe: {ruta_html.resolve()}")
     print(f"  Números en JSON: {ruta_json.resolve()}")
     return 0 if informe["valido"] and not p["repetir_antes_de_publicar"] else 1

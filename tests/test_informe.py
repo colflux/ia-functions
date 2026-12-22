@@ -2817,3 +2817,274 @@ def test_banco_sin_comprobar_va_en_una_sola_nota_y_no_en_cada_tarjeta():
     assert pagina.count("no se pudo comprobar pregunta por pregunta") == 1
     assert "La respuesta esperada de 4 tarjetas es la del banco de ahora" in pagina
     assert "no se pudo comprobar que sea la de la medición" not in pagina
+
+
+# ── intención, componentes y regla de decisión ────────────────────────────
+
+CLASIFICADOR = {"proveedor": "jev", "modelo": "jev-1.13.0",
+                "umbrales": {"filtro_tema": 0.05, "clasificar_intencion": 0.35}}
+# (id, categoría, intención del banco, ruta que tomó, temas que vio)
+ATENDIDAS = [
+    ("D01", "datos", "datos", "datos", ["datos"]),
+    ("D02", "datos", "datos", "mixta", ["datos", "campo"]),              # un tema de más
+    ("D03", "datos", "datos", "por_defecto", []),                        # al general
+    ("P01", "proyecto", "documentos", "campo", ["campo"]),               # agente equivocado
+    ("P02", "proyecto", "carga", "carga", []),                           # el dictado: sin clasificar
+    ("M01", "mixta", "mixta", "mixta", ["datos", "documentos"]),
+    ("M02", "mixta", "mixta", "por_defecto", ["datos", "carga"]),        # con carga va al general: bien
+    ("M03", "mixta", "mixta", "documentos", ["documentos"]),             # no vio que era mixta
+    ("L01", "limite", "campo", "fuera", []),                             # rechazo falso
+    ("F01", "fuera_de_alcance", "fuera", "fuera", []),
+    ("F02", "fuera_de_alcance", "fuera", "datos", ["datos"]),
+    ("E01", "datos", "datos", "por_defecto", []),                        # Excel: lo decide el código
+    ("J01", "datos", "datos", "por_defecto", []),                        # JEV no respondió
+    ("S01", "proyecto", "fija", None, []),
+]
+
+
+def _llamada_de(parte, inicio, entrada=100, salida=10, modelo="gpt-oss-120b", espera=1.0):
+    from dataclasses import asdict
+    return asdict(LlamadaLLM(proveedor="p", modelo=modelo, tokens_entrada=entrada, tokens_salida=salida,
+                             latencia_s=espera, parte=parte, inicio_s=inicio))
+
+
+def _fila_atendida(i, tipo, ruta, temas, latencia=2.0):
+    from evaluacion.esquema import consumo_por_componente
+    agentes = {"mixta": ["datos", "documentos", "union"], "fuera": [], None: []}.get(
+        ruta, ["general" if ruta == "por_defecto" else ruta])
+    clasificada = i not in ("P02", "E01", "S01")
+    llamadas = [_llamada_de("clasificador", 0.0, 900, 5, "jev-1.13.0", 0.2)] if clasificada else []
+    # Los agentes de una mixta trabajan a la vez (mismo comienzo); la unión, después.
+    llamadas += [_llamada_de("union" if a == "union" else f"agente:{a}", 1.4 if a == "union" else 0.3)
+                 for a in agentes]
+    return _respuesta(i, tipo, latencia_s=latencia, ruta=ruta, agentes=agentes, temas=temas, clasificada=clasificada,
+                      es_del_tema=None if not clasificada or i == "J01" else 0.9,
+                      probabilidades={"datos": 0.8, "documentos": 0.1} if clasificada and i != "J01" else {},
+                      fallas_clasificador=["tiempo agotado"] if i == "J01" else [], llamadas=llamadas,
+                      llamadas_llm=len(llamadas), tokens_entrada=sum(x["tokens_entrada"] for x in llamadas),
+                      tokens_salida=sum(x["tokens_salida"] for x in llamadas),
+                      consumo_por_componente=consumo_por_componente(llamadas))
+
+
+def _con_agentes(n=1, *, mal=(), clasificador=CLASIFICADOR, vieja=False, latencia=2.0, casos=None, anterior=None,
+                 precios=PRECIOS, copias=1):
+    """Un informe de ``n`` repeticiones en las que fallan las preguntas ``mal`` (una lista por repetición).
+    ``vieja``: como la corrida de antes, sin nada de lo que deja el motor. ``copias``: cada pregunta, varias veces."""
+    casos = [(f"{i}{'x' * k}", *resto) for i, *resto in casos or ATENDIDAS for k in range(copias)]
+    reps = []
+    for k in range(n):
+        corrida, juez = _documentos(k + 1, {})
+        fallan = mal[k] if k < len(mal) else ()
+        filas = [_fila_atendida(i, tipo, ruta, temas, latencia) for i, tipo, _, ruta, temas in casos]
+        if vieja:
+            filas = [{c: v for c, v in f.items() if c not in (
+                "ruta", "agentes", "temas", "clasificada", "es_del_tema", "probabilidades", "fallas_clasificador",
+                "consumo_por_componente")} for f in filas]
+        elif clasificador:
+            corrida["configuracion"]["clasificador"] = clasificador
+        corrida.update(resultados=filas, saturados=[], errores={}, falta_insumo=[], motivos_omision={})
+        juez["resultados"] = [_juicio(i, tipo, "incorrecta" if i in fallan else "correcta",
+                                      fallan=("exactitud",) if i in fallan else ()) for i, tipo, *_ in casos]
+        rep = informe.Repeticion(corrida, juez)
+        rep.banco_meta = {i: _meta(tipo, intencion=intencion) for i, tipo, intencion, *_ in casos}
+        corrida["corrida"]["banco"]["sha256_sin_puntuales"] = "s" * 64
+        reps.append(rep)
+    return informe.construir_informe(reps, precios=precios, anterior=anterior)
+
+
+def test_cifras_de_intencion_con_su_numero_de_casos():
+    m = _con_agentes()["intencion"]
+    cifras = {k: (c["parte"], c["casos"], c["ids"]) for k, c in m["cifras"].items()}
+    assert cifras == {
+        "exactitud": (5, 11, ["D02", "D03", "F02", "L01", "M03", "P01"]),   # las que no llegaron a donde debían
+        "mixtas_detectadas": (2, 3, ["M03"]),
+        "al_general": (2, 9, ["D03", "M02"]),
+        "rechazos_falsos": (1, 9, ["L01"]),
+        "rechazos_falsos_limite": (1, 1, ["L01"]),
+        "agente_equivocado": (3, 9, ["D02", "M03", "P01"]),
+        "fuera_detectadas": (1, 2, ["F02"])}
+    assert (m["con_un_tema_de_mas"], m["mixtas_al_general"]) == (1, 1)
+    # Aparte: lo que resolvió el código sin clasificar y lo que JEV no contestó.
+    assert m["por_codigo"]["ids"] == ["E01"] and m["sin_clasificador"]["ids"] == ["J01"]
+    # Con tres repeticiones, cada una es un caso.
+    assert _con_agentes(3)["intencion"]["cifras"]["exactitud"]["casos"] == 33
+
+
+def test_solo_con_el_filtro_no_hay_cifras_de_intencion():
+    m = _con_agentes(clasificador={**CLASIFICADOR, "umbrales": {"filtro_tema": 0.05}})["intencion"]
+    assert {k for k, c in m["cifras"].items() if c} == {"rechazos_falsos", "rechazos_falsos_limite", "fuera_detectadas"}
+
+
+def test_la_mixta_del_banco_se_mide_como_en_medir_intencion():
+    from evaluacion.medir_intencion import Caso, _correcta
+    for esperada, temas_banco in (("mixta", None), ("fuera", frozenset()), ("datos", frozenset({"datos"}))):
+        for ruta in ("por_defecto", "mixta", "fuera", "datos", "campo"):
+            for temas in ((), ("datos",), ("datos", "carga")):
+                assert informe.ruta_correcta(esperada, {"ruta": ruta, "temas": temas}) == _correcta(
+                    Caso("x", "x", temas_banco), "general" if ruta == "por_defecto" else ruta, frozenset(temas))
+
+
+def test_consumo_por_componente_e_intencion_suma_el_total():
+    inf = _con_agentes()
+    c = inf["consumo_componentes"]
+    assert list(c["componentes"]) == ["clasificador", "agente:campo", "agente:carga", "agente:datos",
+                                      "agente:documentos", "agente:general", "union"]
+    partes = list(c["componentes"].values())
+    assert sum(x["llamadas"] for x in partes) == c["total"]["llamadas"] == sum(
+        x["medido"]["llamadas"] for q in inf["preguntas"] for x in q["por_repeticion"])
+    assert informe._juntar_modelos([x["por_modelo"] for x in partes]) == c["total"]["por_modelo"]
+    assert c["componentes"]["clasificador"] == {
+        "casos": 11, "llamadas": 11, "por_modelo": {"jev-1.13.0": [9900, 55]}, "incompleto": False,
+        "p50_s": 0.2, "p95_s": 0.2}
+    assert c["total"]["p50_s"] == 2.0  # la de toda la respuesta, no la suma de las partes
+    por = inf["consumo_por_intencion"]
+    assert por["mixta"]["casos"] == 3 and por["mixta"]["medidas"]["cifras"]["exactitud"]["parte"] == 2
+    assert informe._juntar_modelos([x["por_modelo"] for x in por.values()]) == c["total"]["por_modelo"]
+
+
+def _seccion_intencion(inf):
+    pagina = informe.html_informe(inf)
+    return pagina[pagina.index("<h2 id=intencion>"):pagina.index("Parte 2 · Detalle por pregunta")]
+
+
+def test_html_de_intencion_y_componentes():
+    inf = _con_agentes()
+    seccion = _seccion_intencion(inf)
+    assert "Mixtas en las que vio dos temas o más</td><td><strong>2</strong> de 3" in seccion
+    assert "Rechazos falsos: del tema y contestadas como ajenas</td><td><strong>1</strong> de 9" in seccion
+    assert "Agente datos" in seccion and "Unión" in seccion and "Toda la respuesta" in seccion
+    assert "El clasificador no respondió en 1 caso" in seccion and "1 por ver un tema de más" in seccion
+    pagina = informe.html_informe(inf)
+    tarjeta = _tarjeta_de(pagina, "M01")
+    assert "Cómo la atendió el bot" in tarjeta and "datos, documentos, union" in tarjeta
+    assert "del proyecto 0,90 · datos 0,80 · documentos 0,10" in tarjeta
+    assert "el clasificador no respondió" in _tarjeta_de(pagina, "J01")
+    assert "jev-1.13.0 <span class=suave>(filtro_tema: 0,05 · clasificar_intencion: 0,35)" in pagina
+
+
+def test_una_corrida_anterior_dice_sin_dato_y_no_cero():
+    inf = _con_agentes(vieja=True)
+    assert inf["intencion"]["estado"] == "sin_dato" and inf["consumo_componentes"]["componentes"] is None
+    seccion = _seccion_intencion(inf)
+    assert "Sin dato: no se guardó por qué ruta fue" in seccion and "no separa el consumo por componente" in seccion
+    assert "0 de" not in seccion and "sin casos" not in seccion
+    # Los tokens y la espera por intención sí salen de una corrida vieja.
+    datos = inf["consumo_por_intencion"]["datos"]
+    assert datos["casos"] == 5 and datos["p50_s"] == 2.0 and datos["por_modelo"]
+    assert "Cómo la atendió el bot" not in informe.html_informe(inf)
+
+
+def test_sin_clasificador_no_aplica():
+    inf = _con_agentes(clasificador=None)
+    assert inf["intencion"]["estado"] == "no_aplica" and "No aplica: esta arquitectura" in _seccion_intencion(inf)
+
+
+# Bastantes preguntas en cada categoría para que no salte ningún aviso de pocos casos.
+SOLIDAS = [(f"D{k:03}", "datos", "datos", "datos", ["datos"]) for k in range(40)] + [
+    (f"L{k:03}", "limite", "campo", "campo", ["campo"]) for k in range(50)]
+
+
+def _anterior(**kw):
+    return json.loads(json.dumps(_con_agentes(3, casos=SOLIDAS, vieja=True, latencia=3.0, **kw)))
+
+
+def _regla(ahora=None, antes=None):
+    inf = _con_agentes(3, casos=SOLIDAS, anterior=antes or _anterior(), **(ahora or {}))
+    regla = inf["comparacion"]["regla"]
+    return inf, regla, {x["clave"]: x["estado"] for x in regla["puntos"]}
+
+
+def test_regla_de_decision_cumplida_sin_avisos_de_pocos_casos():
+    inf, regla, estados = _regla()
+    assert estados == {"precision": "cumple", "categorias": "cumple", "a_cambio": "cumple", "rechazos_falsos": "cumple"}
+    assert regla["resultado"] == "cumple" and regla["preguntas_en_comun"] == 90 and regla["margen"] == 0
+    assert not any("poc" in a or "repetición" in a for a in regla["avisos"])
+    pagina = informe.html_informe(inf)
+    bloque = pagina[pagina.index("<h3 id=regla>"):pagina.index("<h3>Qué cambió</h3>")]
+    assert bloque.count("<div class=ok>") == 4 and "La decisión es de las personas" in bloque
+
+
+def test_regla_la_precision_puede_bajar_solo_lo_que_se_mueven_las_repeticiones():
+    una, dos = ["D000"], ["D000", "D001"]
+    antes = _anterior(mal=[(), una, una])  # se movió 1 de 90 entre repeticiones
+    _, regla, estados = _regla({"mal": [una, dos, dos]}, antes)  # baja 1 de 90: justo el margen
+    assert regla["margen"] == pytest.approx(1 / 90, abs=1e-6) and estados["precision"] == "cumple"
+    _, regla, estados = _regla({"mal": [dos, dos, dos]}, antes)  # baja 4/3 de 90
+    assert estados["precision"] == "no_cumple" and regla["resultado"] == "no_cumple"
+
+
+def test_regla_ninguna_categoria_pierde_mas_de_5_puntos():
+    # 2 de 40 en «datos» son 5 puntos exactos: todavía cumple; 3, no.
+    for fallan, estado in ((2, "cumple"), (3, "no_cumple")):
+        _, regla, estados = _regla({"mal": [[f"D{k:03}" for k in range(fallan)]] * 3})
+        assert estados["categorias"] == estado
+    assert "Datos (−7,5 puntos, 40 preguntas)" in regla["puntos"][1]["detalle"]
+
+
+def test_regla_tiene_que_ganar_algo():
+    # Más lenta y más cara (el clasificador) con la misma precisión.
+    antes = json.loads(json.dumps(_con_agentes(3, casos=SOLIDAS, latencia=2.0)))
+    _, regla, estados = _regla({"latencia": 4.0}, antes)
+    assert estados["a_cambio"] == "no_cumple"
+    # Igual de cara y más lenta, pero acierta más: cumple y queda dicho que hay que justificar el costo.
+    antes = json.loads(json.dumps(_con_agentes(3, casos=SOLIDAS, latencia=2.0, mal=[["D000"]] * 3)))
+    _, regla, estados = _regla({"latencia": 4.0}, antes)
+    assert estados["a_cambio"] == "cumple" and "falta decidir si el costo extra" in regla["puntos"][2]["detalle"]
+    # Sin precios no se sabe el costo; si nada más mejora, no se puede decir.
+    _, regla, estados = _regla({"latencia": 4.0, "precios": None}, json.loads(json.dumps(
+        _con_agentes(3, casos=SOLIDAS, latencia=2.0))))
+    assert estados["a_cambio"] == "sin_dato" and "--precios" in regla["puntos"][2]["detalle"]
+
+
+def test_regla_rechazos_falsos_hasta_el_2_por_ciento_tambien_en_el_limite():
+    def con_rechazos(n):
+        casos = [(i, t, x, "fuera" if i in {f"L{k:03}" for k in range(n)} else r, v) for i, t, x, r, v in SOLIDAS]
+        return _con_agentes(3, casos=casos, anterior=_anterior())["comparacion"]["regla"]["puntos"][3]
+    assert con_rechazos(1)["estado"] == "cumple"  # 1 de 50 en el límite: 2 % justo
+    assert con_rechazos(2)["estado"] == "no_cumple" and "en «Límites», 6 de 150 (4,0 %)" in con_rechazos(2)["detalle"]
+    _, _, estados = _regla({"clasificador": None})
+    assert estados["rechazos_falsos"] == "no_aplica"
+    _, regla, estados = _regla({"vieja": True})
+    assert estados["rechazos_falsos"] == "sin_dato" and regla["resultado"] == "sin_dato"
+
+
+def test_regla_avisa_con_pocos_casos_o_una_sola_repeticion():
+    antes = json.loads(json.dumps(_con_agentes(vieja=True)))
+    inf = _con_agentes(mal=[["D01"]], anterior=antes)
+    regla = inf["comparacion"]["regla"]
+    avisos = " ".join(regla["avisos"])
+    assert "una sola repetición" in avisos and "pocas preguntas en común (14)" in avisos
+    assert "Límites (1)" in avisos and "pocos casos para medir un 2 %" in avisos
+    # Con una repetición no hay margen: una baja no se puede dar por buena ni por mala.
+    assert regla["puntos"][0]["estado"] == "sin_dato" and "azar" in regla["puntos"][0]["detalle"]
+    pagina = informe.html_informe(inf)
+    assert "Antes de decidir, ten en cuenta" in pagina and "No se sabe" not in pagina
+    # Del informe anterior, la intención sale «sin dato».
+    tabla = pagina[pagina.index("Intención, antes y ahora"):pagina.index("<h3>Qué cambió</h3>")]
+    assert tabla.count("sin dato") == len(informe.CIFRAS_INTENCION)
+
+
+def test_regla_no_cuenta_las_preguntas_que_cambiaron_en_el_banco():
+    antes = _anterior()
+    for q in antes["preguntas"]:
+        q["huella_banco"] = "a" * 16
+    ahora = _con_agentes(3, casos=SOLIDAS)
+    for q in ahora["preguntas"]:
+        q["huella_banco"] = "b" * 16 if q["id"] == "D000" else "a" * 16
+    regla = informe.comparar_informes(ahora, antes, PRECIOS)["regla"]
+    assert regla["preguntas_en_comun"] == 89 and any("cambiaron en el banco" in a for a in regla["avisos"])
+
+
+def test_regla_con_un_informe_de_la_version_anterior():
+    antes = _anterior()
+    antes["esquema"] = "colflux-eval-informe/2"
+    for clave in ("intencion", "consumo_componentes", "consumo_por_intencion", "latencia"):
+        antes.pop(clave)
+    for q in antes["preguntas"]:
+        for clave in ("consumo", "en_cifra", "puntaje", "puntaje_aceptable", "etiquetas", "seccion", "intencion"):
+            q.pop(clave, None)
+    inf, regla, estados = _regla(antes=antes)
+    assert estados == {"precision": "cumple", "categorias": "cumple", "a_cambio": "sin_dato",
+                       "rechazos_falsos": "cumple"}
+    assert "Costo sin dato" in regla["puntos"][2]["detalle"] and "espera, sin dato" in regla["puntos"][2]["detalle"]
+    informe.html_informe(inf)

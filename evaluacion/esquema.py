@@ -7,8 +7,11 @@ Una corrida deja, en su carpeta de ``evaluacion/resultados/<corrida>/``:
   ``avisos``: lista de textos para la persona (más del 20 % de las filas con la misma falla del
   bot). ``corrida.estado``: en_curso, completa, parcial, interrumpida o
   detenida; con «detenida» ``corrida.detencion`` trae ``{"codigo_http", "pregunta", "motivo"}`` si
-  el proveedor respondió 401, 402, 403 o 404, o ``{"causa": "infraestructura_mcp", "pregunta",
-  "preguntas", "motivo"}`` si el servidor MCP falló en varias preguntas seguidas.
+  el proveedor respondió 401, 402, 403 o 404, o ``{"causa", "pregunta", "preguntas", "motivo"}`` si
+  el servidor MCP falló en varias preguntas seguidas (``infraestructura_mcp``) o el clasificador no
+  respondió en muchas (``clasificador``).
+  Por pregunta trae también cómo la atendió el motor (ruta, agentes, temas, probabilidades) y su
+  consumo por componente; una corrida anterior no los tiene, y eso es «sin dato», no cero.
 - ``preguntas.csv``: una fila por pregunta ejecutada, columnas ``COLUMNAS_PREGUNTA``.
 - ``resumen.csv``: una fila por ámbito (global, cada categoría, provisionales), columnas
   ``COLUMNAS_RESUMEN``.
@@ -33,6 +36,7 @@ import csv
 import io
 import json
 import os
+import threading
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
@@ -52,7 +56,14 @@ ARCHIVO_CONSUMO_BOT = "consumo_bot.jsonl"
 # ``cobro``: cómo cuenta la llamada en lo pagado (``COBRO_*``, ver ``cobro_de``).
 LINEA_LIBRO = ("fecha", "componente", "corrida", "proveedor", "modelo", "pregunta", "turno", "medido",
                "intento", "tokens_entrada", "tokens_salida", "ok", "causa", "estimado",
-               "consumo_perdido", "cobro")
+               "consumo_perdido", "cobro", "parte")
+
+# Qué parte del bot hizo una llamada (``parte`` de cada llamada y de cada línea del libro, donde
+# ``componente`` ya dice si es del bot o del juez): el clasificador, un agente («agente:datos») o el
+# que une lo que encontraron varios. Vacía: una corrida anterior, que no lo guardaba.
+PARTE_CLASIFICADOR = "clasificador"
+PARTE_UNION = "union"
+PREFIJO_AGENTE = "agente:"
 
 # Las tres clases de llamada del libro, que no se mezclan al contar:
 # - cobrada: el modelo respondió y su consumo (tokens) se conoce. Son las únicas que
@@ -102,6 +113,24 @@ def tokens_por_modelo(lineas: list[dict[str, Any]], modelo_por_defecto: str | No
         par[0] += int(x.get("tokens_entrada") or 0)
         par[1] += int(x.get("tokens_salida") or 0)
     return dict(sorted(por.items()))
+
+
+def consumo_por_componente(llamadas: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """El consumo de un turno separado por ``parte``, en el orden en que empezaron. Suma lo mismo que
+    el turno: cada llamada va en una sola parte. ``espera_s`` va del comienzo de la primera llamada de
+    la parte al final de la última, con lo que consultó entre ellas; las de agentes que trabajan a la
+    vez se traslapan, así que las esperas no se suman."""
+    grupos: dict[str, list[dict[str, Any]]] = {}
+    for x in sorted(llamadas, key=lambda x: x.get("inicio_s") or 0.0):
+        grupos.setdefault(x.get("parte") or "", []).append(x)
+    return {parte: {
+        "llamadas": len(suyas),
+        "tokens_entrada": sum(x["tokens_entrada"] for x in suyas),
+        "tokens_salida": sum(x["tokens_salida"] for x in suyas),
+        "por_modelo": tokens_por_modelo([{**x, "cobro": cobro_de_llamada(x)} for x in suyas]),
+        "espera_s": round(max(x["inicio_s"] + x["latencia_s"] for x in suyas) - min(x["inicio_s"] for x in suyas), 3),
+        "consumo_perdido": any(x["consumo_perdido"] for x in suyas),
+    } for parte, suyas in grupos.items()}
 
 
 def _entero(valor: Any) -> int:
@@ -164,6 +193,8 @@ class LlamadaLLM:
     # No se sabe cuánto consumió (puede haberse facturado): la llamada lanzó un error, se cortó
     # con Ctrl+C, o quedó sin respuesta a tiempo o con un 502/504 de la pasarela.
     consumo_perdido: bool = False
+    parte: str = ""        # qué parte del bot la hizo (``PARTE_*``, ``PREFIJO_AGENTE``)
+    inicio_s: float = 0.0  # segundos desde que empezó el turno: dos que se traslapan fueron a la vez
 
 
 @dataclass
@@ -241,6 +272,21 @@ class ResultadoPregunta:
     # conoce.
     consumo_perdido: bool = False
     inicio: str = ""
+    # Cómo atendió el motor el turno medido (``Rastro`` de app/domain/services/piezas/turno.py).
+    # ``agentes`` None: sin dato (corrida anterior, o el turno no se envió); lista vacía: no se llamó a
+    # ninguno. Lista vacía y ``ruta`` None: la contestó un texto fijo antes de elegir ruta.
+    ruta: str | None = None
+    agentes: list[str] | None = None
+    agentes_fallaron: list[str] = field(default_factory=list)  # de una mixta: los que no entregaron
+    temas: list[str] = field(default_factory=list)
+    clasificada: bool = False  # se le preguntó al clasificador
+    es_del_tema: float | None = None  # None: no se clasificó o el clasificador no respondió
+    probabilidades: dict[str, float] = field(default_factory=dict)  # tema → probabilidad
+    # Por qué no respondió el clasificador en cada turno en que falló («turno previo: …» si no es el
+    # medido). La pregunta la atendió el agente general.
+    fallas_clasificador: list[str] = field(default_factory=list)
+    # ``consumo_por_componente`` del turno medido; None: corrida anterior.
+    consumo_por_componente: dict[str, dict[str, Any]] | None = None
 
     @classmethod
     def desde_dict(cls, datos: dict[str, Any]) -> "ResultadoPregunta":
@@ -259,7 +305,8 @@ COLUMNAS_PREGUNTA = [
     "tokens_estimados", "sin_usage", "latencia_s", "latencia_llm_s", "proveedores", "modelos",
     "propuesta_pendiente", "falta_insumo", "llamadas_llm_previas", "tokens_entrada_previos",
     "tokens_salida_previos", "fallo_bot", "causa_saturado", "consumo_perdido",
-    "intento", "sin_respuesta_a_tiempo",
+    "intento", "sin_respuesta_a_tiempo", "ruta", "agentes", "agentes_fallaron", "temas", "clasificada",
+    "es_del_tema", "probabilidades", "fallas_clasificador", "consumo_por_componente",
 ]
 
 METRICAS = [
@@ -397,6 +444,7 @@ class LibroConsumo:
         self.corrida = corrida
         self._ahora = ahora or _ahora_iso
         self._contexto: dict[str, Any] = {"pregunta": None, "turno": None, "medido": None, "intento": None}
+        self._candado = threading.Lock()  # varios agentes pueden terminar a la vez
 
     def contexto(self, **valores: Any) -> None:
         self._contexto.update(valores)
@@ -410,11 +458,11 @@ class LibroConsumo:
             "tokens_entrada": int(llamada.tokens_entrada or 0), "tokens_salida": int(llamada.tokens_salida or 0),
             "ok": not (llamada.saturado or llamada.consumo_perdido),
             "causa": llamada.causa, "estimado": bool(llamada.estimado),
-            "consumo_perdido": bool(llamada.consumo_perdido),
+            "consumo_perdido": bool(llamada.consumo_perdido), "parte": llamada.parte or None,
         }
         linea["cobro"] = cobro_de(linea)
         self.ruta.parent.mkdir(parents=True, exist_ok=True)
-        with self.ruta.open("a", encoding="utf-8") as f:
+        with self._candado, self.ruta.open("a", encoding="utf-8") as f:
             f.write(json.dumps(linea, ensure_ascii=False) + "\n")
             f.flush()
             os.fsync(f.fileno())

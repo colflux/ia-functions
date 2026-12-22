@@ -19,6 +19,14 @@ herramienta MCP falla por infraestructura queda como falla técnica (``error``, 
 --repetir-saturadas, no cuenta como falla del bot); con ``UMBRAL_SEGUIDAS`` seguidas, la corrida
 se detiene (``CorridaDetenida``, código 2).
 
+Clasificador (JEV), si la arquitectura lo usa: sin su llave la corrida no empieza. Si no responde en
+una pregunta, la atiende el agente general y queda anotado (``fallas_clasificador``; se repite con
+--repetir-saturadas). Si pasa en ``CLASIFICADOR_SEGUIDAS`` seguidas o en muchas, la corrida se
+detiene: seguir mediría el agente general y no la arquitectura.
+
+De cada pregunta queda por qué ruta fue, qué agentes la atendieron y el consumo de cada componente
+(clasificador, cada agente y la unión): lo deja el motor en su ``Rastro``.
+
 Uso: ver ``AYUDA`` (lo que muestra --help). Guía completa: evaluacion/GUIA_CORRIDA.txt.
 Esquema del resultado: evaluacion/esquema.py.
 """
@@ -44,6 +52,7 @@ from typing import Any, Callable
 from app.domain.arquitectura.catalogo import ENV_TEXTO
 from app.domain.arquitectura.definicion import Arquitectura, ErrorArquitectura
 from app.domain.services.consumo import ORIGEN_EVALUACION, en_conversacion
+from app.domain.services.piezas.turno import Rastro
 from evaluacion.banco import CARPETA_BANCO, Banco, ErrorBanco, Pregunta, cargar_banco, registro_banco
 from evaluacion.capturar_api import ErrorCaptura, validar_salida
 from evaluacion.chequeos import es_saturado
@@ -55,9 +64,9 @@ from evaluacion.corrida import (
 from evaluacion.entorno import EntornoInvalido, url_wiki, verificar
 from evaluacion.esquema import (
     ARCHIVO_AVANCE, ARCHIVO_CONSUMO_BOT, ARCHIVO_CORRIDA, ARCHIVO_PREGUNTAS_CSV, ARCHIVO_RESUMEN_CSV,
-    COBRO_DESCONOCIDO, COBRO_RECHAZADA, ESQUEMA, LibroConsumo, ResultadoPregunta, cobro_de_llamada, csv_preguntas,
-    csv_resumen, entorno_git, escribir_atomico, leer_avance, leer_libro, mensaje_error_so, motivo_error_so,
-    tokens_por_modelo,
+    COBRO_DESCONOCIDO, COBRO_RECHAZADA, ESQUEMA, PARTE_CLASIFICADOR, PARTE_UNION, PREFIJO_AGENTE, LibroConsumo,
+    ResultadoPregunta, cobro_de_llamada, consumo_por_componente, csv_preguntas, csv_resumen, entorno_git,
+    escribir_atomico, leer_avance, leer_libro, mensaje_error_so, motivo_error_so, tokens_por_modelo,
 )
 from evaluacion.guardias import (
     DirectorioSesionSimulada, GuardiaBaseDatos, GuardiaHttp, Redactor, es_confirmacion, token_centinela,
@@ -72,7 +81,8 @@ _MARCADOR = re.compile(r"\{(\w+)\}")
 # Id de la corrida (nombre de su carpeta): empieza por letra o número, así «.», «..» o «-x» no pasan.
 ID_CORRIDA = re.compile(r"[^\W_][\w.-]*")
 # Funciones del container que dependen del proveedor o del directorio de usuarios.
-_CACHES = ("get_llm_provider", "get_llm_perfil", "get_tool_registry", "get_orchestrator", "get_carga_documentos")
+_CACHES = ("get_llm_provider", "get_llm_perfil", "get_clasificador", "get_tool_registry", "get_orchestrator",
+           "get_carga_documentos")
 ARQUITECTURA_POR_DEFECTO = "actual"
 # Claves de «configuracion» que una corrida anterior a las arquitecturas no trae (y no se le agregan
 # al reanudarla: no se inventa con qué arquitectura se midió).
@@ -137,9 +147,9 @@ class ErroresBanco(RuntimeError):
 
 
 class CorridaDetenida(RuntimeError):
-    """El proveedor respondió 401, 402, 403 o 404, o el servidor MCP falló en varias preguntas
-    seguidas: repetir no lo arregla y cada pregunta seguiría gastando, así que la corrida se para.
-    El mensaje dice qué revisar y cómo seguir."""
+    """El proveedor respondió 401, 402, 403 o 404, el servidor MCP falló en varias preguntas
+    seguidas o el clasificador no respondió en muchas: repetir no lo arregla y cada pregunta seguiría
+    gastando, así que la corrida se para. El mensaje dice qué revisar y cómo seguir."""
 
     def __init__(self, mensaje: str, carpeta: Path) -> None:
         super().__init__(mensaje)
@@ -156,6 +166,19 @@ _DETENCION = {
     404: "el proveedor del modelo no encontró el modelo o la dirección (HTTP 404). Revisa el nombre del "
          "modelo (CEREBRAS_MODEL o --modelo; con perfiles, modelos.<perfil>.modelo de la arquitectura)",
 }
+_DETENCION_CLASIFICADOR = {
+    401: "TypeSafe, el clasificador de temas, no aceptó la llave (HTTP 401). Revisa {llave} en el .env de la raíz "
+         "del repositorio",
+    402: "TypeSafe, el clasificador de temas, pide pago (HTTP 402): se acabó el crédito. Recárgalo en su panel",
+    403: "TypeSafe, el clasificador de temas, negó el permiso (HTTP 403). Revisa que {llave} tenga acceso a JEV",
+    404: "TypeSafe, el clasificador de temas, no encontró el modelo (HTTP 404). Revisa clasificador.modelo de la "
+         "arquitectura",
+}
+# Preguntas sin respuesta del clasificador que detienen la corrida: tantas seguidas, o desde un mínimo
+# cuando son más de esa fracción de las que debían clasificarse en esta pasada.
+CLASIFICADOR_SEGUIDAS = 3
+CLASIFICADOR_MINIMO = 5
+CLASIFICADOR_FRACCION = 0.1
 # Más de esta fracción de las filas con la misma falla del bot: probablemente es configuración.
 FRACCION_FALLO_REPETIDO = 0.2
 
@@ -164,16 +187,17 @@ def arquitectura_medida(nombre: str | None, *, con_prompt: bool = False,
                         modelo: str | None = None) -> tuple[Arquitectura, list[str]]:
     """La definición que se va a medir y sus agentes de chat (los de la entrada ``texto``). Lanza
     ``EntornoInvalido``, antes de armar nada, si la arquitectura no sirve, si --prompt o --modelo
-    no se le pueden aplicar o si falta la llave de un perfil de un agente de chat."""
+    no se le pueden aplicar o si falta la llave de un perfil de un agente de chat o la del
+    clasificador."""
     from app.bootstrap import container as c
+    from app.config import settings
 
     try:
         definicion = c.get_arquitectura(nombre or ARQUITECTURA_POR_DEFECTO)
     except ErrorArquitectura as exc:
         raise EntornoInvalido([f"--arquitectura: {exc}"]) from None
     entrada = definicion.entradas["texto"]
-    rutas = entrada.rutas.values() if entrada.rutas else [entrada]
-    agentes = list(dict.fromkeys(r.agente for r in rutas if r.agente))
+    agentes = list(entrada.agentes)
     if con_prompt and len(agentes) != 1:
         raise EntornoInvalido([f"--prompt: solo vale cuando la entrada «texto» lleva a un solo agente; en la "
                                f"arquitectura «{definicion.nombre}» lleva a {len(agentes)} "
@@ -188,9 +212,13 @@ def arquitectura_medida(nombre: str | None, *, con_prompt: bool = False,
         variable = c._falta_llave(definicion.modelos[definicion.agentes[agente].modelo].proveedor)
         if variable:
             faltan.setdefault(variable, []).append(agente)
-    if faltan:
-        raise EntornoInvalido([f"falta la llave {variable} del proveedor en el .env (la usan los agentes de chat: "
-                               f"{', '.join(quienes)})" for variable, quienes in faltan.items()])
+    errores = [f"falta la llave {variable} del proveedor en el .env (la usan los agentes de chat: "
+               f"{', '.join(quienes)})" for variable, quienes in faltan.items()]
+    if definicion.clasificador and c.falta_llave(settings.typesafe_api_key):
+        errores.append(f"falta la llave {c.LLAVE_CLASIFICADOR} en el .env: la arquitectura «{definicion.nombre}» "
+                       "clasifica cada pregunta con JEV y sin él todas irían al agente general")
+    if errores:
+        raise EntornoInvalido(errores)
     return definicion, agentes
 
 
@@ -213,10 +241,14 @@ def app_en_proceso(sesion_simulada: bool, prompt: str | None = None, top_k: int 
     Cada proveedor de la cadena del FailoverProvider queda observado (``observar_rechazos``)
     para saber por qué se rechaza una llamada: infraestructura (SATURADO) o falla del bot. Cada
     proveedor MCP del registro queda observado (``VigiaMcp``) para saber si una herramienta falló
-    por infraestructura; en ambos casos el bot se comporta igual que en producción."""
+    por infraestructura; en ambos casos el bot se comporta igual que en producción.
+
+    El modelo de cada agente anota a nombre de su parte del bot, y el clasificador en el mismo medidor."""
     from app.bootstrap import container as c
     from app.config import settings
-    from evaluacion.medicion import LLMMedido, SinCadenaDeProveedores, observar_rechazos
+    from evaluacion.medicion import (
+        ClasificadorMedido, LLMDeParte, LLMMedido, SinCadenaDeProveedores, observar_rechazos,
+    )
 
     definicion, agentes = arquitectura_medida(arquitectura, con_prompt=bool(prompt), modelo=modelo)
     huella = c.huella_arquitectura(definicion)
@@ -227,8 +259,8 @@ def app_en_proceso(sesion_simulada: bool, prompt: str | None = None, top_k: int 
     modelo_original = getattr(settings, campo_modelo, None)
     guardia_bd = GuardiaBaseDatos().instalar()
     guardia_http = GuardiaHttp(settings.backend_api_base_url).instalar()
-    originales = {n: getattr(c, n) for n in ("get_llm_provider", "get_llm_perfil", "BackendUserDirectory",
-                                             "McpToolProvider")}
+    originales = {n: getattr(c, n) for n in ("get_llm_provider", "get_llm_perfil", "llm_de_agente", "get_clasificador",
+                                             "BackendUserDirectory", "McpToolProvider")}
     vigia_mcp = VigiaMcp(c.parsed_mcp_servers())
     centinela = token_centinela() if sesion_simulada else None
     try:
@@ -260,6 +292,12 @@ def app_en_proceso(sesion_simulada: bool, prompt: str | None = None, top_k: int 
             return canales[perfil.nombre]
 
         c.get_llm_perfil = perfil_medido
+        uniones = {r.varios.union for r in definicion.entradas["texto"].rutas.values() if r.varios}
+        c.llm_de_agente = lambda definicion, nombre: LLMDeParte(
+            originales["llm_de_agente"](definicion, nombre),
+            PARTE_UNION if nombre in uniones else f"{PREFIJO_AGENTE}{nombre}")
+        c.get_clasificador = lambda perfil: ClasificadorMedido(originales["get_clasificador"](perfil), medido,
+                                                               perfil.proveedor, perfil.modelo)
         modelos_chat, ignorados = {}, {}
         for agente in agentes:
             nombre_modelo = definicion.agentes[agente].modelo
@@ -332,8 +370,15 @@ def _rechazo(llamadas, respuesta: str | None = None) -> tuple[str, str] | None:
     """Cómo terminó un turno: ``("fallo_bot", causa)``, ``("saturado", causa)`` o None si respondió.
 
     Una falla de la petición del bot manda sobre un rechazo de infraestructura. Un turno sin
-    rechazos registrados pero con el texto de SATURADO también es saturado."""
-    rechazadas = [l for l in llamadas if l.saturado]
+    rechazos registrados pero con el texto de SATURADO también es saturado.
+
+    El clasificador no cuenta: si no responde, atiende el agente general. Si en una mixta falló un
+    agente y aun así hubo respuesta, un rechazo de infraestructura la deja SATURADO (no muestra lo que
+    el bot sabe hacer), pero una falla de la petición del bot no: esa respuesta se juzga como salió."""
+    rechazadas = [l for l in llamadas if l.saturado and l.parte != PARTE_CLASIFICADOR]
+    agentes = {l.parte for l in llamadas if l.parte} - {PARTE_CLASIFICADOR}
+    if len(agentes) > 1 and respuesta and not es_saturado(respuesta):
+        rechazadas = [l for l in rechazadas if not l.fallo_bot]
     fallo = next((l.causa for l in rechazadas if l.fallo_bot and l.causa), None)
     if fallo:
         return "fallo_bot", fallo
@@ -346,10 +391,13 @@ def _rechazo(llamadas, respuesta: str | None = None) -> tuple[str, str] | None:
 
 def _marcar_rechazo(r: ResultadoPregunta, tipo: str, causa: str, prefijo: str, sin_tiempo_previos: int) -> None:
     """Aplica el rechazo de un turno a la fila. «Sin respuesta a tiempo» es saturado la primera
-    vez (se puede repetir) y falla del bot si ya había pasado en un intento anterior."""
+    vez (se puede repetir) y falla del bot si ya había pasado en un intento anterior; si aun así
+    respondió (una mixta en la que solo falló un agente), se juzga lo que respondió."""
     if causa == CAUSA_SIN_TIEMPO:
         r.sin_respuesta_a_tiempo = sin_tiempo_previos + 1
         if sin_tiempo_previos >= 1:
+            if r.respuesta and not es_saturado(r.respuesta):
+                return
             veces = "dos veces" if r.sin_respuesta_a_tiempo == 2 else f"{r.sin_respuesta_a_tiempo} veces"
             marcar_fallo_bot(r, f"{prefijo}{CAUSA_SIN_TIEMPO}, {veces}")
             return
@@ -386,15 +434,28 @@ def preguntar(prep: Preparada, proc: Proceso, corrida_id: str, pausa_s: float,
     inicio = datetime.now(timezone.utc).isoformat(timespec="seconds")
     previas: list = []  # llamadas de los turnos previos: no se miden, pero se pagan
     previo: tuple[str, str] | None = None  # rechazo en un turno previo
+    rastro: Rastro | None = None  # el del turno medido
+    sin_clasificar: list[str] = []
+
+    def responder(texto: str, rastro: Rastro, prefijo: str) -> dict[str, Any]:
+        proc.medido.iniciar()
+        try:
+            return proc.orquestador.respond(texto, usuario, autorizacion, rastro=rastro)
+        except KeyboardInterrupt:
+            proc.medido.interrumpir()
+            raise
+        finally:
+            if rastro.clasificada and rastro.es_del_tema is None:
+                sin_clasificar.append(prefijo + (rastro.causa or "sin causa registrada"))
+
     try:
         # Origen «evaluacion»: el consumo de la corrida queda aparte y no dispara la alerta de
         # producción. Una conversación por pregunta: consumo_llm.conversacion_id es UUID.
         with en_conversacion(conversacion, usuario, ORIGEN_EVALUACION):
             for n, texto in enumerate(prep.turnos, start=1):  # mismo usuario y en orden; no se miden
                 turno(n, False)
-                proc.medido.iniciar()
                 try:
-                    salida_previa = proc.orquestador.respond(texto, usuario, autorizacion)
+                    salida_previa = responder(texto, Rastro(), PREFIJO_TURNO_PREVIO)
                 finally:
                     del_turno = proc.medido.tomar()
                     previas.extend(del_turno)
@@ -404,9 +465,9 @@ def preguntar(prep: Preparada, proc: Proceso, corrida_id: str, pausa_s: float,
                 dormir(pausa_s)
             if previo is None:
                 turno(len(prep.turnos) + 1, True)
-                proc.medido.iniciar()
+                rastro = Rastro()
                 t0 = time.monotonic()
-                salida = proc.orquestador.respond(prep.final, usuario, autorizacion)
+                salida = responder(prep.final, rastro, "")
                 latencia = round(time.monotonic() - t0, 3)
                 llamadas = proc.medido.tomar()
     except Exception as exc:  # una falla de infraestructura no es una respuesta del bot
@@ -434,6 +495,9 @@ def preguntar(prep: Preparada, proc: Proceso, corrida_id: str, pausa_s: float,
             if final:
                 _marcar_rechazo(r, *final, "", sin_tiempo_previos)
     _consumo_previo(r, previas)
+    r.fallas_clasificador = sin_clasificar
+    if rastro is not None:
+        _como_se_atendio(r, rastro)
     r.intento = intento
     if not r.sin_respuesta_a_tiempo:
         r.sin_respuesta_a_tiempo = sin_tiempo_previos
@@ -456,10 +520,17 @@ def causa_falla_herramientas(fallas: list[dict[str, str]]) -> str:
             f"{f['causa'] or 'sin causa registrada'}")
 
 
+def _como_se_atendio(r: ResultadoPregunta, rastro: Rastro) -> None:
+    r.ruta, r.temas, r.clasificada = rastro.ruta, list(rastro.temas), rastro.clasificada
+    r.agentes, r.agentes_fallaron = list(rastro.agentes), list(rastro.fallaron)
+    r.es_del_tema, r.probabilidades = rastro.es_del_tema, dict(rastro.probabilidades)
+
+
 def _consumo(r: ResultadoPregunta, llamadas) -> None:
     r.llamadas = [asdict(l) for l in llamadas]
+    r.consumo_por_componente = consumo_por_componente(r.llamadas)
     r.llamadas_llm = len(llamadas)
-    r.respuesta_fija = not llamadas
+    r.respuesta_fija = all(l.parte == PARTE_CLASIFICADOR for l in llamadas)
     r.tokens_entrada = sum(l.tokens_entrada for l in llamadas)
     r.tokens_salida = sum(l.tokens_salida for l in llamadas)
     r.tokens_total = r.tokens_entrada + r.tokens_salida
@@ -527,7 +598,8 @@ def _configuracion(op: Opciones, texto_prompt: str | None, registro: dict[str, A
     registro, huella del corpus y versión del código (sin precios: van en el informe). Sin
     inyecciones es la línea base A0: el prompt, el top_k y el modelo de producción.
 
-    ``prompt_sha256`` es la del prompt que usó el agente de chat; con varios, la de sus huellas."""
+    ``prompt_sha256`` es la del prompt que usó el agente de chat; con varios, la de sus huellas.
+    ``clasificador`` solo está si la arquitectura clasifica, con el umbral de cada paso que lo usa."""
     from app.config import settings
     from app.domain.services.agent_orchestrator import SYSTEM_PROMPT
 
@@ -536,6 +608,9 @@ def _configuracion(op: Opciones, texto_prompt: str | None, registro: dict[str, A
     huellas = {a["prompt_sha256"] for a in agentes.values()}
     origen = "produccion" if set(efectivos.values()) <= {SYSTEM_PROMPT} else "arquitectura"
     corpus = registro.get("corpus") or {}
+    clasificador = proc.definicion.clasificador
+    umbrales = {p.nombre: p.parametros["umbral"] for p in proc.definicion.entradas["texto"].pasos
+                if "umbral" in p.parametros}
     return {
         "arquitectura": proc.definicion.nombre,
         "arquitectura_sha256": proc.huella,
@@ -556,6 +631,8 @@ def _configuracion(op: Opciones, texto_prompt: str | None, registro: dict[str, A
         "corpus_fragmentos": corpus.get("por_coleccion"),
         "git": estado_git(),
         "origen_consumo": ORIGEN_EVALUACION,
+        **({"clasificador": {"proveedor": clasificador.proveedor, "modelo": clasificador.modelo,
+                             "umbrales": umbrales}} if clasificador else {}),
     }
 
 
@@ -563,8 +640,13 @@ def avisos_corrida(resultados: list[dict[str, Any]], configuracion: dict[str, An
     """Avisos de la corrida (van a ``corrida.json`` → ``avisos`` y a la consola).
 
     - Más del 20 % de las filas (y al menos 2) con la misma falla del bot: casi siempre es un
-      problema de configuración o del proveedor, no del bot; conviene revisarlo antes de juzgar."""
+      problema de configuración o del proveedor, no del bot; conviene revisarlo antes de juzgar.
+    - Preguntas en las que el clasificador no respondió: miden al agente general."""
     avisos: list[str] = []
+    sin_jev = [r["id"] for r in resultados if r.get("fallas_clasificador")]
+    if sin_jev:
+        avisos.append(f"el clasificador no respondió en {_preguntas(len(sin_jev))} ({_ids(sin_jev)}): sin él las "
+                      "atiende el agente general. Repítelas con --repetir-saturadas.")
     cuenta: dict[str, int] = {}
     for r in resultados:
         if r.get("fallo_bot"):
@@ -750,15 +832,16 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
         avance = carpeta / ARCHIVO_AVANCE
         todos = leer_avance(avance)
         hechos = dict(todos)
-        if op.repetir_saturadas:  # SATURADO y fallas técnicas; lo que pagaron sigue en el libro
-            hechos = {k: v for k, v in hechos.items() if not v.get("saturado") and not v.get("error")}
+        if op.repetir_saturadas:  # y las de falla técnica o sin clasificador; lo que pagaron sigue en el libro
+            hechos = {k: v for k, v in hechos.items()
+                      if not (v.get("saturado") or v.get("error") or v.get("fallas_clasificador"))}
         ids_vigentes = {pr.pregunta.id for pr in preparadas}
         libro = LibroConsumo(carpeta / ARCHIVO_CONSUMO_BOT, componente="bot", corrida=corrida_id)
-        causas: list[tuple[str | None, str]] = []  # (causa, proveedor) de cada llamada de la pregunta en curso
+        causas: list[tuple[str | None, str, str]] = []  # (causa, proveedor, parte) de las de la pregunta en curso
 
         def anotar(llamada) -> None:
             libro.anotar(llamada)
-            causas.append((llamada.causa, llamada.proveedor))
+            causas.append((llamada.causa, llamada.proveedor, llamada.parte))
 
         proc.medido.al_anotar = anotar
         intentos = _intentos_previos(avance, carpeta / ARCHIVO_CONSUMO_BOT)
@@ -786,6 +869,8 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
             raise CorridaDetenida(detencion["motivo"], carpeta)
 
         seguidas_mcp: list[str] = []  # preguntas seguidas con falla de infraestructura MCP
+        seguidas_jev: list[str] = []  # preguntas seguidas en las que no respondió el clasificador
+        sin_jev, con_jev = [], 0      # las de esta pasada: ids sin respuesta y cuántas la tuvieron
         try:
             for i, prep in enumerate(pendientes):
                 id_ = prep.pregunta.id
@@ -798,11 +883,13 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
                 with avance.open("a", encoding="utf-8") as f:
                     f.write(json.dumps(fila, ensure_ascii=False) + "\n")
                 hechos[r.id] = todos[r.id] = fila
-                detiene, quien = next(((codigo_http(k), p) for k, p in causas if codigo_http(k) in HTTP_DETIENE),
-                                      (None, ""))
+                detiene, quien, parte = next(((codigo_http(k), p, x) for k, p, x in causas
+                                              if codigo_http(k) in HTTP_DETIENE), (None, "", ""))
                 if detiene is not None:
-                    llave = (quien or "cerebras").upper()
-                    motivo = _DETENCION[detiene].format(llave=f"{llave}_API_KEY")
+                    if parte == PARTE_CLASIFICADOR:
+                        motivo = _DETENCION_CLASIFICADOR[detiene].format(llave=c.LLAVE_CLASIFICADOR)
+                    else:
+                        motivo = _DETENCION[detiene].format(llave=f"{(quien or 'cerebras').upper()}_API_KEY")
                     detener({"codigo_http": detiene, "pregunta": r.id, "motivo": motivo})
                 llamadas_mcp = proc.mcp.desde(marca_mcp)
                 if any(not l.ok for l in llamadas_mcp):
@@ -812,6 +899,18 @@ def ejecutar(op: Opciones, *, dormir: Callable[[float], None] = time.sleep,
                 if len(seguidas_mcp) >= UMBRAL_SEGUIDAS:
                     detener({"causa": "infraestructura_mcp", "pregunta": r.id, "preguntas": list(seguidas_mcp),
                              "motivo": motivo_detencion_mcp(seguidas_mcp, r.fallas_herramientas)})
+                if r.fallas_clasificador:
+                    seguidas_jev.append(r.id)
+                    sin_jev.append(r.id)
+                elif r.clasificada:
+                    seguidas_jev.clear()
+                    con_jev += 1
+                muchas = (len(sin_jev) >= CLASIFICADOR_MINIMO
+                          and len(sin_jev) > CLASIFICADOR_FRACCION * (len(sin_jev) + con_jev))
+                if r.fallas_clasificador and (len(seguidas_jev) >= CLASIFICADOR_SEGUIDAS or muchas):
+                    detener({"causa": "clasificador", "pregunta": r.id, "preguntas": list(sin_jev),
+                             "motivo": motivo_detencion_clasificador(sin_jev, len(sin_jev) + con_jev,
+                                                                     r.fallas_clasificador[-1])})
                 _escribir(carpeta, documento(), redactor)
                 if al_terminar:
                     al_terminar(r)
@@ -838,6 +937,12 @@ def motivo_detencion_mcp(ids: list[str], fallas: list[dict[str, str]]) -> str:
             f"no el bot: esas preguntas quedaron como falla técnica. {REVISAR_MCP[0].upper()}{REVISAR_MCP[1:]}")
 
 
+def motivo_detencion_clasificador(ids: list[str], de: int, causa: str) -> str:
+    return (f"el clasificador de temas (JEV) no respondió en {len(ids)} de {_preguntas(de)} ({_ids(ids)}; la última: "
+            f"{causa}). Sin él las atiende el agente general, así que seguir no mediría esta arquitectura. "
+            "Revisa la conexión y el estado de TypeSafe")
+
+
 AYUDA = """Corre el banco de preguntas contra el bot actual, dentro del proceso, y guarda la corrida.
 
 Primera vez (una corrida por repetición, cambiando solo --corrida):
@@ -847,15 +952,18 @@ Primera vez (una corrida por repetición, cambiando solo --corrida):
 Seguir una corrida interrumpida (no repite las preguntas hechas):
     python -m evaluacion.ejecutar --reanudar evaluacion/resultados/<corrida>
 
-Repetir las SATURADO y las de falla técnica (lo pagado queda en consumo_bot.jsonl):
+Repetir las SATURADO, las de falla técnica y aquellas en las que no respondió el clasificador (lo
+pagado queda en consumo_bot.jsonl):
     python -m evaluacion.ejecutar --reanudar evaluacion/resultados/<corrida> --repetir-saturadas
 
 Antes de la primera pregunta revisa el banco contra la copia y verifica el entorno; si algo
-falla, termina sin gastar. Eso incluye abrir varias sesiones seguidas contra cada servidor MCP.
+falla, termina sin gastar. Eso incluye abrir varias sesiones seguidas contra cada servidor MCP y,
+si la arquitectura clasifica las preguntas, que esté TYPESAFE_API_KEY.
 Código de salida: 0 bien; 1 errores del banco (una referencia a la copia que no resuelve o un
 marcador sin valor: corrígelo y vuelve a correr); 2 no se pudo correr (también si un servidor MCP
-no responde, antes de empezar), el proveedor la detuvo (llave, crédito, permiso o modelo) o el
-servidor MCP falló en varias preguntas seguidas (infraestructura); 130 interrumpida.
+no responde, antes de empezar), el proveedor la detuvo (llave, crédito, permiso o modelo), el
+servidor MCP falló en varias preguntas seguidas (infraestructura) o el clasificador no respondió en
+muchas; 130 interrumpida.
 Guía completa: evaluacion/GUIA_CORRIDA.txt.
 """
 
@@ -889,7 +997,8 @@ def _opciones(argv: list[str] | None) -> Opciones:
                                                "evalúa su entrada «texto»; al reanudar, la de la corrida")
     parser.add_argument("--repetir-saturadas", action="store_true",
                         help="con --reanudar, vuelve a preguntar las que quedaron SATURADO (incluidas las sin "
-                             "respuesta a tiempo) y las de falla técnica (error); lo pagado por el intento "
+                             "respuesta a tiempo), las de falla técnica (error) y aquellas en las que no "
+                             "respondió el clasificador; lo pagado por el intento "
                              "anterior queda en consumo_bot.jsonl. Si una vuelve a quedar sin respuesta a "
                              "tiempo, cuenta como falla del bot")
     a = parser.parse_args(argv)
@@ -974,6 +1083,9 @@ def imprimir_resumen(doc: dict[str, Any], copia_api: Path | None = None) -> None
         print(f"  Respaldos del YAML ignorados (agentes): {', '.join(conf['respaldos_ignorados'])}")
     print(f"  Bot: {llm['proveedor']} · modelo {llm['modelo']} · prompt {prompt} ({conf['prompt_sha256'][:8]}) · "
           f"{conf['top_k']} fragmentos del RAG · parecido mínimo {_num(conf.get('min_score'), 2)}")
+    if conf.get("clasificador"):
+        umbrales = " · ".join(f"{paso} {_num(u, 2)}" for paso, u in conf["clasificador"]["umbrales"].items())
+        print(f"  Clasificador: {conf['clasificador']['modelo']} · umbrales: {umbrales}")
     print(f"  Preguntas que corrieron: {_num(doc['ejecutadas'])} · chequeo automático: {_num(g['enrutamiento_ok'])} "
           f"de {_num(g['con_chequeo'])} bien ({_pct(g['enrutamiento_ok'], g['con_chequeo'])}; la calificación "
           "final la da el juez)")
@@ -1011,6 +1123,13 @@ def imprimir_resumen(doc: dict[str, Any], copia_api: Path | None = None) -> None
           f"(entrada + salida) · todo lo que corrió (con turnos previos, en prueba y falta de insumo) "
           f"{_num(t['tokens_entrada'])} + {_num(t['tokens_salida'])}. El costo en dólares lo calcula el informe "
           "con el precio de cada modelo.")
+    partes: dict[str, int] = {}
+    for x in doc.get("resultados") or []:
+        for parte, suyo in (x.get("consumo_por_componente") or {}).items():
+            partes[parte] = partes.get(parte, 0) + suyo["tokens_entrada"] + suyo["tokens_salida"]
+    if len(partes) > 1:
+        print("  Tokens por componente (sin turnos previos): " + " · ".join(
+            f"{parte.removeprefix(PREFIJO_AGENTE) or 'sin dato'} {_num(n)}" for parte, n in partes.items()))
     perdidas = (pagado.get("llamadas_consumo_desconocido", pagado.get("consumo_perdido"))
                 or len(t["consumo_perdido"]))
     if perdidas:
@@ -1041,8 +1160,10 @@ def imprimir_resumen(doc: dict[str, Any], copia_api: Path | None = None) -> None
         if doc["corrida"]["estado"] != "completa":
             pasos.append(("Termina las preguntas que faltan (no repite las hechas), en el mismo entorno en que "
                           "corriste esta:", f"python -m evaluacion.ejecutar --reanudar {carpeta}"))
-        if doc["saturados"] or doc["errores"]:
-            pasos.append(("Si el proveedor ya se recuperó, repite las SATURADO y las de falla técnica antes de "
+        sin_jev = any(x.get("fallas_clasificador") for x in doc.get("resultados") or [])
+        if doc["saturados"] or doc["errores"] or sin_jev:
+            pasos.append((f"Si el proveedor ya se recuperó, repite las SATURADO{',' if sin_jev else ' y'} las de falla "
+                          f"técnica{' y las que quedaron sin clasificador' if sin_jev else ''} antes de "
                           "juzgar (lo pagado queda en el libro):",
                           f"python -m evaluacion.ejecutar --reanudar {carpeta} --repetir-saturadas"))
         if doc.get("copia_api"):

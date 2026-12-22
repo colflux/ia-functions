@@ -1832,3 +1832,226 @@ def test_linea_de_comandos_con_arquitectura(entorno, arquitecturas):
 
     assert opciones_cli(["--arquitectura", "otra"]).arquitectura == "otra"
     assert opciones_cli([]).arquitectura is None
+
+
+# ── clasificador, agentes por intención y consumo por componente ──────────
+
+INTENCION = """
+  - {id: X01, tipo: datos, texto: "¿cuántos sitios de monitoreo hay?", respuesta_esperada: x}
+  - {id: X02, tipo: proyecto, texto: "¿cuántos sitios hay y qué información de entrevistas tienes?",
+     respuesta_esperada: x}
+  - {id: X03, tipo: fuera_de_alcance, texto: "¿quién ganó el mundial de fútbol?", respuesta_esperada: x}
+  - {id: X04, tipo: proyecto, texto: "¿qué quiere decir olor a huevo podrido? TARDA", respuesta_esperada: x}
+  - {id: X05, tipo: proyecto, texto: "¿cuántos sitios hay y qué información de entrevistas RECHAZA400-DATOS?",
+     respuesta_esperada: x}
+  - {id: X06, tipo: proyecto, texto: "¿cuántos sitios hay y qué información de entrevistas CAE503-DATOS?",
+     respuesta_esperada: x}
+  - {id: J01, tipo: proyecto, texto: "¿qué es la turba? SIN-JEV", respuesta_esperada: x}
+  - {id: J02, tipo: proyecto, texto: "¿qué es un páramo? SIN-JEV", respuesta_esperada: x}
+  - {id: J03, tipo: proyecto, texto: "¿qué es un humedal? SIN-JEV", respuesta_esperada: x}
+  - {id: J04, tipo: proyecto, texto: "¿qué es una sabana? JEV-401", respuesta_esperada: x}
+"""
+
+
+class ModeloPorParte(ModeloFalso):
+    """El guion de siempre. Quien une redacta sin herramientas, y «…-DATOS» falla solo en el agente de datos."""
+
+    def converse(self, messages, tools, system=None) -> ModelReply:
+        from app.domain.services.piezas.varios_agentes import INDICACIONES_UNION
+        pregunta = _ultimo_usuario(messages)[0]
+        if INDICACIONES_UNION in (system or ""):
+            return self._reply("Hay 3 sitios y una entrevista de ejemplo.")
+        if "-DATOS" in pregunta and "consultar_mediciones" not in {t.name for t in tools}:
+            messages = [m if m.role != "user" else type(m)(role="user", text=re.sub(r"\S+-DATOS", "tienes", m.text))
+                        for m in messages]
+        return super().converse(messages, tools, system)
+
+
+class JevFalso:
+    creados: list["JevFalso"] = []
+
+    def __init__(self, llave, modelo) -> None:
+        self.modelo, self.preguntas = modelo, []
+        JevFalso.creados.append(self)
+
+    def clasificar(self, pregunta, anterior=None):
+        import time
+
+        from app.domain.models import Consumo
+        from app.domain.ports.clasificador_intencion import Clasificacion
+        self.preguntas.append(pregunta)
+        if "SIN-JEV" in pregunta:
+            return Clasificacion(causa="tiempo agotado", consumo=Consumo("typesafe", self.modelo, 900, 5, latencia_s=3.0,
+                                                                             estimado=True))
+        if "JEV-401" in pregunta:
+            return Clasificacion(causa="HTTP 401 UNAUTHORIZED",
+                                 consumo=Consumo("typesafe", self.modelo, 0, 0, latencia_s=0.08))
+        temas = {"datos": 0.9 if "sitio" in pregunta + (anterior or "") else 0.1, "documentos": 0.8 if "entrevistas" in pregunta else 0.1,
+                 "campo": 0.7 if "huevo" in pregunta else 0.0, "carga": 0.0}
+        return Clasificacion(es_del_tema=0.01 if "fútbol" in pregunta else 0.95, temas=temas,
+                             consumo=construir_consumo("typesafe", self.modelo, time.monotonic(), 900, 5))
+
+
+@pytest.fixture
+def con_jev(entorno, monkeypatch):
+    JevFalso.creados = []
+    monkeypatch.setattr(c, "ClasificadorJev", JevFalso)
+    monkeypatch.setitem(c.PROVEEDORES_LLM, "cerebras", ModeloPorParte)
+    monkeypatch.setattr(settings, "typesafe_api_key", "ts-llave-de-prueba-0123456789")
+    _agregar_preguntas(entorno, INTENCION)
+    return entorno
+
+
+def test_cada_pregunta_guarda_su_ruta_sus_agentes_y_el_consumo_de_cada_componente(con_jev):
+    doc = _correr(con_jev, arquitectura="agentes-union", solo=["B01", "B52", "X01", "X02", "X03", "X04"])
+    r = _por_id(leer_corrida(Path(doc["_carpeta"])))
+    assert {i: (x["ruta"], x["agentes"], x["temas"], x["clasificada"]) for i, x in r.items()} == {
+        "B01": (None, [], [], False),
+        "B52": ("datos", ["datos"], ["datos"], True),
+        "X01": ("datos", ["datos"], ["datos"], True),
+        "X02": ("mixta", ["datos", "documentos", "union"], ["datos", "documentos"], True),
+        "X03": ("fuera", [], [], True),
+        "X04": ("campo", ["campo"], ["campo"], True)}
+    assert r["X01"]["es_del_tema"] == 0.95 and r["X01"]["probabilidades"]["datos"] == 0.9
+    assert list(r["X02"]["consumo_por_componente"])[0] == "clasificador"
+    assert set(r["X02"]["consumo_por_componente"]) == {"clasificador", "agente:datos", "agente:documentos", "union"}
+    assert set(r["X03"]["consumo_por_componente"]) == {"clasificador"} and r["X03"]["respuesta_fija"]
+    assert r["B01"]["consumo_por_componente"] == {}
+    for x in r.values():  # la suma de los componentes es el total de la pregunta
+        partes = x["consumo_por_componente"].values()
+        assert sum(p["llamadas"] for p in partes) == x["llamadas_llm"]
+        assert sum(p["tokens_entrada"] for p in partes) == x["tokens_entrada"]
+        assert sum(p["tokens_salida"] for p in partes) == x["tokens_salida"]
+    libro = _libro(doc)
+    assert {l["parte"] for l in libro if l["pregunta"] == "X02"} == set(r["X02"]["consumo_por_componente"])
+    assert sum(l["tokens_entrada"] for l in libro) == doc["totales_bot"]["pagado"]["tokens_entrada"]
+    assert doc["configuracion"]["clasificador"] == {
+        "proveedor": "jev", "modelo": "jev-1.13.0",
+        "umbrales": {"filtro_tema": 0.05, "clasificar_intencion": 0.35}}
+    assert set(doc["configuracion"]["agentes"]) == {"datos", "documentos", "campo", "carga", "union", "general"}
+
+
+def _libro(doc) -> list[dict]:
+    from evaluacion.esquema import ARCHIVO_CONSUMO_BOT, leer_libro
+    return leer_libro(Path(doc["_carpeta"]) / ARCHIVO_CONSUMO_BOT)
+
+
+def test_sin_clasificador_la_configuracion_no_lo_nombra_y_el_agente_es_el_general(entorno):
+    doc = _correr(entorno, solo=["B06"])
+    r = _por_id(doc)["B06"]
+    assert "clasificador" not in doc["configuracion"]
+    assert (r["ruta"], r["agentes"], r["clasificada"], r["es_del_tema"]) == ("por_defecto", ["general"], False, None)
+    assert list(r["consumo_por_componente"]) == ["agente:general"]
+
+
+def test_dos_corridas_seguidas_no_comparten_clasificador(con_jev):
+    antes = c.get_clasificador
+    _correr(con_jev, arquitectura="agentes-union", solo=["X01"], corrida="una")
+    _correr(con_jev, arquitectura="filtro-tema", solo=["X01"], corrida="dos")
+    _correr(con_jev, arquitectura="agentes-union", solo=["X01"], corrida="tres")
+    assert [len(j.preguntas) for j in JevFalso.creados] == [1, 1, 1]
+    assert c.get_clasificador is antes and antes.cache_info().currsize == 0
+
+
+@pytest.mark.parametrize("llave", ["", "COMPLETAR"])
+def test_sin_la_llave_del_clasificador_no_arranca(con_jev, monkeypatch, llave):
+    monkeypatch.setattr(settings, "typesafe_api_key", llave)
+    with pytest.raises(EntornoInvalido, match="TYPESAFE_API_KEY"):
+        _correr(con_jev, arquitectura="agentes-union", solo=["X01"])
+    assert ModeloFalso.vistos == [] and not JevFalso.creados
+    assert not (con_jev["tmp"] / "resultados").exists()
+    _correr(con_jev, solo=["X01"])  # «actual» no clasifica: no la pide
+
+
+def test_si_jev_no_responde_queda_anotado_y_se_repite(con_jev, monkeypatch):
+    doc = _correr(con_jev, arquitectura="agentes-union", solo=["J01", "X01"])
+    r = _por_id(doc)
+    assert r["J01"]["fallas_clasificador"] == ["tiempo agotado"] and r["J01"]["agentes"] == ["general"]
+    assert r["J01"]["clasificada"] and r["J01"]["es_del_tema"] is None and r["X01"]["fallas_clasificador"] == []
+    # lo que pudo cobrar JEV es consumo desconocido, no tokens inventados
+    assert r["J01"]["consumo_por_componente"]["clasificador"] | {"espera_s": 0, "por_modelo": {}} == {
+        "llamadas": 1, "tokens_entrada": 0, "tokens_salida": 0, "por_modelo": {}, "espera_s": 0,
+        "consumo_perdido": True}
+    assert not r["J01"]["saturado"] and not r["J01"]["error"]
+    assert any("J01" in a and "agente general" in a for a in doc["avisos"])
+    monkeypatch.setattr(JevFalso, "clasificar", lambda self, p, anterior=None: _clasificacion_de_datos())
+    otra = _reanudar(con_jev, doc, repetir_saturadas=True)
+    assert _por_id(otra)["J01"]["fallas_clasificador"] == [] and _por_id(otra)["J01"]["intento"] == 2
+    assert _por_id(otra)["X01"]["intento"] == 1 and otra["avisos"] == []
+
+
+def _clasificacion_de_datos():
+    from app.domain.ports.clasificador_intencion import Clasificacion
+    return Clasificacion(es_del_tema=0.9, temas={"datos": 0.9, "documentos": 0, "campo": 0, "carga": 0})
+
+
+def test_si_jev_falla_en_muchas_la_corrida_se_detiene(con_jev, monkeypatch, capsys):
+    from evaluacion import ejecutar as modulo
+    monkeypatch.setattr("evaluacion.entorno.obtener_indice_wiki", _indice)
+    assert modulo.main(["--banco", str(con_jev["tmp"] / "banco"), "--copia-api", str(con_jev["copia"]), "--pausa", "0",
+                        "--salida", str(con_jev["tmp"] / "resultados"), "--corrida", "jev",
+                        "--arquitectura", "agentes-union", "--solo", "J01,J02,J03,J04"]) == 2
+    error = capsys.readouterr().err
+    assert "el clasificador de temas (JEV) no respondió en 3 de 3 preguntas (J01, J02, J03" in error
+    assert "agente general" in error and "--repetir-saturadas" in error
+    corrida = leer_corrida(con_jev["tmp"] / "resultados" / "jev")["corrida"]
+    assert corrida["estado"] == "detenida" and corrida["detencion"]["causa"] == "clasificador"
+    assert corrida["detencion"]["preguntas"] == ["J01", "J02", "J03"]
+
+
+def test_jev_que_falla_a_ratos_tambien_la_detiene(con_jev, monkeypatch):
+    from evaluacion.ejecutar import CorridaDetenida
+    monkeypatch.setattr("evaluacion.ejecutar.CLASIFICADOR_MINIMO", 2)
+    with pytest.raises(CorridaDetenida, match="no respondió en 2 de 7 preguntas"):
+        _correr(con_jev, arquitectura="agentes-union", sesion="ninguna",
+                solo=["B06", "X01", "X02", "X03", "X06", "J01", "J02"])
+
+
+def test_un_401_de_jev_la_detiene_en_la_primera_y_nombra_su_llave(con_jev):
+    from evaluacion.ejecutar import CorridaDetenida
+    with pytest.raises(CorridaDetenida, match="TypeSafe.*TYPESAFE_API_KEY"):
+        _correr(con_jev, arquitectura="agentes-union", solo=["J04"])
+
+
+def test_en_una_mixta_un_agente_caido_no_borra_la_respuesta(con_jev):
+    doc = _correr(con_jev, arquitectura="agentes-union", solo=["X05", "X06"])
+    r = _por_id(doc)
+    for x in r.values():
+        assert x["agentes_fallaron"] == ["datos"] and x["respuesta"].startswith("Hay 3 sitios")
+    # la petición del bot fue inválida: se juzga lo que respondió
+    assert not r["X05"]["saturado"] and r["X05"]["fallo_bot"] is None
+    # el proveedor no atendió: no muestra lo que el bot sabe hacer y se repite
+    assert r["X06"]["saturado"] and r["X06"]["causa_saturado"] == "HTTP 503"
+
+
+def test_consola_muestra_el_clasificador_y_los_tokens_por_componente(con_jev, monkeypatch, capsys):
+    from evaluacion import ejecutar as modulo
+    monkeypatch.setattr("evaluacion.entorno.obtener_indice_wiki", _indice)
+    assert modulo.main(["--banco", str(con_jev["tmp"] / "banco"), "--copia-api", str(con_jev["copia"]), "--pausa", "0",
+                        "--salida", str(con_jev["tmp"] / "resultados"), "--corrida", "cons",
+                        "--arquitectura", "agentes-union", "--solo", "X01,J01"]) == 0
+    salida = capsys.readouterr().out
+    assert "Clasificador: jev-1.13.0 · umbrales: filtro_tema 0,05 · clasificar_intencion 0,35" in salida
+    assert "Tokens por componente (sin turnos previos): clasificador 905 · datos 300 · general 150" in salida
+    assert "y las que quedaron sin clasificador antes de juzgar" in salida
+
+
+def test_el_informe_lee_la_corrida_con_sus_rutas_y_componentes(con_jev):
+    """De punta a punta: motor real, corrida guardada, juicio sintético e informe."""
+    from evaluacion import informe
+    ids = ["B01", "B06", "X01", "X02", "X03", "X04"]
+    doc = _correr(con_jev, arquitectura="agentes-union", solo=ids)
+    corrida = leer_corrida(Path(doc["_carpeta"]))
+    juez = {"completa": True, "juez": {}, "resumen": {}, "resultados": [
+        {"id": i, "tipo": "datos", "outcome": "JUZGADA", "resultado": "correcta", "criterios": {}} for i in ids]}
+    rep = informe.Repeticion(corrida, juez)
+    intenciones = {"B01": "fija", "B06": "datos", "X01": "datos", "X02": "mixta", "X03": "fuera", "X04": "campo"}
+    rep.banco_meta = {i: {"tipo": "datos", "intencion": x} for i, x in intenciones.items()}
+    inf = informe.construir_informe([rep], precios={"gpt-oss-120b": [1, 1], "jev-1.13.0": [1, 1]})
+    exactitud = inf["intencion"]["cifras"]["exactitud"]
+    assert (exactitud["parte"], exactitud["casos"]) == (5, 5)
+    total = inf["consumo_componentes"]["total"]
+    assert total["por_modelo"]["jev-1.13.0"] == [900 * 5, 5 * 5]
+    assert informe._juntar_modelos([x["por_modelo"] for x in inf["consumo_componentes"]["componentes"].values()]) \
+        == total["por_modelo"]
+    assert "Agente documentos" in informe.html_informe(inf)

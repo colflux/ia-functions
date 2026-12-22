@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import threading
+import time
+from contextvars import copy_context
+
 import httpx
 import openai
 import pytest
 
 from app.adapters.llm.failover import FailoverProvider
-from app.domain.models import ModelReply
+from app.domain.models import Consumo, ModelReply
+from app.domain.ports.clasificador_intencion import Clasificacion
 from app.domain.ports.llm_provider import LLMProvider, ProveedorNoDisponible
 from evaluacion.medicion import (
-    CAUSA_CONEXION, CAUSA_INTERRUMPIDA, CAUSA_SIN_TIEMPO, LLMMedido, ProveedorObservado, SinCadenaDeProveedores,
-    clasificar_rechazo, codigo_http, observar_rechazos,
+    CAUSA_ABANDONADA, CAUSA_CONEXION, CAUSA_INTERRUMPIDA, CAUSA_SIN_TIEMPO, ClasificadorMedido, LLMDeParte, LLMMedido,
+    ProveedorObservado, SinCadenaDeProveedores, TurnoCerrado, clasificar_rechazo, codigo_http, observar_rechazos,
 )
 
 PETICION = httpx.Request("POST", "https://api.cerebras.test/v1/chat/completions")
@@ -172,3 +177,132 @@ def test_un_canal_anota_en_el_mismo_medidor_con_su_modelo_y_una_sola_vez():
     assert [(x.proveedor, x.modelo, x.saturado) for x in llamadas] == [("groq", "del-perfil", True),
                                                                        ("cerebras", "del-env", True)]
     assert llamadas[0].causa == "HTTP 503"
+
+
+# ── varios agentes a la vez ────────────────────────────────────────────────
+
+class Espera(LLMProvider):
+    """Contesta (o rechaza) cuando `sigue` lo deje; `empezo` avisa que la llamada ya salió."""
+
+    def __init__(self, tokens=10, exc=None):
+        self.empezo, self.sigue, self.tokens, self.exc = threading.Event(), threading.Event(), tokens, exc
+
+    def converse(self, messages, tools, system=None):
+        self.empezo.set()
+        assert self.sigue.wait(5)
+        if self.exc:
+            raise self.exc
+        return ModelReply(text="listo", consumo=Consumo("cerebras", "m", self.tokens, 1))
+
+
+def _en_hilo(funcion) -> threading.Thread:
+    hilo = threading.Thread(target=copy_context().run, args=(funcion,), daemon=True)
+    hilo.start()
+    return hilo
+
+
+def test_dos_agentes_a_la_vez_no_mezclan_su_parte_ni_sus_causas():
+    medido = LLMMedido(Responde())
+    datos, documentos = Espera(exc=_http(400)), Espera(exc=_http(503))
+    agentes = {}
+    for nombre, modelo in (("datos", datos), ("documentos", documentos)):
+        cadena = FailoverProvider([modelo])
+        observar_rechazos(cadena, medido)
+        agentes[nombre] = LLMDeParte(medido.canal(cadena, nombre, "m"), f"agente:{nombre}")
+    medido.iniciar()
+    hilos = [_en_hilo(lambda a=a: a.converse([], [])) for a in agentes.values()]
+    assert datos.empezo.wait(5) and documentos.empezo.wait(5)  # las dos en curso
+    documentos.sigue.set(), datos.sigue.set()
+    [h.join(5) for h in hilos]
+    llamadas = {x.parte: x for x in medido.tomar()}
+    assert {p: (x.causa, x.fallo_bot, x.proveedor) for p, x in llamadas.items()} == {
+        "agente:datos": ("HTTP 400", True, "datos"), "agente:documentos": ("HTTP 503", False, "documentos")}
+
+
+def test_la_llamada_de_un_agente_que_se_paso_de_tiempo_queda_en_su_pregunta():
+    anotadas = []
+    lento = Espera(tokens=70)
+    medido = LLMMedido(lento, al_anotar=anotadas.append)
+    medido.iniciar()
+    hilo = _en_hilo(lambda: medido.converse([], []))
+    assert lento.empezo.wait(5)
+    threading.Timer(0.05, lento.sigue.set).start()
+    [llamada] = medido.tomar()  # la espera
+    hilo.join(5)
+    medido.iniciar()
+    assert medido.tomar() == [] and anotadas == [llamada] and llamada.tokens_entrada == 70
+
+
+def test_la_que_no_termina_queda_una_sola_vez_con_consumo_desconocido_y_no_gasta_mas():
+    anotadas, errores = [], []
+    lento = Espera()
+    medido = LLMMedido(lento, al_anotar=anotadas.append)
+    medido.iniciar()
+
+    def agente():
+        medido.converse([], [])
+        try:
+            medido.converse([], [])
+        except TurnoCerrado as exc:
+            errores.append(exc)
+
+    hilo = _en_hilo(agente)
+    assert lento.empezo.wait(5)
+    [llamada] = medido.tomar(espera_s=0)
+    assert llamada.consumo_perdido and llamada.causa == CAUSA_ABANDONADA
+    lento.empezo.clear()
+    lento.sigue.set()
+    hilo.join(5)
+    assert anotadas == [llamada] and errores and not lento.empezo.is_set()
+
+
+def test_ctrl_c_anota_sin_esperar_lo_que_estaban_haciendo_los_agentes():
+    anotadas = []
+    lento = Espera()
+    medido = LLMMedido(lento, al_anotar=anotadas.append)
+    medido.iniciar()
+    _en_hilo(lambda: medido.converse([], []))
+    assert lento.empezo.wait(5)
+    inicio = time.monotonic()
+    medido.interrumpir()
+    assert time.monotonic() - inicio < 1 and medido.tomar() == []
+    assert [(x.causa, x.consumo_perdido) for x in anotadas] == [(CAUSA_INTERRUMPIDA, True)]
+    lento.sigue.set()
+
+
+# ── el clasificador ────────────────────────────────────────────────────────
+
+class Jev:
+    def __init__(self, respuesta):
+        self.respuesta = respuesta
+
+    def clasificar(self, pregunta, anterior=None):
+        return self.respuesta
+
+
+def _consumo_jev(entrada, salida, estimado=False):
+    return Consumo("typesafe", "jev-1.13.0", entrada, salida, estimado=estimado)
+
+
+@pytest.mark.parametrize("respuesta,esperado", [
+    # (tokens de entrada, consumo desconocido, saturado, causa)
+    (Clasificacion(0.9, {}, consumo=_consumo_jev(900, 5)), (900, False, False, None)),
+    (Clasificacion(causa="tiempo agotado", consumo=_consumo_jev(880, 5, True)), (0, True, False, "tiempo agotado")),
+    (Clasificacion(causa="respuesta ilegible", consumo=_consumo_jev(900, 5)), (900, False, False, "respuesta ilegible")),
+    (Clasificacion(causa="HTTP 429 RESOURCE_EXHAUSTED", consumo=_consumo_jev(0, 0)), (0, False, True, "HTTP 429")),
+])
+def test_el_clasificador_anota_lo_que_pago_y_por_que_no_respondio(respuesta, esperado):
+    medido = LLMMedido(Responde())
+    clasificador = ClasificadorMedido(Jev(respuesta), medido, "jev", "jev-1.13.0")
+    medido.iniciar()
+    assert clasificador.clasificar("x") is respuesta
+    [x] = medido.tomar()
+    assert (x.tokens_entrada, x.consumo_perdido, x.saturado, x.causa) == esperado
+    assert (x.parte, x.proveedor, x.modelo) == ("clasificador", "typesafe", "jev-1.13.0") and not x.fallo_bot
+
+
+def test_el_clasificador_en_pausa_no_es_una_llamada():
+    medido = LLMMedido(Responde())
+    medido.iniciar()
+    ClasificadorMedido(Jev(Clasificacion(causa="en pausa por fallas seguidas")), medido, "jev", "m").clasificar("x")
+    assert medido.tomar() == []

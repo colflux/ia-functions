@@ -11,6 +11,18 @@ Con perfiles en la arquitectura, cada agente de chat puede usar otro modelo: ``c
 uno y todos anotan en el mismo medidor, así cada llamada se cuenta una sola vez. Una llamada sin
 consumo (rechazada, cortada o sin usage) lleva el proveedor y el modelo configurados en su canal.
 
+Varios agentes a la vez
+-----------------------
+En una pregunta mixta cada agente corre en su propio hilo, con una copia del contexto de quien
+pregunta. Por eso el turno al que pertenece una llamada y la parte del bot que la hace viajan en ese
+contexto (``_turno``, ``_parte``) y no en el medidor, y las causas de rechazo son de cada hilo. Un
+agente que se pasó de tiempo sigue solo hasta terminar su llamada, que se paga: ``tomar`` la espera,
+así queda en su pregunta y no en la siguiente. Después de ``tomar`` el turno está cerrado y no hace
+más llamadas.
+
+El clasificador (``ClasificadorMedido``) anota en el mismo medidor. Que no responda no es un rechazo
+del modelo: la pregunta la atiende el agente general y queda en ``fallas_clasificador``.
+
 Causa de los rechazos (por qué una llamada quedó SATURADO)
 ----------------------------------------------------------
 El FailoverProvider de la app atrapa el ``ProveedorNoDisponible`` de cada proveedor y, si
@@ -47,11 +59,15 @@ from __future__ import annotations
 import re
 import threading
 import time
-from typing import Any, Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
+from typing import Any, Callable, Iterator
 
-from app.domain.models import Message, ModelReply, ToolSpec
+from app.domain.models import Consumo, Message, ModelReply, ToolSpec
+from app.domain.ports.clasificador_intencion import Clasificacion, ClasificadorIntencion
 from app.domain.ports.llm_provider import LLMProvider, ProveedorNoDisponible
-from evaluacion.esquema import LlamadaLLM
+from evaluacion.esquema import PARTE_CLASIFICADOR, LlamadaLLM
 
 HTTP_FALLA_BOT = frozenset({400, 413, 422})
 HTTP_SIN_TIEMPO = frozenset({408, 504})
@@ -62,6 +78,10 @@ CAUSA_SIN_TIEMPO = "sin respuesta a tiempo"
 CAUSA_INTERRUMPIDA = "interrumpida (Ctrl+C)"
 CAUSA_CONEXION = "conexión"
 CAUSA_DESCONOCIDA = "rechazo sin causa conocida"
+CAUSA_ABANDONADA = "no terminó: nadie esperaba ya su respuesta"
+# Cuánto se espera, al cerrar un turno, a la llamada de un agente que se pasó de tiempo. Es más que el
+# plazo del cliente del proveedor: si aun así no termina, su consumo queda como desconocido.
+ESPERA_LLAMADAS_S = 150.0
 # Causas con las que la llamada pudo cobrarse sin que se conozca el consumo.
 CAUSAS_CONSUMO_INCIERTO = frozenset({CAUSA_SIN_TIEMPO, "HTTP 502"})
 
@@ -113,40 +133,103 @@ def codigo_http(causa: str | None) -> int | None:
     return int(m.group(1)) if m else None
 
 
+class TurnoCerrado(RuntimeError):
+    """Un agente que se pasó de tiempo iba a hacer otra llamada cuando la pregunta ya terminó."""
+
+
+@dataclass
+class _Turno:
+    inicio: float = field(default_factory=time.monotonic)
+    llamadas: list[LlamadaLLM] = field(default_factory=list)
+    en_curso: dict[int, LlamadaLLM] = field(default_factory=dict)  # por si no alcanzan a terminar
+    cerrado: bool = False
+
+
+_turno: ContextVar[_Turno | None] = ContextVar("turno_medido", default=None)
+_parte: ContextVar[str] = ContextVar("parte_del_bot", default="")
+_rechazos: ContextVar[list[tuple[str, bool]] | None] = ContextVar("rechazos_de_la_llamada", default=None)
+
+
+@contextmanager
+def de_parte(parte: str) -> Iterator[None]:
+    """Las llamadas de este bloque las hace esa parte del bot (``esquema.PARTE_*``)."""
+    marca = _parte.set(parte)
+    try:
+        yield
+    finally:
+        _parte.reset(marca)
+
+
 class LLMMedido(LLMProvider):
     def __init__(self, interno: LLMProvider, al_anotar: Callable[[LlamadaLLM], Any] | None = None,
                  proveedor: str = "", modelo: str = "") -> None:
         self._interno = interno
         # Con lo que se etiqueta una llamada que no informa su consumo.
         self._proveedor, self._modelo = proveedor, modelo
-        self._llamadas: list[LlamadaLLM] = []
-        self._rechazos: list[tuple[str, bool]] = []
-        self._candado = threading.Lock()
-        # Se llama con cada llamada en el momento en que termina (el libro de consumo).
+        self._suelto = _Turno()  # el de una llamada fuera de un turno
+        self._cambio = threading.Condition()
+        # Se llama con cada llamada en el momento en que termina (el libro de consumo), una a la vez.
         self.al_anotar = al_anotar
 
     def iniciar(self) -> None:
         """Empieza a anotar un turno nuevo (descarta lo anterior)."""
-        with self._candado:
-            self._llamadas = []
-            self._rechazos = []
+        _turno.set(_Turno())
 
-    def tomar(self) -> list[LlamadaLLM]:
-        """Las llamadas anotadas desde ``iniciar`` (y vacía la lista)."""
-        with self._candado:
-            llamadas, self._llamadas = self._llamadas, []
-        return llamadas
+    def tomar(self, espera_s: float = ESPERA_LLAMADAS_S) -> list[LlamadaLLM]:
+        """Las llamadas anotadas desde ``iniciar``; cierra el turno. Espera a las que siguen en curso
+        (las de un agente que se pasó de tiempo); la que no termina queda con consumo desconocido."""
+        turno, causa = _turno.get() or self._suelto, CAUSA_ABANDONADA
+        with self._cambio:
+            try:
+                self._cambio.wait_for(lambda: not turno.en_curso, espera_s)
+            except KeyboardInterrupt:
+                causa = CAUSA_INTERRUMPIDA
+                raise
+            finally:
+                self._abandonar(turno, causa)
+        _turno.set(None)
+        return turno.llamadas
+
+    def interrumpir(self) -> None:
+        """Con Ctrl+C: anota sin esperar las llamadas en curso de los demás hilos, que se pagan."""
+        with self._cambio:
+            self._abandonar(_turno.get() or self._suelto, CAUSA_INTERRUMPIDA)
+        _turno.set(None)
+
+    def _abandonar(self, turno: _Turno, causa: str) -> None:
+        turno.cerrado = True
+        if turno is self._suelto:
+            self._suelto = _Turno()
+        ahora = time.monotonic() - turno.inicio
+        for clave, llamada in list(turno.en_curso.items()):
+            self._guardar(turno, clave, replace(llamada, latencia_s=round(ahora - llamada.inicio_s, 3),
+                                                consumo_perdido=True, causa=causa))
 
     def anotar_rechazo(self, causa: str, falla_bot: bool) -> None:
         """Lo llama ``ProveedorObservado`` cuando un proveedor de la cadena rechaza la llamada."""
-        with self._candado:
-            self._rechazos.append((causa, falla_bot))
+        rechazos = _rechazos.get()
+        if rechazos is not None:
+            rechazos.append((causa, falla_bot))
 
-    def _guardar(self, llamada: LlamadaLLM) -> None:
-        with self._candado:
-            self._llamadas.append(llamada)
-        if self.al_anotar is not None:
-            self.al_anotar(llamada)
+    def _abrir(self, proveedor: str, modelo: str) -> tuple[_Turno, int, LlamadaLLM]:
+        with self._cambio:
+            turno = _turno.get() or self._suelto
+            if turno.cerrado:
+                raise TurnoCerrado("la pregunta ya terminó: no se gasta otra llamada")
+            llamada = LlamadaLLM(proveedor=proveedor, modelo=modelo, parte=_parte.get(),
+                                 inicio_s=round(time.monotonic() - turno.inicio, 3))
+            turno.en_curso[id(llamada)] = llamada
+        return turno, id(llamada), llamada
+
+    def _guardar(self, turno: _Turno, clave: int, llamada: LlamadaLLM | None) -> None:
+        """Termina una llamada en curso; con None no hubo llamada. La que ya se dio por perdida no se
+        anota otra vez."""
+        with self._cambio:
+            if turno.en_curso.pop(clave, None) is not None and llamada is not None:
+                turno.llamadas.append(llamada)
+                if self.al_anotar is not None:
+                    self.al_anotar(llamada)
+            self._cambio.notify_all()
 
     def canal(self, interno: LLMProvider, proveedor: str, modelo: str) -> LLMProvider:
         """Otro modelo medido por este mismo medidor (el de un perfil de la arquitectura)."""
@@ -157,41 +240,89 @@ class LLMMedido(LLMProvider):
 
     def _medir(self, interno: LLMProvider, proveedor: str, modelo: str, messages: list[Message],
                tools: list[ToolSpec], system: str | None) -> ModelReply:
-        with self._candado:
-            self._rechazos = []
+        rechazos: list[tuple[str, bool]] = []
+        marca = _rechazos.set(rechazos)
+        try:
+            return self._anotar(proveedor, modelo, lambda: interno.converse(messages, tools, system),
+                                lambda reply: _datos_de_respuesta(reply, rechazos))
+        finally:
+            _rechazos.reset(marca)
+
+    def _anotar(self, proveedor: str, modelo: str, llamar: Callable[[], Any],
+                datos: Callable[[Any], dict[str, Any] | None]) -> Any:
+        """Hace una llamada y la anota con los ``datos`` que salen de su respuesta (None: al final no
+        se llamó a nadie)."""
+        turno, clave, llamada = self._abrir(proveedor, modelo)
         inicio = time.monotonic()
         try:
-            reply = interno.converse(messages, tools, system)
+            respuesta = llamar()
         except (Exception, KeyboardInterrupt) as exc:
             # No se sabe cuánto consumió (pudo facturarse): se anota ANTES de dejar seguir el
             # error, también con Ctrl+C, para que el libro no pierda la llamada.
             causa = CAUSA_INTERRUMPIDA if isinstance(exc, KeyboardInterrupt) else type(exc).__name__
-            self._guardar(LlamadaLLM(proveedor=proveedor, modelo=modelo,
-                                     latencia_s=round(time.monotonic() - inicio, 3), consumo_perdido=True,
-                                     causa=causa))
+            self._guardar(turno, clave, replace(llamada, latencia_s=round(time.monotonic() - inicio, 3),
+                                                consumo_perdido=True, causa=causa))
             raise
-        latencia = round(time.monotonic() - inicio, 3)
-        with self._candado:
-            rechazos, self._rechazos = self._rechazos, []
-        consumo = getattr(reply, "consumo", None)
-        if getattr(reply, "saturado", False):
-            # Una falla del bot manda sobre un rechazo de infraestructura en la misma llamada.
-            del_bot = [c for c, bot in rechazos if bot]
-            causa = del_bot[0] if del_bot else (rechazos[-1][0] if rechazos else None)
-            # Un rechazo sin respuesta a tiempo o de la pasarela pudo cobrarse: consumo desconocido.
-            incierto = any(c in CAUSAS_CONSUMO_INCIERTO for c, _ in rechazos)
-            llamada = LlamadaLLM(proveedor=proveedor, modelo=modelo, latencia_s=latencia, saturado=True,
-                                 causa=causa, fallo_bot=bool(del_bot), consumo_perdido=incierto)
-        elif consumo is None:
-            llamada = LlamadaLLM(proveedor=proveedor, modelo=modelo, latencia_s=latencia, sin_usage=True)
-        else:
-            llamada = LlamadaLLM(
-                proveedor=consumo.proveedor or proveedor, modelo=consumo.modelo or modelo,
-                tokens_entrada=int(consumo.tokens_entrada or 0), tokens_salida=int(consumo.tokens_salida or 0),
-                latencia_s=latencia, estimado=bool(consumo.estimado),
-            )
-        self._guardar(llamada)
-        return reply
+        latencia, campos = round(time.monotonic() - inicio, 3), datos(respuesta)
+        self._guardar(turno, clave, None if campos is None else replace(llamada, latencia_s=latencia, **campos))
+        return respuesta
+
+
+def _datos_de_respuesta(reply: ModelReply, rechazos: list[tuple[str, bool]]) -> dict[str, Any]:
+    if getattr(reply, "saturado", False):
+        # Una falla del bot manda sobre un rechazo de infraestructura en la misma llamada.
+        del_bot = [c for c, bot in rechazos if bot]
+        causa = del_bot[0] if del_bot else (rechazos[-1][0] if rechazos else None)
+        # Un rechazo sin respuesta a tiempo o de la pasarela pudo cobrarse: consumo desconocido.
+        incierto = any(c in CAUSAS_CONSUMO_INCIERTO for c, _ in rechazos)
+        return {"saturado": True, "causa": causa, "fallo_bot": bool(del_bot), "consumo_perdido": incierto}
+    consumo = getattr(reply, "consumo", None)
+    return {"sin_usage": True} if consumo is None else _datos_de_consumo(consumo)
+
+
+def _datos_de_consumo(consumo: Consumo) -> dict[str, Any]:
+    datos = {"tokens_entrada": int(consumo.tokens_entrada or 0), "tokens_salida": int(consumo.tokens_salida or 0),
+             "estimado": bool(consumo.estimado)}
+    # Sin proveedor o modelo en el consumo quedan los configurados.
+    return datos | {k: v for k, v in (("proveedor", consumo.proveedor), ("modelo", consumo.modelo)) if v}
+
+
+def _datos_de_clasificacion(clasificacion: Clasificacion) -> dict[str, Any] | None:
+    consumo = clasificacion.consumo
+    if consumo is None:  # en pausa: no se llamó a nadie
+        return None
+    datos = _datos_de_consumo(consumo)
+    if clasificacion.disponible:
+        return datos
+    codigo = re.match(r"HTTP \d{3}", clasificacion.causa)
+    datos["causa"] = codigo.group() if codigo else clasificacion.causa
+    if datos["estimado"]:  # el adaptador estima lo que pudo cobrarse; aquí es consumo desconocido
+        return datos | {"tokens_entrada": 0, "tokens_salida": 0, "estimado": False, "consumo_perdido": True}
+    return datos | {"saturado": not (datos["tokens_entrada"] or datos["tokens_salida"])}
+
+
+class LLMDeParte(LLMProvider):
+    """El modelo de un agente, con sus llamadas anotadas a nombre de esa parte del bot."""
+
+    def __init__(self, interno: LLMProvider, parte: str) -> None:
+        self._interno, self._de = interno, parte
+
+    def converse(self, messages: list[Message], tools: list[ToolSpec], system: str | None = None) -> ModelReply:
+        with de_parte(self._de):
+            return self._interno.converse(messages, tools, system)
+
+
+class ClasificadorMedido(ClasificadorIntencion):
+    """El clasificador de la arquitectura, con sus llamadas en el mismo medidor que las de los agentes."""
+
+    def __init__(self, interno: ClasificadorIntencion, medido: LLMMedido, proveedor: str, modelo: str) -> None:
+        self._interno, self._medido = interno, medido
+        self._proveedor, self._modelo = proveedor, modelo
+
+    def clasificar(self, pregunta: str, anterior: str | None = None) -> Clasificacion:
+        with de_parte(PARTE_CLASIFICADOR):
+            return self._medido._anotar(self._proveedor, self._modelo,
+                                        lambda: self._interno.clasificar(pregunta, anterior), _datos_de_clasificacion)
 
 
 class _Canal(LLMProvider):
