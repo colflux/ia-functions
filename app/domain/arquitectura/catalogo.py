@@ -159,6 +159,11 @@ PIEZAS = {
     # Dice qué lugar se consultó y, con varios y sin datos, que pregunte cuál. Cuenta antes del recorte.
     "lugar_consultado": DefPieza("texto", "ajustes", {"max_opciones": Parametro(ENTERO, 2, 10)}, "listar_sitios",
                                  antes_de="resultados_compactos"),
+    # Deja los fragmentos a menos de `margen` del más parecido, con lo planeado al final, y retira las
+    # fuentes de los demás. Va antes del recorte, que junta los repetidos.
+    "documentos_relevantes": DefPieza("texto", "ajustes", {"max_fragmentos": Parametro(ENTERO, 1, 10),
+                                                          "margen": Parametro(DECIMAL, 0, 1)},
+                                      "buscar_documentos", antes_de="resultados_compactos"),
     # Topes de lo que ve el modelo: el Excel, las fuentes y las piezas de salida usan el resultado completo.
     "resultados_compactos": DefPieza("texto", "ajustes", {"max_sitios": Parametro(ENTERO, 1, 50),
                                                          "max_filas": Parametro(ENTERO, 1, 30)}),

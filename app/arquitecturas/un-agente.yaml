@@ -87,6 +87,9 @@ agentes:
       - unidad_completa
       - avisos_de_lugar: { proyectos: [SWAMP, IDEAM] }
       - lugar_consultado: { max_opciones: 5 }
+      # La búsqueda ya filtra con RETRIEVAL_MIN_SCORE, que deja pasar casi todo. Aquí quedan los que están a
+      # menos de `margen` del más parecido. Valores sin medir: revisarlos si cambia el modelo de embeddings.
+      - documentos_relevantes: { max_fragmentos: 4, margen: 0.04 }
       - resultados_compactos: { max_sitios: 10, max_filas: 10 }
     no_repetir_consultas: true
     consultas_a_la_vez: 4      # tope de las que pide en una vuelta (2 a 8); sin esta línea, una por una

@@ -43,6 +43,12 @@ class Ajuste:
         modifica: devuelve otro, o el mismo."""
         return resultado
 
+    def ajustar_en_turno(self, turno: "Turno", herramienta: str, resultado: dict[str, Any],
+                         argumentos: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Es el que se llama. Lo cambia la pieza que además necesita mirar la pregunta o corregir lo
+        anotado en el turno, como las fuentes."""
+        return self.ajustar(herramienta, resultado, argumentos)
+
 
 @dataclass
 class Turno:
@@ -84,7 +90,7 @@ class Turno:
         self.entregadas.add(clave_consulta(llamada.name, llamada.arguments))
         for ajuste in self.ajustes:
             try:
-                resultado = ajuste.ajustar(llamada.name, resultado, llamada.arguments)
+                resultado = ajuste.ajustar_en_turno(self, llamada.name, resultado, llamada.arguments)
             except Exception:  # sin el ajuste la pregunta se atiende igual
                 logger.exception("AJUSTE %s falló con %s", type(ajuste).__name__, llamada.name)
         self.mensajes.append(Message(role="tool", tool_call_id=llamada.id, tool_name=llamada.name,

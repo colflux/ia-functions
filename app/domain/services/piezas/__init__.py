@@ -16,6 +16,7 @@ from app.domain.ports.user_directory import UserDirectory
 from app.domain.services.piezas.avisos_de_lugar import AvisosDeLugar
 from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
 from app.domain.services.piezas.documentos_previos import DocumentosPrevios
+from app.domain.services.piezas.documentos_relevantes import DocumentosRelevantes
 from app.domain.services.piezas.excel_con_sesion import ExcelConSesion
 from app.domain.services.piezas.frase_diccionario import FraseDiccionario
 from app.domain.services.piezas.intencion import ClasificarIntencion, DetectarTemas, FiltroTema
@@ -51,6 +52,7 @@ CONSTRUCTORES: dict[str, Callable[..., Any]] = {
     PASO_TEMAS: lambda servicios, **umbrales: DetectarTemas(servicios.clasificador, **umbrales),
     "diccionario_previo": lambda servicios, **parametros: DiccionarioPrevio(servicios.tools, **parametros),
     "documentos_previos": lambda servicios, **parametros: DocumentosPrevios(servicios.tools, **parametros),
+    "documentos_relevantes": lambda servicios, **parametros: DocumentosRelevantes(**parametros),
     "seguimiento_de_registro": lambda servicios: SeguimientoDeRegistro(),
     "unidad_completa": lambda servicios: UnidadCompleta(),
     "avisos_de_lugar": lambda servicios, **parametros: AvisosDeLugar(**parametros),

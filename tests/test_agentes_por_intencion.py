@@ -208,7 +208,8 @@ def test_arranca_solo_con_cambiar_la_variable(abrir, nombre, caplog):
 
 
 # Lo que el general de un-agente tiene de más sobre actual-mejorada.
-PROPIO_DE_UN_AGENTE = {"ajustes": {"lugar_consultado": "resultados_compactos"}}  # ajuste: delante de cuál va
+PROPIO_DE_UN_AGENTE = {"ajustes": {"lugar_consultado": "resultados_compactos",  # ajuste: delante de cuál va
+                                   "documentos_relevantes": "resultados_compactos"}}
 
 
 @pytest.mark.parametrize("nombre", NUEVAS)
