@@ -119,7 +119,7 @@ def turno_de_agente(turno: Turno, terminos: list[dict]) -> Turno:
                   f"instrucciones):\n{_json(terminos)}")
     return Turno(turno.texto, con_sesion=turno.con_sesion, acepta_excel=turno.acepta_excel, historial=turno.historial,
                  temas=turno.temas, mensajes=[*previos, Message(role="user", text=texto)],
-                 busqueda_diccionario=turno.busqueda_diccionario)
+                 busqueda_diccionario=turno.busqueda_diccionario, hay_terminos=turno.hay_terminos)
 
 
 def leer_hallazgos(texto: str) -> dict[str, Any]:

@@ -71,6 +71,7 @@ class DiccionarioPrevio(PasoPrevio):
         resultados = self._cercanos(turno.texto, turno.busqueda_diccionario.get("resultados"))
         if not resultados:
             return [], []
+        turno.hay_terminos = True
         logger.info("DICCIONARIO PREVIO %s", [(r.get("source"), round(r.get("score", 0), 3)) for r in resultados])
         return resultados, self._cercanos(turno.texto, turno.busqueda_diccionario.get("sources"))
 

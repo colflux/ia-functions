@@ -21,8 +21,10 @@ class FraseDiccionario(PasoSalida):
     def al_usar_herramienta(self, turno: Turno, nombre: str, argumentos: dict[str, Any],
                             resultado: dict[str, Any]) -> None:
         # Si la pregunta ya es sobre una expresión del diccionario, esa es la
-        # relación que importa: no se añade otra por regla.
-        if HERRAMIENTA_DICCIONARIO not in turno.herramientas_usadas and not turno.frase_diccionario:
+        # relación que importa: no se añade otra por regla. La pudo buscar el
+        # código antes de repartir (hay_terminos) o el modelo.
+        ya = turno.hay_terminos or HERRAMIENTA_DICCIONARIO in turno.herramientas_usadas
+        if not ya and not turno.frase_diccionario:
             turno.frase_diccionario = self._anotar(nombre, argumentos, resultado, turno.fuentes)
 
     def aplicar(self, turno: Turno, respuesta: str) -> str:

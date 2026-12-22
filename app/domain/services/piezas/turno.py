@@ -28,6 +28,7 @@ class Turno:
     hubo_datos: bool = False                # lo anota oferta_excel
     frase_diccionario: str | None = None    # la anota frase_diccionario
     busqueda_diccionario: dict[str, Any] | None = None  # la previa, sin filtrar; None: no se ha hecho
+    hay_terminos: bool = False  # esa búsqueda encontró en la pregunta alguna expresión del diccionario
     detenido: bool = False  # se le acabó el tiempo: nadie espera ya lo que encuentre
 
 

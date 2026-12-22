@@ -24,20 +24,27 @@ _ALGO_MAS = re.compile(
     r"\b(?:no|nunca|pero|di|dime|dig\w*|dice\w*|cuent\w*|muestr\w*|compar\w*|busc\w*|explic\w*|consult\w*"
     r"|signific\w*|promedi\w*|[ck]ual\w*|[ck]uant\w*|[ck]omo|donde|cuando|quien\w*|porque|saber|ver|resum\w*"
     r"|lista\w*|descarg\w*|borr\w*|elimin\w*|olvid\w*|ignor\w*|normal|alt[oa]|baj[oa]|malo|bueno|raro|mucho"
-    r"|anterior\w*|antes|document\w*|archiv\w*|protocol\w*|que|ke)\b")
+    r"|anterior\w*|antes|document\w*|archiv\w*|protocol\w*|que|ke"
+    r"|entre|desde|hasta|ultim[oa]s?|mayor\w*|menor\w*|superior\w*|inferior\w*)\b")  # un rango o un filtro
 _ANOTA_QUE = re.compile(rf"(\b{_ANOTAR}\w*(?:\s+(?:ahi|alli|aqui|porfa|por favor))?)\s+(?:que|ke)\b")
 _GAS = re.compile(r"\b(?:co2|ch4|n2o|metano|dioxido de carbono|gas carbonico|oxido nitroso)\b")
 _UNIDAD = re.compile(r"(?:umol|nmol|micromol(?:es)?|nanomol(?:es)?|g(?=\s*/\s*m))(?![a-z])"
                      r"[\s/.*]*(?:m\^?-?2)?[\s/.*]*(?:[sh]\^?(?:-?1)?\b)?")
+_VALOR_CON_UNIDAD = re.compile(rf"\d\s*{_UNIDAD.pattern}")
+_SIN_UNIDAD = rf"\b(?!\s*{_UNIDAD.pattern})"  # tras un número: «2000 umol» es un valor, no un año
 _MESES = "enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre"
 # Números que no son el valor medido: el sitio, la fecha, la hora, una cantidad de cosas o una distancia.
 _OTRO_NUMERO = re.compile(
-    r"\b(?:sitio|punto|parcela|estacion|numero|id)\s*(?:numero|n|#)?\s*\d+"
+    rf"\b(?:sitios|puntos|parcelas|estaciones)\s+\d+(?:(?:\s*,\s*|\s+(?:y|e|a|al)\s+)\d+{_SIN_UNIDAD})*"
+    r"|\b(?:sitio|punto|parcela|estacion|numero|id)\s*(?:numero|n|#)?\s*\d+"
+    rf"|\b(?:semana|mes|dia|trimestre|semestre|ano)\s+\d+{_SIN_UNIDAD}"
     r"|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?"
-    rf"|\b\d{{1,2}}\s+de\s+(?:{_MESES})|\b(?:de|del|en)\s+(?:19|20)\d{{2}}\b"
+    rf"|\b\d{{1,2}}\s+(?:de\s+)?(?:{_MESES})|\b(?:19|20)\d{{2}}{_SIN_UNIDAD}"
     r"|\blas?\s+\d{1,2}(?::\d{2})?|\d{1,2}:\d{2}|\d{1,2}\s*[ap]\.?m\b"
-    r"|\d+(?:[.,]\d+)?\s*(?:muestras?|mediciones|datos|registros|fotos|veces|sitios|puntos|dias|horas|minutos"
-    r"|cm|m|metros|centimetros|grados)\b")
+    r"|\d+(?:[.,]\d+)?\s*(?:muestras?|mediciones|datos|registros|fotos|veces|sitios|puntos|dias|semanas|meses|anos"
+    r"|horas|minutos|cm|m|metros|centimetros|grados)\b")
+# «Reporte» también es un sustantivo, y «repórteme», pedir datos: ahí el valor debe traer su unidad.
+_REPORTE = re.compile(r"\breport")
 
 
 def _plano(texto: str) -> str:
@@ -54,5 +61,7 @@ def es_dictado_evidente(texto: str) -> bool:
         return False
     if not (_GAS.search(plano) or _UNIDAD.search(plano)):
         return False
-    resto = _OTRO_NUMERO.sub(" ", _UNIDAD.sub(" ", _GAS.sub(" ", plano)))
-    return bool(re.search(r"\d", resto))
+    resto = _OTRO_NUMERO.sub(" ", _GAS.sub(" ", plano))
+    if _REPORTE.search(plano):
+        return bool(_VALOR_CON_UNIDAD.search(resto))
+    return bool(re.search(r"\d", _UNIDAD.sub(" ", resto)))

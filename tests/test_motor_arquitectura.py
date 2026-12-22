@@ -21,12 +21,14 @@ from app.domain.arquitectura.por_defecto import arquitectura_por_defecto
 from app.domain.arquitectura.definicion import Herramientas, Pieza, PrimeraVuelta
 from app.domain.arquitectura.validacion import validar
 from app.domain.models import Message, ModelReply, PendingConfirmation, ToolCall, ToolSpec
+from app.domain.ports.clasificador_intencion import Clasificacion, ClasificadorIntencion
 from app.domain.services import piezas
 from app.domain.services.agent_orchestrator import SYSTEM_PROMPT, AgentOrchestrator
 from app.domain.services.bienvenida import BIENVENIDA
 from app.domain.services.contexto import autorizacion_actual
 from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
 from app.domain.services.piezas.frase_diccionario import FraseDiccionario
+from app.domain.services.piezas.intencion import ClasificarIntencion
 from app.domain.services.piezas.oferta_excel import OFERTA_EXCEL, OfertaExcel, acepta_excel
 from app.domain.services.piezas.respuestas_fijas import RespuestasFijas
 from app.domain.services.piezas.seleccion_herramientas import SeleccionHerramientas
@@ -231,6 +233,34 @@ def test_pieza_frase_diccionario():
     ya = Turno("", herramientas_usadas=["buscar_diccionario"])
     pieza.al_usar_herramienta(ya, "consultar_mediciones", {"gas": "CH4"}, dict(resultado))
     assert ya.frase_diccionario is None
+
+
+@pytest.mark.parametrize("texto,ruta", [
+    # «Reporte» es también un sustantivo: piden datos, y los números son fechas, sitios o rangos.
+    ("reporte de metano enero 2024", "datos"),
+    ("reporte de co2 entre 2022 y 2023", "datos"),
+    ("reporte n2o ultimos 3 meses", "datos"),
+    ("reporte de metano sitios 3 y 4", "datos"),
+    ("reporte de metano semana 3", "datos"),
+    ("reporte de metano mayor a 5 umol/m2/s", "datos"),
+    ("repórteme el metano del 3 enero", "datos"),
+    ("registre metano 2024 sitios 3, 4 y 5", "datos"),
+    # Un valor con su unidad sí es un dictado, aunque parezca un año o siga a una lista de sitios.
+    ("reporte metano 5 umol/m2/s en el sitio 3", "carga"),
+    ("repórtalo: metano 0,8 g/m2/h en el punto 4", "carga"),
+    ("quiero reportar 12 nmol de N2O del 3 de marzo de 2024", "carga"),
+    ("anota 2000 umol de CO2 en el sitio 105", "carga"),
+    ("anota metano en los sitios 3 y 4, 25 umol", "carga"),
+    ("anota metano en el sitio 105, 3 umol", "carga"),
+])
+def test_pieza_intencion_un_reporte_no_es_un_dictado_si_no_trae_el_valor(texto, ruta):
+    """Lo que no es evidente lo decide el clasificador, que aquí siempre dice «datos»."""
+    class Clasificador(ClasificadorIntencion):
+        def clasificar(self, pregunta, anterior=None):
+            return Clasificacion(0.95, {"datos": 0.9})
+    turno = Turno(texto)
+    assert ClasificarIntencion(Clasificador(), 0.6).decidir(turno) == ElegirRuta(ruta)
+    assert (turno.clasificacion is None) == (ruta == "carga")
 
 
 def test_pieza_oferta_excel():

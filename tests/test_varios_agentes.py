@@ -418,6 +418,22 @@ def test_las_piezas_de_salida_se_aplican_una_vez_sobre_la_respuesta_unida():
     assert caso.recibio_la_union()["encontrado"][0]["hallazgos"][0]["que"] == "**x**"
 
 
+@pytest.mark.parametrize("temas", [("datos", "campo"), ("datos", "documentos"), ()], ids=["campo", "documentos", "general"])
+def test_si_la_pregunta_ya_nombra_un_termino_no_se_agrega_otra_frase_por_regla(temas):
+    """Igual por la mixta que por el general. Tampoco se le anuncia al agente ni queda su fuente."""
+    dato = {"mayor_por_unidad": {"umol": {"valor": 2.0}}}
+    consulta = (pide(("consultar_mediciones", {"gas": "CH4"})), hallazgos())
+    modelos = ({"datos": Modelo(*consulta), "documentos": Modelo(hallazgos()), "union": Modelo(dice("Hay 2."))}
+               if temas else {"general": Modelo(consulta[0], dice("Hay 2."))})
+    caso = Caso(temas, {"buscar_diccionario": HERVIR, "consultar_mediciones": dato},
+                reglas=car._Reglas({("CH4", "umol", 2.0): car._regla("Olor a huevo")}), **modelos)
+    salida = caso.preguntar()
+    assert salida["answer"] == f"Hay 2.\n\n{OFERTA_EXCEL}"
+    assert [f["source"] for f in salida["sources"]] == ["diccionario-9 El humedal está hirviendo"]
+    consulto = caso.modelos["datos" if temas else "general"]
+    assert consulto.llamadas[1]["mensajes"][-1].tool_result == dato
+
+
 def test_el_log_no_lleva_textos_de_la_persona(caplog):
     caso = Caso(datos=Modelo(hallazgos()), documentos=Modelo(ValueError("secreto")), union=Modelo(dice("Listo.")))
     with caplog.at_level(logging.INFO, logger="uvicorn.error"):
