@@ -12,8 +12,8 @@ clasificador: { proveedor: jev, modelo: jev-1.13.0 }
 
 respuestas:
   fuera_de_tema: >-
-    Gracias por escribir; solo puedo ayudarte con COLFLUX, así que pregúntame con confianza por sus
-    páramos, humedales y sabanas, por lo que se ha medido allí o por una expresión de campo.
+    No puedo ayudarte con eso: solo respondo sobre COLFLUX, sus páramos, humedales y sabanas, lo que
+    se ha medido allí y las expresiones de campo.
 
 entradas:
   texto:                       # chat web y chat de Telegram

@@ -5,6 +5,7 @@ Se usa el archivo de verdad, por /chat o con el orquestador de verdad. Los model
 son dobles: sin red y sin gasto. Lo que comparte con las demás está en test_agentes_por_intencion.py, y
 cada pieza por separado, en test_seleccion_por_tema.py y test_prompt_por_pregunta.py."""
 
+import re
 import shutil
 from unittest.mock import MagicMock
 
@@ -37,8 +38,11 @@ PAQUETES = {
 ARCHIVOS, REGISTRO, EXCEL = "general_archivos_y_grupos", "general_registro", "general_excel"
 
 
+FIJA = ("general_base", "lenguaje_sencillo", "conocimiento_general")
+
+
 def prompt(*bloques):
-    return "\n\n".join(map(fragmento, ["general_base", "lenguaje_sencillo", *bloques]))
+    return "\n\n".join(map(fragmento, [*FIJA, *bloques]))
 
 
 COMPLETO = prompt(ARCHIVOS, REGISTRO, EXCEL)
@@ -72,6 +76,14 @@ def test_dos_agentes_de_chat_y_el_de_carga_es_el_de_agentes():
     primera = definicion.agentes["general"].herramientas.primera_vuelta
     assert set(primera.siempre) == FIJAS and primera.con_sesion == ("consultar_observaciones_grupo",)
     assert {t: set(p) - FIJAS for t, p in primera.por_tema.items()} == PAQUETES
+
+
+def test_el_conocimiento_general_va_en_la_parte_fija_y_solo_en_un_agente():
+    con_el = {(nombre, agente.nombre) for nombre in arquitecturas_disponibles()
+              for agente in cargar_arquitectura(nombre).agentes.values() if "conocimiento_general" in agente.fragmentos}
+    assert con_el == {("un-agente", "general")}
+    assert cargar_arquitectura("un-agente").agentes["general"].fragmentos[:len(FIJA)] == FIJA  # después, los bloques
+    assert re.findall(r"(\d+(?: a \d+)?) palabras", COMPLETO) == ["120"]  # un solo tope, con todos los bloques
 
 
 # ── qué recibe en cada vuelta ──────────────────────────────────────────────

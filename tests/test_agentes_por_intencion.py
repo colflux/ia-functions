@@ -47,6 +47,8 @@ SESION = "sesion-de-prueba"
 DICTADO = "hoy medí 3,2 umol/m2/s de CO2 en el sitio 105"
 NADA_PENDIENTE = "No hay ninguna propuesta pendiente de confirmar."
 NO_ES_DE_AQUI = "receta de ajiaco"
+RECHAZO = ("No puedo ayudarte con eso: solo respondo sobre COLFLUX, sus páramos, humedales y sabanas, lo que se ha "
+           "medido allí y las expresiones de campo.")
 
 
 # ── dobles ────────────────────────────────────────────────────────────────
@@ -404,10 +406,18 @@ def test_lo_que_no_es_del_tema_recibe_la_respuesta_fija(abrir, nombre):
     chat = abrir(nombre)
     chat.clasificacion = jev(es_del_tema=0.02)
     r = chat.preguntar(NO_ES_DE_AQUI)
-    assert r["answer"] == chat.definicion.respuestas["fuera_de_tema"]
-    assert r["answer"].count(".") == 1 and "COLFLUX" in r["answer"]  # una frase
+    assert r["answer"] == chat.definicion.respuestas["fuera_de_tema"] == RECHAZO
     assert detectar_negativa(r["answer"])  # la evaluación la reconoce como un rechazo
     assert not chat.llamadas and not chat.herramientas.llamadas and r["herramientas"] == []
+
+
+@pytest.mark.parametrize("nombre", NUEVAS)
+def test_un_rechazo_no_abre_conversacion(abrir, nombre):
+    chat = abrir(nombre)
+    chat.clasificacion = jev(es_del_tema=0.02)
+    assert chat.preguntar(NO_ES_DE_AQUI)["answer"] == RECHAZO
+    assert chat.preguntar("¿y en el 7?")["answer"] == RECHAZO
+    assert chat.clasificadas[-1] == ("¿y en el 7?", None) and not chat.llamadas
 
 
 @pytest.mark.parametrize("nombre", CON_AGENTES)
