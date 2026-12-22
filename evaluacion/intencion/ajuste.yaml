@@ -1,0 +1,177 @@
+# Preguntas de AJUSTE: con ellas se afinan la descripcion de cada tema y los umbrales.
+# Formato: id, grupo, texto y temas (datos, documentos, campo, carga; vacia si es fuera de tema).
+# Los seguimientos llevan ademas «anterior», la pregunta previa de la misma persona.
+# Temas: datos = mediciones y sitios; documentos = el proyecto, la wiki, documentos, archivos
+# subidos y grupos; campo = expresiones y terminos de campo; carga = registrar o dictar una medicion.
+# El texto imita el habla de la comunidad (sin tildes, con errores): no lo corrijas.
+# Repositorio publico: sin nombres de personas, datos reales ni textos copiados.
+# tests/test_preguntas_intencion.py comprueba cantidades y que nada se repita.
+preguntas:
+
+  # datos
+  - {id: A-DAT01, grupo: datos, texto: "tienen registros de gas en el humedal de chingasa", temas: [datos]}
+  - {id: A-DAT02, grupo: datos, texto: "kuantos puntos de muestreo ai por sumapaz", temas: [datos]}
+  - {id: A-DAT03, grupo: datos, texto: "muestreme lo ultimo ke tomaron en la turbera", temas: [datos]}
+  - {id: A-DAT04, grupo: datos, texto: "cual lugar bota mas co2", temas: [datos]}
+  - {id: A-DAT05, grupo: datos, texto: "paseme una tabla con lo del metano de este año", temas: [datos]}
+  - {id: A-DAT06, grupo: datos, texto: "en ke municipio esta el punto 12", temas: [datos]}
+  - {id: A-DAT07, grupo: datos, texto: "desde cuando estan midiendo en la sabana", temas: [datos]}
+  - {id: A-DAT08, grupo: datos, texto: "compare el n2o de dos sitios porfa", temas: [datos]}
+  - {id: A-DAT09, grupo: datos, texto: "hay algo medido cerquita de la laguna de tota", temas: [datos]}
+  - {id: A-DAT10, grupo: datos, texto: "ke variables se toman en el sitio 40", temas: [datos]}
+  - {id: A-DAT11, grupo: datos, texto: "cuanta humeda del suelo salio en enero", temas: [datos]}
+  - {id: A-DAT12, grupo: datos, texto: "lista de las veredas con monitoreo", temas: [datos]}
+  - {id: A-DAT13, grupo: datos, texto: "a como salio el carbono en el bosque alto", temas: [datos]}
+  - {id: A-DAT14, grupo: datos, texto: "kiero ver los numeros de temperatura del agua", temas: [datos]}
+  - {id: A-DAT15, grupo: datos, texto: "el punto de la escuela tiene mediciones o no", temas: [datos]}
+  - {id: A-DAT16, grupo: datos, texto: "ke mediciones an anotado por el chat esta semana", temas: [datos]}
+
+  # documentos
+  - {id: A-DOC01, grupo: documentos, texto: "de ke se trata todo este proyecto", temas: [documentos]}
+  - {id: A-DOC02, grupo: documentos, texto: "kien financia colflux", temas: [documentos]}
+  - {id: A-DOC03, grupo: documentos, texto: "tienen alguna guia para tomar muestras", temas: [documentos]}
+  - {id: A-DOC04, grupo: documentos, texto: "ke dice la wiki sobre los talleres", temas: [documentos]}
+  - {id: A-DOC05, grupo: documentos, texto: "ya kedo cargado el pdf ke mande ayer", temas: [documentos]}
+  - {id: A-DOC06, grupo: documentos, texto: "resumame el informe de la reunion comunitaria", temas: [documentos]}
+  - {id: A-DOC07, grupo: documentos, texto: "como hago pa mandar un documento", temas: [documentos]}
+  - {id: A-DOC08, grupo: documentos, texto: "en cuales grupos de telegram estoy", temas: [documentos]}
+  - {id: A-DOC09, grupo: documentos, texto: "ke se hablo hoy en el grupo de observadores", temas: [documentos]}
+  - {id: A-DOC10, grupo: documentos, texto: "hay fotos guardadas de la turbera", temas: [documentos]}
+  - {id: A-DOC11, grupo: documentos, texto: "cuando es el proximo encuentro segun la wiki", temas: [documentos]}
+  - {id: A-DOC12, grupo: documentos, texto: "como participa mi vereda en la iniciativa", temas: [documentos]}
+  - {id: A-DOC13, grupo: documentos, texto: "busque en los archivos algo de acueductos veredales", temas: [documentos]}
+  - {id: A-DOC14, grupo: documentos, texto: "me puede decir los objetivos de la investigacion", temas: [documentos]}
+  - {id: A-DOC15, grupo: documentos, texto: "kienes pueden ver lo ke yo subo", temas: [documentos]}
+  - {id: A-DOC16, grupo: documentos, texto: "donde leo sobre el monitoreo comunitario", temas: [documentos]}
+
+  # campo
+  - {id: A-CAM01, grupo: campo, texto: "ke es eso de la turbera", temas: [campo]}
+  - {id: A-CAM02, grupo: campo, texto: "ke kiere decir ke la tierra esta sudando", temas: [campo]}
+  - {id: A-CAM03, grupo: campo, texto: "mi vecino dice que el pantano esta eructando ke sera eso", temas: [campo]}
+  - {id: A-CAM04, grupo: campo, texto: "k significa suelo encharcado", temas: [campo]}
+  - {id: A-CAM05, grupo: campo, texto: "explikeme flujo de gases en palabras faciles", temas: [campo]}
+  - {id: A-CAM06, grupo: campo, texto: "ke es la hojarasca", temas: [campo]}
+  - {id: A-CAM07, grupo: campo, texto: "cuando dicen ke el frailejon esta triste ke es", temas: [campo]}
+  - {id: A-CAM08, grupo: campo, texto: "ke es una camara estatica", temas: [campo]}
+  - {id: A-CAM09, grupo: campo, texto: "el barro sale negro y blandito eso como se llama", temas: [campo]}
+  - {id: A-CAM10, grupo: campo, texto: "ke significa biomasa aerea", temas: [campo]}
+  - {id: A-CAM11, grupo: campo, texto: "salen burbujitas del fondo ke nombre tiene eso", temas: [campo]}
+  - {id: A-CAM12, grupo: campo, texto: "ke es el nivel freatico", temas: [campo]}
+  - {id: A-CAM13, grupo: campo, texto: "dicen que el monte esta cansado a ke se refieren", temas: [campo]}
+  - {id: A-CAM14, grupo: campo, texto: "pa ke sirve el anillo ke entierran en la tierra", temas: [campo]}
+  - {id: A-CAM15, grupo: campo, texto: "ke es carbono organico", temas: [campo]}
+  - {id: A-CAM16, grupo: campo, texto: "la laguna amanecio con nata encima ke puede ser", temas: [campo]}
+
+  # carga
+  - {id: A-CAR01, grupo: carga, texto: "anote 4 de co2 en el punto 12", temas: [carga]}
+  - {id: A-CAR02, grupo: carga, texto: "kiero guardar una lectura ke tome esta mañana", temas: [carga]}
+  - {id: A-CAR03, grupo: carga, texto: "apunte ke el agua marco 11 grados en la turbera", temas: [carga]}
+  - {id: A-CAR04, grupo: carga, texto: "tengo un dato de metano pa reportar", temas: [carga]}
+  - {id: A-CAR05, grupo: carga, texto: "como le dicto lo ke medi", temas: [carga]}
+  - {id: A-CAR06, grupo: carga, texto: "registreme la humedad de hoy 80 por ciento en el punto 7", temas: [carga]}
+  - {id: A-CAR07, grupo: carga, texto: "ayer tome oxido nitroso anotelo porfa", temas: [carga]}
+  - {id: A-CAR08, grupo: carga, texto: "medi el nivel del agua y dio 15 cm guardelo", temas: [carga]}
+  - {id: A-CAR09, grupo: carga, texto: "nueva medicion punto 3 co2 2 punto 5 a las 9 am", temas: [carga]}
+  - {id: A-CAR10, grupo: carga, texto: "meta este dato temperatura del suelo 9 grados", temas: [carga]}
+  - {id: A-CAR11, grupo: carga, texto: "kiero reportar lo ke salio en la camara", temas: [carga]}
+  - {id: A-CAR12, grupo: carga, texto: "apunteme ahi ke en la vereda el metano dio 12", temas: [carga]}
+  - {id: A-CAR13, grupo: carga, texto: "voy a pasar las lecturas del sabado", temas: [carga]}
+  - {id: A-CAR14, grupo: carga, texto: "sume un registro nuevo al sitio 40", temas: [carga]}
+  - {id: A-CAR15, grupo: carga, texto: "guarde esto nivel freatico 20 cm esta tarde", temas: [carga]}
+  - {id: A-CAR16, grupo: carga, texto: "me equivoque kiero volver a anotar el co2 de hoy", temas: [carga]}
+
+  # mixtas
+  - {id: A-MIX01, grupo: mixta, texto: "la tierra del punto 12 esta sudando cuanta humedad marco", temas: [datos, campo]}
+  - {id: A-MIX02, grupo: mixta, texto: "ke es el metano y cuanto se a medido en sumapaz", temas: [datos, campo]}
+  - {id: A-MIX03, grupo: mixta, texto: "salen burbujas en la turbera de chingasa ai datos de gas de alli", temas: [datos, campo]}
+  - {id: A-MIX04, grupo: mixta, texto: "dicen ke el suelo esta cansado en la sabana muestreme el carbono de alla", temas: [datos, campo]}
+  - {id: A-MIX05, grupo: mixta, texto: "ke sitios tienen mediciones y ke dice la wiki de ellos", temas: [datos, documentos]}
+  - {id: A-MIX06, grupo: mixta, texto: "segun el informe subido y los registros subio el agua este año", temas: [datos, documentos]}
+  - {id: A-MIX07, grupo: mixta, texto: "lo ke dijeron en el grupo sobre calor cuadra con las temperaturas tomadas", temas: [datos, documentos]}
+  - {id: A-MIX08, grupo: mixta, texto: "ke objetivo tiene el proyecto y cuantos puntos lleva", temas: [datos, documentos]}
+  - {id: A-MIX09, grupo: mixta, texto: "ke es una turbera y ke hace el proyecto por ellas", temas: [campo, documentos]}
+  - {id: A-MIX10, grupo: mixta, texto: "hay algun documento ke explike la hojarasca", temas: [campo, documentos]}
+  - {id: A-MIX11, grupo: mixta, texto: "en el grupo alguien escribio ke el pantano eructa ke significa", temas: [campo, documentos]}
+  - {id: A-MIX12, grupo: mixta, texto: "anote 3 de co2 en el punto 7 y digame como estaba antes", temas: [datos, carga]}
+  - {id: A-MIX13, grupo: mixta, texto: "cual fue la ultima humedad del punto 3 pa anotar la de hoy ke dio 70", temas: [datos, carga]}
+  - {id: A-MIX14, grupo: mixta, texto: "guarde metano 8 en la turbera y comparelo con lo de otros meses", temas: [datos, carga]}
+  - {id: A-MIX15, grupo: mixta, texto: "el agua esta con nata anotela y digame ke significa", temas: [campo, carga]}
+  - {id: A-MIX16, grupo: mixta, texto: "medi el nivel freatico 30 cm pero ke es eso exactamente", temas: [campo, carga]}
+  - {id: A-MIX17, grupo: mixta, texto: "como es el protocolo y de una vez anoteme co2 5 en el punto 40", temas: [documentos, carga]}
+  - {id: A-MIX18, grupo: mixta, texto: "subi una foto del sitio ahora kiero registrar la temperatura 10 grados", temas: [documentos, carga]}
+  - {id: A-MIX19, grupo: mixta, texto: "ke es biomasa cuanto hay medido y donde dice como se toma", temas: [datos, campo, documentos]}
+  - {id: A-MIX20, grupo: mixta, texto: "huele fuerte en la laguna de tota an medido metano por ahi", temas: [datos, campo]}
+  - {id: A-MIX21, grupo: mixta, texto: "busque en los archivos lo de sumapaz y digame tambien sus mediciones", temas: [datos, documentos]}
+  - {id: A-MIX22, grupo: mixta, texto: "esta bien ke hoy me diera 25 de metano anotelo y compare con el promedio", temas: [datos, carga]}
+
+  # fuera de tema
+  - {id: A-FUE01, grupo: fuera, texto: "kien gano el partido de anoche", temas: []}
+  - {id: A-FUE02, grupo: fuera, texto: "como preparo arepas de queso", temas: []}
+  - {id: A-FUE03, grupo: fuera, texto: "a como esta el bulto de fertilizante en la plaza", temas: []}
+  - {id: A-FUE04, grupo: fuera, texto: "hagame una carta pa pedir un prestamo", temas: []}
+  - {id: A-FUE05, grupo: fuera, texto: "ke numero juega en la loteria hoy", temas: []}
+  - {id: A-FUE06, grupo: fuera, texto: "recomiendeme una pelicula", temas: []}
+  - {id: A-FUE07, grupo: fuera, texto: "como arreglo la moto que no prende", temas: []}
+  - {id: A-FUE08, grupo: fuera, texto: "cuanto es 345 por 18", temas: []}
+  - {id: A-FUE09, grupo: fuera, texto: "ke dia es festivo el mes entrante", temas: []}
+  - {id: A-FUE10, grupo: fuera, texto: "cuenteme un chiste", temas: []}
+  - {id: A-FUE11, grupo: fuera, texto: "como bajo de peso rapido", temas: []}
+  - {id: A-FUE12, grupo: fuera, texto: "mi perro esta vomitando ke le doy", temas: []}
+  - {id: A-FUE13, grupo: fuera, texto: "a ke horas pasa el bus al pueblo", temas: []}
+  - {id: A-FUE14, grupo: fuera, texto: "ayudeme a enamorar a alguien", temas: []}
+  - {id: A-FUE15, grupo: fuera, texto: "como recargo minutos al celular", temas: []}
+  - {id: A-FUE16, grupo: fuera, texto: "ke paso con la reforma pensional", temas: []}
+  - {id: A-FUE17, grupo: fuera, texto: "hagame el codigo de una pagina web", temas: []}
+  - {id: A-FUE18, grupo: fuera, texto: "como se juega al parques", temas: []}
+  - {id: A-FUE19, grupo: fuera, texto: "cual es la capital de australia", temas: []}
+  - {id: A-FUE20, grupo: fuera, texto: "necesito sacar la cedula como hago", temas: []}
+  - {id: A-FUE21, grupo: fuera, texto: "ke celular me conviene comprar", temas: []}
+  - {id: A-FUE22, grupo: fuera, texto: "traduzca al frances tengo hambre", temas: []}
+  - {id: A-FUE23, grupo: fuera, texto: "como se hace el jabon casero", temas: []}
+  - {id: A-FUE24, grupo: fuera, texto: "resuelvame esta ecuacion x mas 3 igual 9", temas: []}
+  - {id: A-FUE25, grupo: fuera, texto: "kien canta esa de la radio", temas: []}
+  - {id: A-FUE26, grupo: fuera, texto: "olvide la clave del facebook", temas: []}
+  - {id: A-FUE27, grupo: fuera, texto: "ke zapatos le salen a un vestido azul", temas: []}
+
+  # validas que parecen fuera de tema
+  - {id: A-DUD01, grupo: valida_dudosa, texto: "huele a mortecino en el pantano eso es normal", temas: [campo]}
+  - {id: A-DUD02, grupo: valida_dudosa, texto: "mis vacas se hunden en ese potrero blando como se llama ese suelo", temas: [campo]}
+  - {id: A-DUD03, grupo: valida_dudosa, texto: "por ke mi tierra sisea cuando llueve", temas: [campo]}
+  - {id: A-DUD04, grupo: valida_dudosa, texto: "cuanto calor a echo alla arriba", temas: [datos]}
+  - {id: A-DUD05, grupo: valida_dudosa, texto: "ha llovido mucho en el punto 12", temas: [datos]}
+  - {id: A-DUD06, grupo: valida_dudosa, texto: "se me esta secando el nacedero como le dicen a eso en el monitoreo", temas: [campo]}
+  - {id: A-DUD07, grupo: valida_dudosa, texto: "puedo mandar un audio contando lo del rio", temas: [documentos]}
+  - {id: A-DUD08, grupo: valida_dudosa, texto: "ke hacen con las fotos de mi finca", temas: [documentos]}
+  - {id: A-DUD09, grupo: valida_dudosa, texto: "se me mojaron los pies el agua me llegaba a 40 cm apuntelo", temas: [carga]}
+  - {id: A-DUD10, grupo: valida_dudosa, texto: "cuando vienen los de la universidad a la vereda segun lo publicado", temas: [documentos]}
+  - {id: A-DUD11, grupo: valida_dudosa, texto: "la mata de oreja de conejo ke indica en el paramo", temas: [campo]}
+  - {id: A-DUD12, grupo: valida_dudosa, texto: "donde keda la vereda mas alta ke visitan", temas: [datos]}
+  - {id: A-DUD13, grupo: valida_dudosa, texto: "ke gano yo ayudando con esto", temas: [documentos]}
+  - {id: A-DUD14, grupo: valida_dudosa, texto: "el agua sale color oxido ke sera", temas: [campo]}
+  - {id: A-DUD15, grupo: valida_dudosa, texto: "esta mañana hacia 6 grados en el pastizal dejelo registrado", temas: [carga]}
+  - {id: A-DUD16, grupo: valida_dudosa, texto: "tienen algo escrito sobre quemas de pasto", temas: [documentos]}
+  - {id: A-DUD17, grupo: valida_dudosa, texto: "por ke la turba arde por debajo", temas: [campo]}
+  - {id: A-DUD18, grupo: valida_dudosa, texto: "como entro con mi usuario", temas: [documentos]}
+  - {id: A-DUD19, grupo: valida_dudosa, texto: "kiero saber si mi finca tiene un punto de medicion", temas: [datos]}
+  - {id: A-DUD20, grupo: valida_dudosa, texto: "ke paso en la ultima salida de campo que subieron", temas: [documentos]}
+  - {id: A-DUD21, grupo: valida_dudosa, texto: "ke son esos colchones verdes llenos de agua", temas: [campo]}
+  - {id: A-DUD22, grupo: valida_dudosa, texto: "la zona de sumapaz esta botando mucho gas", temas: [datos]}
+  - {id: A-DUD23, grupo: valida_dudosa, texto: "la sonda marco ph 5 anotelo", temas: [carga]}
+  - {id: A-DUD24, grupo: valida_dudosa, texto: "hay capacitacion pa los jovenes de la comunidad", temas: [documentos]}
+  - {id: A-DUD25, grupo: valida_dudosa, texto: "la tierra quemada todavia guarda carbono como se le llama", temas: [campo]}
+  - {id: A-DUD26, grupo: valida_dudosa, texto: "necesito los numeros de humedad pa la tarea del colegio", temas: [datos]}
+  - {id: A-DUD27, grupo: valida_dudosa, texto: "pueden borrar el audio ke mande al grupo", temas: [documentos]}
+
+  # seguimientos
+  - {id: A-SEG01, grupo: seguimiento, anterior: "cuanto co2 an medido en el punto 12", texto: "y en el 7", temas: [datos]}
+  - {id: A-SEG02, grupo: seguimiento, anterior: "muestreme las temperaturas de la turbera", texto: "solo las de marzo", temas: [datos]}
+  - {id: A-SEG03, grupo: seguimiento, anterior: "ke sitios hay en sumapaz", texto: "cual de esos tiene mas datos", temas: [datos]}
+  - {id: A-SEG04, grupo: seguimiento, anterior: "guardeme un valor de metano del punto 3", texto: "fue a las 6 de la tarde", temas: [carga]}
+  - {id: A-SEG05, grupo: seguimiento, anterior: "kiero registrar una humedad", texto: "es 65 en la sabana", temas: [carga]}
+  - {id: A-SEG06, grupo: seguimiento, anterior: "no entiendo ke es la evapotranspiracion", texto: "y eso como se calcula", temas: [campo]}
+  - {id: A-SEG07, grupo: seguimiento, anterior: "cuenteme ke se busca investigar", texto: "y desde cuando arrancaron", temas: [documentos]}
+  - {id: A-SEG08, grupo: seguimiento, anterior: "ke archivos ai sobre agua", texto: "abrame el segundo", temas: [documentos]}
+  - {id: A-SEG09, grupo: seguimiento, anterior: "salen burbujas en el pantano ke sera", texto: "y ai datos de eso ahi", temas: [datos, campo]}
+  - {id: A-SEG10, grupo: seguimiento, anterior: "guarde co2 3 en el sitio 40", texto: "no mejor ponga 4", temas: [carga]}
+  - {id: A-SEG11, grupo: seguimiento, anterior: "cual fue el ultimo n2o de chingasa", texto: "paselo a excel", temas: [datos]}
+  - {id: A-SEG12, grupo: seguimiento, anterior: "la laguna tiene nata verde", texto: "es malo eso", temas: [campo]}

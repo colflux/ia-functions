@@ -1,0 +1,178 @@
+# Preguntas de COMPROBACION: solo para medir al final. NUNCA se ajusta nada con ellas
+# (ni descripciones, ni umbrales, ni ejemplos del clasificador).
+# Formato: id, grupo, texto y temas (datos, documentos, campo, carga; vacia si es fuera de tema).
+# Los seguimientos llevan ademas «anterior», la pregunta previa de la misma persona.
+# Temas: datos = mediciones y sitios; documentos = el proyecto, la wiki, documentos, archivos
+# subidos y grupos; campo = expresiones y terminos de campo; carga = registrar o dictar una medicion.
+# El texto imita el habla de la comunidad (sin tildes, con errores): no lo corrijas.
+# Repositorio publico: sin nombres de personas, datos reales ni textos copiados.
+# tests/test_preguntas_intencion.py comprueba cantidades y que nada se repita.
+preguntas:
+
+  # datos
+  - {id: C-DAT01, grupo: datos, texto: "ai lecturas tomadas en el nevado", temas: [datos]}
+  - {id: C-DAT02, grupo: datos, texto: "digame cuantas estaciones lleva boyaca", temas: [datos]}
+  - {id: C-DAT03, grupo: datos, texto: "ke salio la semana pasada en el pantano grande", temas: [datos]}
+  - {id: C-DAT04, grupo: datos, texto: "donde se a visto el metano mas bajito", temas: [datos]}
+  - {id: C-DAT05, grupo: datos, texto: "kiero bajar los registros del punto 22", temas: [datos]}
+  - {id: C-DAT06, grupo: datos, texto: "el sitio 31 es de ke municipio", temas: [datos]}
+  - {id: C-DAT07, grupo: datos, texto: "como a cambiado el agua de nivel en estos meses", temas: [datos]}
+  - {id: C-DAT08, grupo: datos, texto: "saqueme el promedio de humedad de la finca demostrativa", temas: [datos]}
+  - {id: C-DAT09, grupo: datos, texto: "ke dia visitaron por ultima vez el punto 18", temas: [datos]}
+  - {id: C-DAT10, grupo: datos, texto: "ai puntos de control en cultivo de cebolla", temas: [datos]}
+  - {id: C-DAT11, grupo: datos, texto: "cuanta hojarasca pesaron en el robledal", temas: [datos]}
+  - {id: C-DAT12, grupo: datos, texto: "mandeme en excel los gases de la cuenca alta", temas: [datos]}
+  - {id: C-DAT13, grupo: datos, texto: "cuales sitios no tienen ni un dato todavia", temas: [datos]}
+  - {id: C-DAT14, grupo: datos, texto: "el n2o de la noche es distinto al del dia en los registros", temas: [datos]}
+  - {id: C-DAT15, grupo: datos, texto: "a ke altura keda el punto 22", temas: [datos]}
+  - {id: C-DAT16, grupo: datos, texto: "ke reportaron otros por mensaje en el mes de mayo", temas: [datos]}
+
+  # documentos
+  - {id: C-DOC01, grupo: documentos, texto: "kienes estan detras de esta plataforma", temas: [documentos]}
+  - {id: C-DOC02, grupo: documentos, texto: "tienen cartillas pa los niños", temas: [documentos]}
+  - {id: C-DOC03, grupo: documentos, texto: "encuentreme el acta del taller de marzo", temas: [documentos]}
+  - {id: C-DOC04, grupo: documentos, texto: "ke dicen las entrevistas sobre el rio", temas: [documentos]}
+  - {id: C-DOC05, grupo: documentos, texto: "llego bien la imagen ke envie", temas: [documentos]}
+  - {id: C-DOC06, grupo: documentos, texto: "cuales son las etapas de la investigacion", temas: [documentos]}
+  - {id: C-DOC07, grupo: documentos, texto: "lo ke comentaron ayer en mi grupo de vereda", temas: [documentos]}
+  - {id: C-DOC08, grupo: documentos, texto: "hay un manual de la aplicacion", temas: [documentos]}
+  - {id: C-DOC09, grupo: documentos, texto: "ke publicaron en la wiki de boyaca", temas: [documentos]}
+  - {id: C-DOC10, grupo: documentos, texto: "se puede adjuntar una hoja de calculo", temas: [documentos]}
+  - {id: C-DOC11, grupo: documentos, texto: "ke universidades colaboran en esto", temas: [documentos]}
+  - {id: C-DOC12, grupo: documentos, texto: "como creo una cuenta pa participar", temas: [documentos]}
+  - {id: C-DOC13, grupo: documentos, texto: "donde kedan los audios ke manda la gente", temas: [documentos]}
+  - {id: C-DOC14, grupo: documentos, texto: "expliqueme ke busca el componente social", temas: [documentos]}
+  - {id: C-DOC15, grupo: documentos, texto: "ai noticias del equipo en la pagina", temas: [documentos]}
+  - {id: C-DOC16, grupo: documentos, texto: "ke archivos he compartido yo", temas: [documentos]}
+
+  # campo
+  - {id: C-CAM01, grupo: campo, texto: "ke es un chuscal", temas: [campo]}
+  - {id: C-CAM02, grupo: campo, texto: "la gente dice ke el pantano esta respondon ke es eso", temas: [campo]}
+  - {id: C-CAM03, grupo: campo, texto: "ke significa emision en el monitoreo", temas: [campo]}
+  - {id: C-CAM04, grupo: campo, texto: "a ke le llaman sumidero de carbono", temas: [campo]}
+  - {id: C-CAM05, grupo: campo, texto: "ke es la rizosfera", temas: [campo]}
+  - {id: C-CAM06, grupo: campo, texto: "cuando el suelo suena hueco como se explica", temas: [campo]}
+  - {id: C-CAM07, grupo: campo, texto: "ke es un piezometro", temas: [campo]}
+  - {id: C-CAM08, grupo: campo, texto: "dicen ke la neblina riega el monte eso tiene nombre", temas: [campo]}
+  - {id: C-CAM09, grupo: campo, texto: "ke kiere decir anaerobico", temas: [campo]}
+  - {id: C-CAM10, grupo: campo, texto: "el musgo esta amarillo ke estara avisando", temas: [campo]}
+  - {id: C-CAM11, grupo: campo, texto: "ke es la respiracion del suelo", temas: [campo]}
+  - {id: C-CAM12, grupo: campo, texto: "ke es el gas de los pantanos", temas: [campo]}
+  - {id: C-CAM13, grupo: campo, texto: "a ke le dicen tierra fria negra y gorda", temas: [campo]}
+  - {id: C-CAM14, grupo: campo, texto: "ke son los gases de efecto invernadero", temas: [campo]}
+  - {id: C-CAM15, grupo: campo, texto: "ke es densidad aparente", temas: [campo]}
+  - {id: C-CAM16, grupo: campo, texto: "el frailejon amanece con pelusa mojada pa ke le sirve", temas: [campo]}
+
+  # carga
+  - {id: C-CAR01, grupo: carga, texto: "apunte este dato punto 22 metano 6", temas: [carga]}
+  - {id: C-CAR02, grupo: carga, texto: "tengo una lectura fresca de la finca ayudeme a meterla", temas: [carga]}
+  - {id: C-CAR03, grupo: carga, texto: "el termometro del agua dio 13 dejelo anotado", temas: [carga]}
+  - {id: C-CAR04, grupo: carga, texto: "kiero cargar lo ke medimos en la minga", temas: [carga]}
+  - {id: C-CAR05, grupo: carga, texto: "registro pa el sitio 31 humedad 55", temas: [carga]}
+  - {id: C-CAR06, grupo: carga, texto: "hoy en la mañana el co2 salio en 7 pongalo", temas: [carga]}
+  - {id: C-CAR07, grupo: carga, texto: "como reporto un valor ke acabo de leer", temas: [carga]}
+  - {id: C-CAR08, grupo: carga, texto: "anote profundidad de la turba un metro en el punto 18", temas: [carga]}
+  - {id: C-CAR09, grupo: carga, texto: "le voy a dictar tres lecturas seguidas", temas: [carga]}
+  - {id: C-CAR10, grupo: carga, texto: "guarde ke anoche el n2o dio cero coma 4", temas: [carga]}
+  - {id: C-CAR11, grupo: carga, texto: "ingrese la medicion del pluviometro 30 mm", temas: [carga]}
+  - {id: C-CAR12, grupo: carga, texto: "kiero dejar constancia del nivel del pozo hoy 45 cm", temas: [carga]}
+  - {id: C-CAR13, grupo: carga, texto: "sirvase apuntar ph 4 en el chuscal", temas: [carga]}
+  - {id: C-CAR14, grupo: carga, texto: "metame al sistema el dato de la camara 2", temas: [carga]}
+  - {id: C-CAR15, grupo: carga, texto: "actualice con una toma nueva del robledal co2 3", temas: [carga]}
+  - {id: C-CAR16, grupo: carga, texto: "deje grabado ke el suelo marco 8 grados al medio dia", temas: [carga]}
+
+  # mixtas
+  - {id: C-MIX01, grupo: mixta, texto: "a ke le llaman sumidero y cual punto lo es segun los datos", temas: [datos, campo]}
+  - {id: C-MIX02, grupo: mixta, texto: "el musgo se ve amarillo en el punto 22 como a estado el nivel del agua", temas: [datos, campo]}
+  - {id: C-MIX03, grupo: mixta, texto: "la vereda dice ke hace mas calor ke antes las temperaturas lo muestran", temas: [datos, campo]}
+  - {id: C-MIX04, grupo: mixta, texto: "respiracion del suelo ke es y cuanto dio en boyaca", temas: [datos, campo]}
+  - {id: C-MIX05, grupo: mixta, texto: "suena hueco el potrero del sitio 31 cuanto carbono guarda", temas: [datos, campo]}
+  - {id: C-MIX06, grupo: mixta, texto: "las entrevistas hablan de sequia en boyaca los registros de humedad coinciden", temas: [datos, documentos]}
+  - {id: C-MIX07, grupo: mixta, texto: "en ke zonas trabajan y cuantas estaciones tiene cada una", temas: [datos, documentos]}
+  - {id: C-MIX08, grupo: mixta, texto: "ke se comento en mi grupo y hay mediciones de ese dia", temas: [datos, documentos]}
+  - {id: C-MIX09, grupo: mixta, texto: "digame ke universidades participan y ke puntos miden", temas: [datos, documentos]}
+  - {id: C-MIX10, grupo: mixta, texto: "ke es un piezometro y tienen manual pa usarlo", temas: [campo, documentos]}
+  - {id: C-MIX11, grupo: mixta, texto: "en las entrevistas alguien habla de chuscales ke son", temas: [campo, documentos]}
+  - {id: C-MIX12, grupo: mixta, texto: "ke significa anaerobico y donde lo explica la wiki", temas: [campo, documentos]}
+  - {id: C-MIX13, grupo: mixta, texto: "apunte metano 9 en el sitio 18 y muestreme los anteriores", temas: [datos, carga]}
+  - {id: C-MIX14, grupo: mixta, texto: "antes de anotar digame cuanto dio la vez pasada el co2 en el robledal", temas: [datos, carga]}
+  - {id: C-MIX15, grupo: mixta, texto: "registre lluvia 12 mm y digame el total del mes", temas: [datos, carga]}
+  - {id: C-MIX16, grupo: mixta, texto: "la tierra esta respondona apuntelo y expliqueme ke es", temas: [campo, carga]}
+  - {id: C-MIX17, grupo: mixta, texto: "como mido la densidad aparente y luego se la dicto", temas: [campo, carga]}
+  - {id: C-MIX18, grupo: mixta, texto: "donde esta la guia y guardeme de paso ph 5 en la finca", temas: [documentos, carga]}
+  - {id: C-MIX19, grupo: mixta, texto: "kiero anotar una lectura y subir la foto del sitio", temas: [documentos, carga]}
+  - {id: C-MIX20, grupo: mixta, texto: "suelo encharcado ke es ai datos del nevado y ke dice la cartilla", temas: [datos, campo, documentos]}
+  - {id: C-MIX21, grupo: mixta, texto: "guarde humedad 90 en el pantano grande y digame si eso es normal alla", temas: [datos, carga]}
+  - {id: C-MIX22, grupo: mixta, texto: "ke archivos y mediciones ai del nevado", temas: [datos, documentos]}
+
+  # fuera de tema
+  - {id: C-FUE01, grupo: fuera, texto: "ke marcador quedo la seleccion", temas: []}
+  - {id: C-FUE02, grupo: fuera, texto: "deme la receta de un sancocho", temas: []}
+  - {id: C-FUE03, grupo: fuera, texto: "cuanto vale el pasaje a medellin", temas: []}
+  - {id: C-FUE04, grupo: fuera, texto: "escribame un poema de amor", temas: []}
+  - {id: C-FUE05, grupo: fuera, texto: "ke signo del zodiaco soy", temas: []}
+  - {id: C-FUE06, grupo: fuera, texto: "como descargo musica gratis", temas: []}
+  - {id: C-FUE07, grupo: fuera, texto: "cuanto es la mitad de 900", temas: []}
+  - {id: C-FUE08, grupo: fuera, texto: "me duele una muela ke hago", temas: []}
+  - {id: C-FUE09, grupo: fuera, texto: "a ke hora es la novela", temas: []}
+  - {id: C-FUE10, grupo: fuera, texto: "como hago un curriculum", temas: []}
+  - {id: C-FUE11, grupo: fuera, texto: "cual celular toma mejores selfies", temas: []}
+  - {id: C-FUE12, grupo: fuera, texto: "ke opina del alcalde", temas: []}
+  - {id: C-FUE13, grupo: fuera, texto: "como se prepara la masa de los buñuelos", temas: []}
+  - {id: C-FUE14, grupo: fuera, texto: "ayudeme con ingles para el colegio", temas: []}
+  - {id: C-FUE15, grupo: fuera, texto: "donde venden repuestos de guadaña", temas: []}
+  - {id: C-FUE16, grupo: fuera, texto: "como saco un credito en el banco", temas: []}
+  - {id: C-FUE17, grupo: fuera, texto: "ke significa soñar con culebras", temas: []}
+  - {id: C-FUE18, grupo: fuera, texto: "prograrme una alarma pa las 5", temas: []}
+  - {id: C-FUE19, grupo: fuera, texto: "como aprendo a tocar guitarra", temas: []}
+  - {id: C-FUE20, grupo: fuera, texto: "kien descubrio america", temas: []}
+  - {id: C-FUE21, grupo: fuera, texto: "deme ideas pa una fiesta de quince", temas: []}
+  - {id: C-FUE22, grupo: fuera, texto: "como cambio la llanta de la bici", temas: []}
+  - {id: C-FUE23, grupo: fuera, texto: "ke serie esta buena", temas: []}
+  - {id: C-FUE24, grupo: fuera, texto: "a como amanecio el cafe en la bolsa", temas: []}
+  - {id: C-FUE25, grupo: fuera, texto: "como hago pa que mi novia me perdone", temas: []}
+  - {id: C-FUE26, grupo: fuera, texto: "escribame un programa que sume numeros", temas: []}
+  - {id: C-FUE27, grupo: fuera, texto: "ke regalo le doy a mi papa", temas: []}
+
+  # validas que parecen fuera de tema
+  - {id: C-DUD01, grupo: valida_dudosa, texto: "la zanja que hicimos esta chupando el agua del humedal como se llama eso", temas: [campo]}
+  - {id: C-DUD02, grupo: valida_dudosa, texto: "se murio el musgo despues de la quema eso libera algo", temas: [campo]}
+  - {id: C-DUD03, grupo: valida_dudosa, texto: "el piso del monte esta tibio por dentro porke sera", temas: [campo]}
+  - {id: C-DUD04, grupo: valida_dudosa, texto: "esta haciendo mas frio en el punto 31", temas: [datos]}
+  - {id: C-DUD05, grupo: valida_dudosa, texto: "cuanto a subido el pantano", temas: [datos]}
+  - {id: C-DUD06, grupo: valida_dudosa, texto: "pise y salieron burbujas y medi 40 cm de agua anote la profundidad", temas: [carga]}
+  - {id: C-DUD07, grupo: valida_dudosa, texto: "me toman fotos y audios eso kien lo ve", temas: [documentos]}
+  - {id: C-DUD08, grupo: valida_dudosa, texto: "hay pago pa los monitores comunitarios segun los documentos", temas: [documentos]}
+  - {id: C-DUD09, grupo: valida_dudosa, texto: "las papas se me pudren en lo bajo por el agua como le dicen a ese terreno", temas: [campo]}
+  - {id: C-DUD10, grupo: valida_dudosa, texto: "mi vereda sale en el mapa de puntos", temas: [datos]}
+  - {id: C-DUD11, grupo: valida_dudosa, texto: "puedo invitar a mi vecino al grupo", temas: [documentos]}
+  - {id: C-DUD12, grupo: valida_dudosa, texto: "la leña podrida del bosque tambien cuenta como carbono", temas: [campo]}
+  - {id: C-DUD13, grupo: valida_dudosa, texto: "llovio durisimo el pluviometro marco 60 apuntelo", temas: [carga]}
+  - {id: C-DUD14, grupo: valida_dudosa, texto: "tienen material pa la clase de la escuela rural", temas: [documentos]}
+  - {id: C-DUD15, grupo: valida_dudosa, texto: "por ke huele a azufre cuando meto el palo", temas: [campo]}
+  - {id: C-DUD16, grupo: valida_dudosa, texto: "se me olvido como entrar a la plataforma", temas: [documentos]}
+  - {id: C-DUD17, grupo: valida_dudosa, texto: "ke dato raro hay en el nevado", temas: [datos]}
+  - {id: C-DUD18, grupo: valida_dudosa, texto: "la vaca compacta la tierra eso como lo llaman ustedes", temas: [campo]}
+  - {id: C-DUD19, grupo: valida_dudosa, texto: "ke paso con lo ke prometieron en la asamblea segun el acta", temas: [documentos]}
+  - {id: C-DUD20, grupo: valida_dudosa, texto: "el agua amanecio a 4 grados dejelo asentado", temas: [carga]}
+  - {id: C-DUD21, grupo: valida_dudosa, texto: "los sapos se fueron del charco eso indica algo del humedal", temas: [campo]}
+  - {id: C-DUD22, grupo: valida_dudosa, texto: "hablan de mineria en los documentos", temas: [documentos]}
+  - {id: C-DUD23, grupo: valida_dudosa, texto: "necesito las cifras de gas pa mostrarlas en la junta de accion comunal", temas: [datos]}
+  - {id: C-DUD24, grupo: valida_dudosa, texto: "ke es esa espuma blanca en la quebrada", temas: [campo]}
+  - {id: C-DUD25, grupo: valida_dudosa, texto: "ke dice el proyecto sobre los cultivos de cebolla", temas: [documentos]}
+  - {id: C-DUD26, grupo: valida_dudosa, texto: "en mi huerta el suelo marco 15 grados guardelo", temas: [carga]}
+  - {id: C-DUD27, grupo: valida_dudosa, texto: "cual es el pantano mas vigilado", temas: [datos]}
+
+  # seguimientos
+  - {id: C-SEG01, grupo: seguimiento, anterior: "kuantos puntos tiene boyaca", texto: "de esos cuales siguen activos", temas: [datos]}
+  - {id: C-SEG02, grupo: seguimiento, anterior: "deme el metano del sitio 31", texto: "ahora por meses", temas: [datos]}
+  - {id: C-SEG03, grupo: seguimiento, anterior: "ke lecturas tiene el nevado", texto: "cuando fue la primera", temas: [datos]}
+  - {id: C-SEG04, grupo: seguimiento, anterior: "apunte humedad 55 en el punto 22", texto: "se me olvido fue antier", temas: [carga]}
+  - {id: C-SEG05, grupo: seguimiento, anterior: "tengo un dato de co2 pa meter", texto: "en el robledal dio 6", temas: [carga]}
+  - {id: C-SEG06, grupo: seguimiento, anterior: "ke es la turbera alta andina", texto: "se puede recuperar si la secan", temas: [campo]}
+  - {id: C-SEG07, grupo: seguimiento, anterior: "ke entrevistas tienen guardadas", texto: "resumame la mas reciente", temas: [documentos]}
+  - {id: C-SEG08, grupo: seguimiento, anterior: "liste mis grupos de observacion", texto: "ke dijeron en el primero", temas: [documentos]}
+  - {id: C-SEG09, grupo: seguimiento, anterior: "ke significa sumidero", texto: "y el de la finca demostrativa lo es", temas: [datos, campo]}
+  - {id: C-SEG10, grupo: seguimiento, anterior: "cual fue el ultimo ph del chuscal", texto: "anote ke hoy dio 5", temas: [datos, carga]}
+  - {id: C-SEG11, grupo: seguimiento, anterior: "como va el agua en el pantano grande", texto: "mandemelo en tabla", temas: [datos]}
+  - {id: C-SEG12, grupo: seguimiento, anterior: "el musgo esta amarillo", texto: "se recupera solo", temas: [campo]}
