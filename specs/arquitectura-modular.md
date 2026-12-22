@@ -40,7 +40,10 @@ catálogo cerrado** que vive en el código; no trae condiciones, fórmulas ni c�
 | `app/domain/ports/clasificador_intencion.py` | `ClasificadorIntencion`: tema e intención de una pregunta, sin usuario ni sesión |
 | `app/adapters/clasificacion/jev.py` | `ClasificadorJev`: JEV de TypeSafe, una llamada por pregunta. Nunca lanza: responde «no disponible» |
 | `app/adapters/clasificacion/consumo.py` | `ClasificadorConConsumo`: la fila de consumo del clasificador |
-| `app/domain/services/piezas/intencion.py` | Las piezas `filtro_tema` y `clasificar_intencion` |
+| `app/domain/services/piezas/intencion.py` | Las piezas `filtro_tema`, `clasificar_intencion` y `detectar_temas` |
+| `app/domain/services/piezas/prompt_por_pregunta.py` | La opción `prompt_por_pregunta`: qué bloques llevan la primera vuelta |
+| `app/domain/services/piezas/seleccion_herramientas.py` | Qué herramientas declara cada vuelta (`primera_vuelta`, con `por_tema`) |
+| `app/domain/services/piezas/lugar_consultado.py` y `documentos_relevantes.py` | Los ajustes `lugar_consultado` y `documentos_relevantes` |
 | `app/domain/services/piezas/varios_agentes.py` | La ruta de varios agentes: reparto, unión y aviso de lo que faltó |
 
 Las seis entradas usan la arquitectura que elige `ARQUITECTURA`.
@@ -130,8 +133,8 @@ Las seis son obligatorias, para que ninguna parte del bot quede sin atender.
 
 Cada ruta de `texto` es `{ agente: x }`, `{ respuesta: y }` o la de varios agentes (ver «Varios
 agentes a la vez»). `por_defecto` es una ruta más y es obligatoria. La ruta la elige un paso de
-`pasos`: `filtro_tema` (lleva a `fuera`) y `clasificar_intencion` (lleva al tema o a `mixta`). Los
-dos usan el clasificador de la arquitectura, y el catálogo los declara con sus rutas posibles.
+`pasos`: `filtro_tema` (lleva a `fuera`) y `clasificar_intencion` (lleva al tema o a `mixta`), y `detectar_temas` (anota los temas y, en un caso, lleva a `carga`). Los
+tres usan el clasificador de la arquitectura, y el catálogo los declara con sus rutas posibles.
 
 ### Agentes
 
@@ -157,7 +160,7 @@ y ninguna herramienta.
 
 Los agentes de chat pueden llevar `no_repetir_consultas` y `cierre_obligado` (true o false). Son opcionales:
 sin ellas, el agente trabaja como antes. `descripciones: cortas` usa `herramientas/cortas.yaml`. Lo que
-hacen, y el orden en que actúan, está en «Mejoras de actual-mejorada».
+hacen, y el orden en que actúan, está en «Mejoras de actual-mejorada». `consultas_a_la_vez` (2 a 8) y `prompt_por_pregunta` (ver «Un solo agente») también son opcionales.
 
 `herramientas.disponibles` es `todas` o una lista; sin `herramientas`, el agente no tiene ninguna.
 `primera_vuelta` es opcional y acota lo que se declara en la primera llamada, que es donde está el
@@ -166,6 +169,7 @@ ahorro; desde la segunda van todas las disponibles:
 | Clave | Qué se declara |
 |---|---|
 | `mas_parecidas` (1–30) | Las más parecidas a la pregunta, por embeddings |
+| `por_tema` | Un paquete por tema (`datos`, `documentos`, `campo`, `carga`), con los temas que detectó la pregunta. Sin temas, van todas. Necesita `detectar_temas`, y no va junto con `mas_parecidas` |
 | `siempre` | Estas, en toda pregunta |
 | `con_sesion` | Estas, si la persona inició sesión. No es un permiso: cada herramienta sigue comprobando la sesión |
 | `si_pide_excel` | Estas, si pide el Excel o acepta la oferta |
@@ -224,11 +228,14 @@ Los huecos los fija el catálogo según dónde trabaja el agente, y se rellenan 
 | `dictado_con_sesion` | `texto.pasos` | — | Un dictado de medición sin sesión recibe el aviso, sin modelo. Va antes de clasificar |
 | `filtro_tema` | `texto.pasos` | `umbral` 0–0,5 | Rechaza con `fuera` si la probabilidad de «es del tema» queda bajo el umbral. No rechaza un seguimiento, salvo a quien es anónimo. Usa el clasificador |
 | `clasificar_intencion` | `texto.pasos` | `umbral` 0,05–0,95 | Elige el tema cuya probabilidad llega al umbral, o `mixta` si son varios; con carga, no elige mixta. Usa el clasificador |
+| `detectar_temas` | `texto.pasos` | `umbral` 0,05–0,95; `umbral_carga` 0,05–0,95, no menor que `umbral` | Anota los temas que llegan a `umbral`, para que el agente elija sus herramientas (`por_tema`) y su prompt. Lleva a `carga` solo si ese es el único tema que llega a `umbral_carga`. Usa el clasificador. Va en vez de `clasificar_intencion` |
 | `diccionario_previo` | `antes` de un agente de chat | `parecido_minimo` 0–1, `max_terminos` 1–10 | Entrega al modelo los términos del diccionario parecidos a la pregunta. Necesita `buscar_diccionario` entre las disponibles |
 | `documentos_previos` | `antes` de un agente de chat | `parecido_minimo` 0–1, `max_fragmentos` 1–10 | Entrega al modelo los fragmentos de documentos parecidos a la pregunta. Necesita `buscar_documentos` entre las disponibles |
 | `seguimiento_de_registro` | `antes` de un agente de chat | — | Si la persona sigue un registro («fue de día»), le recuerda al modelo lo ya dicho de esa medición. Necesita `registrar_medicion` |
 | `unidad_completa` | `ajustes` de un agente | — | Mira lo que escribió la persona: si no dijo la unidad por área y por tiempo, no se registra. Necesita `registrar_medicion` |
 | `avisos_de_lugar` | `ajustes` de un agente | `proyectos` (lista de nombres que son proyectos, no sitios) | Corrige por código lo que las herramientas dicen de los lugares, antes de que lo lea el modelo |
+| `lugar_consultado` | `ajustes` de un agente | `max_opciones` 2–10 | Dice qué lugar se consultó y, si el nombre es de varios y no hubo datos, que pregunte cuál. Necesita `listar_sitios`. Va antes de `resultados_compactos` |
+| `documentos_relevantes` | `ajustes` de un agente | `max_fragmentos` 1–10; `margen` 0–1 | Deja los fragmentos a menos de `margen` del más parecido, hasta `max_fragmentos`; el mejor siempre queda. Necesita `buscar_documentos`. Va antes de `resultados_compactos` |
 | `resultados_compactos` | `ajustes` de un agente | `max_sitios` 1–50, `max_filas` 1–30 | Topes de lo que ve el modelo de cada resultado de herramienta. Va después de `avisos_de_lugar` |
 | `texto_plano` | `texto.salida` | — | Quita el énfasis de Markdown |
 | `sin_tablas_ni_citas` | `texto.salida` | — | Quita citas y convierte tablas en líneas |
@@ -275,7 +282,7 @@ tampoco se le anuncia al modelo una frase que nadie agregaría.
 
 **Herramientas.** Un agente solo ejecuta las que tiene disponibles, las pida el modelo o una
 consulta encadenada. Si el modelo pide otra, recibe «Herramienta no disponible» y no cuenta como
-usada. `mas_parecidas` se la pasa el motor al `ToolRouter` en cada pregunta.
+usada. `mas_parecidas` se la pasa el motor al `ToolRouter` en cada pregunta; `por_tema` arma las herramientas con los paquetes de los temas detectados (sin temas, todas).
 
 **Modelos.** El orquestador recibe `llm` y, en `modelos`, un proveedor ya armado por agente. Cada
 agente usa el suyo en todas sus vueltas; el que no está en el mapa usa `llm`. El dominio no sabe de
@@ -353,7 +360,7 @@ Qué se pregunta y cómo se lee la respuesta es de cada parte, que recibe el mod
 
 `actual-mejorada.yaml` es el bot de hoy con menos texto para el modelo, respuestas más sencillas y
 errores corregidos por código. Un solo agente, sin clasificador: no envía nada a TypeSafe. `actual` no
-cambia. Las cuatro arquitecturas por intención llevan estas mismas mejoras en el chat.
+cambia. Las tres arquitecturas por intención y `un-agente` llevan estas mismas mejoras en el chat.
 
 | Mejora | Dónde se declara | Parámetros | Qué hace |
 |---|---|---|---|
@@ -421,25 +428,181 @@ descripciones cortas (`herramientas/cortas.yaml`), que las acortan.
 sus herramientas, 9.926 antes de las descripciones cortas.
 Las herramientas se cuentan como el JSON que se le declara al modelo con todas las disponibles.
 
+## Un solo agente (`un-agente`)
+
+Un agente de chat, `general`, contesta todas las preguntas del chat. JEV no le reparte la pregunta a nadie:
+sus temas solo eligen qué herramientas y qué bloques del prompt recibe ese agente en la **primera vuelta**.
+Desde la segunda vuelta, o si JEV falla, van todas las herramientas y el prompt completo. Solo una medición
+dictada va a otro agente, `carga`. Las mejoras del chat son las de `actual-mejorada`; archivos, imágenes,
+grupos y documentos son los de `actual.yaml`. Es la arquitectura que se mide (ver «Medición de los umbrales
+de un-agente»).
+
+Cada pregunta del chat pasa por estos pasos de `texto.pasos`, en orden:
+
+1. `respuestas_fijas_cortas` y `dictado_con_sesion`: contestan sin modelo.
+2. `filtro_tema: { umbral: 0.05 }`: lo que casi seguro no es del tema va a `fuera` y recibe la respuesta fija
+   `fuera_de_tema`, que termina con «¿Te ayudo con algo de eso?». Un seguimiento no se rechaza.
+3. `detectar_temas: { umbral: 0.20, umbral_carga: 0.35 }`: anota los temas que llegan a 0,20. Lleva a `carga`
+   solo si ese es el único tema que llega a 0,35 y ningún otro tema llega a 0,35.
+
+Las rutas son `fuera`, `carga` y `por_defecto`, que va al agente `general` y también atiende lo que JEV no
+clasificó. Una dictación evidente de medición va a `carga` sin consultar a JEV.
+
+### Herramientas en la primera vuelta
+
+`herramientas.primera_vuelta`, con `por_tema`:
+
+| Cuándo | Qué se declara |
+|---|---|
+| Siempre (`siempre`) | `listar_sitios`, `buscar_documentos`, `buscar_diccionario` |
+| Con sesión iniciada (`con_sesion`) | `consultar_observaciones_grupo`. Cada herramienta sigue comprobando la sesión |
+| Tema `datos` | `listar_sitios`, `consultar_mediciones`, `consultar_ultima_medicion`, `consultar_promedio`, `consultar_datos_campo`, `consultar_mediciones_chat` |
+| Tema `documentos` | `buscar_documentos`, `consultar_archivos_subidos`, `consultar_observaciones_grupo` |
+| Tema `campo` | `buscar_diccionario` |
+| Tema `carga` | `registrar_medicion`, `consultar_mediciones_chat`, `listar_sitios` |
+
+Sin temas van todas las disponibles: cuando JEV falla, cuando no se le pregunta, o cuando ningún tema llega a
+0,20. También van todas si ninguno de los paquetes de los temas está registrado (su servidor MCP está caído).
+La petición del Excel no lleva temas: el código la reconoce sin llamar a JEV, así que van todas las
+herramientas y el prompt completo.
+
+### Prompt por pregunta
+
+`prompt_por_pregunta` es una opción del agente `general`. La base va siempre (`general_base`,
+`lenguaje_sencillo` y `conocimiento_general`). Después, cada bloque entra solo si se cumple su condición:
+
+| Bloque | Fragmento | Entra en la primera vuelta si |
+|---|---|---|
+| `archivos_y_grupos` | `general_archivos_y_grupos` | se ofrece `consultar_archivos_subidos` o `consultar_observaciones_grupo` |
+| `registro` | `general_registro` | se ofrece `registrar_medicion` o `consultar_mediciones_chat` |
+| `excel` | `general_excel` | la persona pide el Excel o acepta la oferta (`al_pedir_excel: true`) |
+
+Las frases salen de `general.txt` sin reescribirlas: cada oración de ese archivo aparece en la base o en un
+bloque. El prompt va completo, con todos los bloques, desde la segunda vuelta, cuando no hay temas (JEV falla
+o no se le pregunta, o ningún tema llega a 0,20) y con `activo: false`. Ese último valor apaga la opción: el
+prompt vuelve a ir completo en todas las vueltas y las herramientas siguen por tema. Los bloques se validan
+igual, así que volver a encenderla es cambiar esa línea.
+
+### Ajustes del agente `general`
+
+En este orden, antes de que el modelo lea cada resultado:
+
+- `unidad_completa`: si la persona no dijo la unidad por área y por tiempo, la medición no se toma.
+- `avisos_de_lugar: { proyectos: [SWAMP, IDEAM] }`: cuenta por código lo que las herramientas dicen de los lugares.
+- `lugar_consultado: { max_opciones: 5 }`: dice qué lugar se consultó y, si el nombre es de varios y no hubo
+  datos, que pregunte cuál. Necesita `listar_sitios`.
+- `documentos_relevantes: { max_fragmentos: 4, margen: 0.04 }`: deja los fragmentos a menos de `margen` del más
+  parecido, hasta `max_fragmentos`. Lo planeado va al final, salvo que la pregunta sea por planes, requisitos
+  u hoja de ruta. Necesita `buscar_documentos`. **Valores sin medir**: revisarlos si cambia el modelo de embeddings.
+- `resultados_compactos: { max_sitios: 10, max_filas: 10 }`.
+
+### Consultas a la vez
+
+`consultas_a_la_vez: 4` (de 2 a 8) hace que las consultas que el modelo pide en una misma vuelta corran a la
+vez, en hilos que solo ejecutan la herramienta: el turno y los ajustes se tocan en orden, en el hilo de la
+pregunta. Sin la línea, una por una. El servicio tiene 24 hilos de apoyo para todas las preguntas
+(`MAX_CONSULTAS_DE_APOYO`); si no queda ninguno libre, la pregunta hace sus consultas una por una.
+
+### Agente `carga`
+
+Atiende la ruta `carga`: `modelo: env_texto`, prompt `base`, `carga` y `lenguaje_sencillo`; herramientas
+`registrar_medicion`, `listar_sitios` y `consultar_mediciones_chat` con descripciones cortas;
+`seguimiento_de_registro` antes; `unidad_completa` y `resultados_compactos` (10 y 10) como ajustes;
+`no_repetir_consultas`, `cierre_obligado` y 5 vueltas. Registrar sigue exigiendo sesión y «confirmo», que
+fija el código.
+
+### Límites de las opciones nuevas
+
+| Opción | Valores | Qué pasa fuera de ellos |
+|---|---|---|
+| `detectar_temas.umbral` | 0,05–0,95 | Se rechaza |
+| `detectar_temas.umbral_carga` | 0,05–0,95 y no menor que `umbral` | Se rechaza |
+| `consultas_a_la_vez` | 2–8 | Se rechaza |
+| `lugar_consultado.max_opciones` | 2–10 | Se rechaza |
+| `documentos_relevantes.max_fragmentos` | 1–10 | Se rechaza |
+| `documentos_relevantes.margen` | 0–1 | Se rechaza |
+| `primera_vuelta.mas_parecidas` | 1–30 | Se rechaza |
+| `prompt_por_pregunta.activo` | true o false | Se rechaza. Con false, el prompt va completo |
+| `bloques.*.al_pedir_excel` | solo true | Se rechaza. Con false el bloque nunca iría en la primera vuelta |
+
+### Ejemplo que carga
+
+`app/arquitecturas/un-agente.yaml` es el archivo completo y carga con `cargar_arquitectura("un-agente")`. Su
+agente `general` tiene las opciones de arriba; con `activo: false` también carga, y con `consultas_a_la_vez: 9`
+o `umbral_carga: 0.10` (menor que su `umbral`) se rechaza con el lugar y el valor. El fragmento siguiente es
+una parte de ese archivo, para leer las opciones; no carga solo.
+
+```yaml
+agentes:
+  general:
+    modelo: env_texto
+    prompt: [general_base, lenguaje_sencillo, conocimiento_general]
+    prompt_por_pregunta:
+      activo: true
+      bloques:
+        registro: { fragmento: general_registro, con_herramientas: [registrar_medicion, consultar_mediciones_chat] }
+        excel: { fragmento: general_excel, al_pedir_excel: true }
+    herramientas:
+      disponibles: todas
+      primera_vuelta:
+        siempre: [listar_sitios, buscar_documentos, buscar_diccionario]
+        por_tema:
+          campo: [buscar_diccionario]
+          # datos, documentos y carga, con sus herramientas
+    consultas_a_la_vez: 4
+    max_vueltas: 5
+```
+
+### Medición de los umbrales de un-agente
+
+**Qué se midió.** Las preguntas propias de `evaluacion/intencion/` (`ajuste.yaml` y `comprobacion.yaml`): 304 en
+total, de ellas 250 con algún tema y 54 de fuera de tema. El clasificador es JEV `jev-1.13.0`, con los textos de
+`app/arquitecturas/prompts/clasificador/`. Las probabilidades de JEV están guardadas en el archivo
+`evaluacion/resultados/intencion-documentos/respuestas.jsonl` (no está en este checkout). Las cifras salen de
+`medir_seleccion`, que no gasta, sobre esas 250 preguntas:
+
+- **0,20** para `detectar_temas.umbral`: 247 de 250 reciben en la primera vuelta todas las herramientas de sus
+  temas, con 7,5 en promedio. Con 0,35 cubrirían 239 (6,2); con 0,15, 249 (8,5). Motor completo: 240 de 250
+  (seis textos fijos sin modelo y dos registros a `carga`).
+- **0,35** para `umbral_carga`: es el valor de `clasificar_intencion`, medido el 21 de diciembre de 2026 con las
+  304 preguntas. No hay una medición aparte para `carga`: el motor completo la comprueba (los dos registros van
+  a `carga`).
+
+Pendiente: la cuenta de 250 incluye las preguntas de `comprobacion.yaml`, que su encabezado reserva para medir
+al final y no para ajustar. Confirmar con quien eligió 0,20 que no se movió mirándolas.
+
+**Cuándo volver a medir.**
+
+- Cambia el modelo de JEV, los textos de `prompts/clasificador/` o las descripciones de los temas: las
+  probabilidades hay que pedirlas otra vez con `python -m evaluacion.medir_intencion --llamar`. **Gasta**, con aval
+  escrito. Después, `medir_seleccion` con el archivo nuevo.
+- Cambian los paquetes `por_tema`, la lista `siempre` o un umbral: `python -m evaluacion.medir_seleccion
+  --respuestas evaluacion/resultados/intencion-documentos/respuestas.jsonl`. No gasta.
+
+**La medición de la arquitectura** aún no se ha corrido. La guía es `evaluacion/GUIA_CORRIDA.txt`, «Medir
+un-agente»: gasta unos 0,3 USD y necesita un aval escrito antes de correrla.
+
 ## Agentes por intención
 
-Cuatro arquitecturas por intención, con las mejoras de `actual-mejorada` y el filtro de tema, para
+Tres arquitecturas por intención, con las mejoras de `actual-mejorada` y el filtro de tema, para
 medir cuánto aporta cada pieza. Archivos, imágenes, grupos y el agente general son los de `actual.yaml`,
 con las mejoras de `actual-mejorada` en el chat.
 
 | Arquitectura | Qué agrega | Preguntas mixtas |
 |---|---|---|
-| `filtro-tema` | Las mejoras del chat, y el filtro: lo que no es del tema recibe una frase fija, sin modelo | El general |
-| `agentes` | A `filtro-tema`, un agente por intención | Un agente, `mixto` |
+| `agentes` | Las mejoras del chat, el filtro (lo que no es del tema recibe una frase fija, sin modelo) y un agente por intención | Un agente, `mixto` |
 | `agentes-busqueda` | A `agentes`, `documentos_previos` en el agente de documentos | Un agente, `mixto` |
 | `agentes-union` | **Todos los cambios juntos:** A `agentes-busqueda`, varios agentes a la vez en las mixtas y un agente que las une | Los agentes de sus temas a la vez, y `union` escribe la respuesta |
 
-`agentes-union` es la que se mide contra la línea base (ver `evaluacion/GUIA_CORRIDA.txt`).
+**`agentes-union` está en pausa.** Sigue en el código y no se borra, pero ya no es la que se mide: esa medición
+pasa a `un-agente` (ver arriba). Su corrida anterior dio 43,1 % de respuestas correctas, frente a 63,1 % de la
+línea base y 60,8 % del chat de hoy en el motor nuevo. La línea base A0 no se vuelve a correr (ver
+`evaluacion/GUIA_CORRIDA.txt`).
 
 Van al general las dudas, las mixtas con carga, las preguntas si JEV no responde y todo lo que pide el
 Excel o acepta su oferta (lo decide el código, antes de clasificar).
 
-**Umbrales.** `filtro_tema` 0.05 y `clasificar_intencion` 0.35, medidos el 21 de diciembre de 2026 con
+**Umbrales** de estas tres (los de `un-agente` están en «Un solo agente»). `filtro_tema` 0.05 y `clasificar_intencion` 0.35, medidos el 21 de diciembre de 2026 con
 `jev-1.13.0` y las 304 preguntas propias. Son los vigentes (D-15 y D-16). `medir_intencion` solo
 propone umbrales, y en su versión anterior proponía 0.95 para la intención, porque contaba como error
 agregar un tema de más; con ese valor la mayoría de las preguntas iban al general. Desde el cambio que
@@ -521,7 +684,7 @@ nada, la intención no elige tema y la pregunta va al `por_defecto`, que es el g
 ### Qué recibe TypeSafe
 
 Además de lo que ya recibe el modelo de cada agente, es el único envío del chat a otro servicio, y solo
-en las arquitecturas que declaran un clasificador (las cuatro por intención; `actual` y `actual-mejorada` no lo hacen). Por
+en las arquitecturas que declaran un clasificador (`un-agente` y las tres por intención; `actual` y `actual-mejorada` no lo hacen). Por
 cada pregunta de la entrada `texto` (chat web y Telegram) va:
 
 - la pregunta, tal como la escribió la persona, hasta 2.000 caracteres;
@@ -551,7 +714,7 @@ está publicado, salvo en cuentas con retención cero.
   adaptador de `ClasificadorIntencion` en `app/adapters/clasificacion/`, declara su forma de modelo en
   `CLASIFICADORES` (`catalogo.py`) y ármalo en `get_clasificador` (`container.py`). Los umbrales se miden
   de nuevo con `python -m evaluacion.medir_intencion`: los de hoy valen solo para `jev-1.13.0` y los
-  textos de `prompts/clasificador/`. Cambiar cualquiera de los dos obliga a medir otra vez.
+  textos de `prompts/clasificador/`. Cambiar cualquiera de los dos obliga a medir otra vez. Los paquetes `por_tema` de `un-agente` se comprueban con `python -m evaluacion.medir_seleccion`, que no gasta (ver «Medición de los umbrales de un-agente»).
 
 ### De dónde sale cada regla
 
@@ -667,6 +830,13 @@ La arquitectura «arquitecturas/demo.yaml» no es válida (3 errores):
    disponibles.
 9. **Modelos.** Las de la sección «Modelos», y ningún perfil usa un nombre reservado.
 10. **Llaves.** Ningún valor parece una llave de proveedor.
+
+Las opciones de «Un solo agente» tienen reglas propias, con el mismo formato de error: `por_tema` lleva los
+cuatro temas y necesita `detectar_temas`; `mas_parecidas` y `por_tema` no van juntas; un bloque de
+`prompt_por_pregunta` lleva `con_herramientas` o `al_pedir_excel` (este solo con `true`), y sus herramientas
+deben estar entre las disponibles; `prompt_por_pregunta` necesita `detectar_temas` o `clasificar_intencion`;
+`umbral_carga` no puede ser menor que `umbral`; el umbral de `filtro_tema` no puede pasar de 1 menos el del
+tema que elige; y un ajuste que usa una herramienta exige que el agente la tenga.
 
 ## Precisiones sobre el formato acordado
 
@@ -840,4 +1010,4 @@ Las arquitecturas por intención tienen sus pruebas propias, con dobles del clas
 modelos: `test_clasificador_jev.py` (el adaptador de JEV, con su plazo, su pausa y sus fallas),
 `test_piezas_intencion.py` (`filtro_tema` y `clasificar_intencion`), `test_varios_agentes.py` (reparto,
 unión y aviso), `test_documentos_previos.py`, `test_agentes_por_intencion.py` (las cuatro por `/chat`) y
-`test_medir_intencion.py` (la medición de los umbrales, sin llamar a JEV).
+`test_medir_intencion.py` (la medición de los umbrales, sin llamar a JEV). Las de «Un solo agente»: `test_un_agente.py`, `test_prompt_por_pregunta.py`, `test_seleccion_por_tema.py`, `test_consultas_a_la_vez.py`, `test_lugar_consultado.py` y `test_documentos_relevantes.py`; y `test_medir_seleccion.py` para la cuenta sin gasto.
