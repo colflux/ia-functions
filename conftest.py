@@ -160,6 +160,19 @@ if "sentence_transformers" not in sys.modules:
     sys.modules["sentence_transformers"] = _falso
 
 
+@pytest.fixture(autouse=True)
+def _vaciar_cache_backend():
+    """La memoria de consultas al backend (mcp_server/backend_client.py) es de proceso: si una prueba
+    deja una respuesta guardada, la siguiente la lee en vez de su doble. Se vacía antes de cada prueba."""
+    try:
+        from mcp_server import backend_client
+    except ImportError:  # sin httpx no hay memoria que vaciar
+        yield
+        return
+    backend_client.limpiar_cache()
+    yield
+
+
 @pytest.fixture
 def rutas_falsas(monkeypatch):
     """Importa las rutas (necesita las dependencias de requirements.txt) con dobles del container."""

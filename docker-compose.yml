@@ -30,6 +30,8 @@ services:
     environment:
       MCP_PORT: 8000
       BACKEND_API_BASE_URL: ${BACKEND_API_BASE_URL:-http://host.docker.internal:8000}
+      # Segundos que se guarda la lista de sitios y los resúmenes; 0 = nada. Mismo valor que mcp_server/config.py.
+      MCP_CACHE_SEGUNDOS: ${MCP_CACHE_SEGUNDOS:-300}
     extra_hosts:
       # host.docker.internal no resuelve nativo en Linux (sí en Docker
       # Desktop de Mac/Windows); este mapeo lo hace funcionar también en
