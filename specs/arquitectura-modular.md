@@ -353,11 +353,15 @@ Van al general las dudas, las mixtas con carga, las preguntas si JEV no responde
 Excel o acepta su oferta (lo decide el código, antes de clasificar).
 
 **Umbrales.** `filtro_tema` 0.05 y `clasificar_intencion` 0.35, medidos el 21 de diciembre de 2026 con
-`jev-1.13.0` y las 304 preguntas propias. El informe de `medir_intencion` propone 0.95 para la
-intención, pero cuenta como error agregar un tema de más, y con ese valor la mayoría de las preguntas
-van al general. Con 0.35, una parte de las preguntas válidas llega con un tema de más, casi
-siempre datos y documentos: por eso `mixto` y `union` contestan también preguntas de un solo tema, sin
-mencionar los otros. El mínimo de `documentos_previos` (0.8) no se ha medido.
+`jev-1.13.0` y las 304 preguntas propias. Son los vigentes (D-15 y D-16). `medir_intencion` solo
+propone umbrales, y en su versión anterior proponía 0.95 para la intención, porque contaba como error
+agregar un tema de más; con ese valor la mayoría de las preguntas iban al general. Desde el cambio que
+separa las dos cifras, la meta se aplica solo a «Falta un tema o es otro» (5 %), y «Tema de más» se
+informa sin meta. Los umbrales se conservaron tras corregir la descripción de «documentos» del
+clasificador. Con 0.35, una parte de las preguntas válidas llega con un tema de más, casi siempre datos
+y documentos: por eso `mixto` y `union` contestan también preguntas de un solo tema, sin mencionar los
+otros. Cambiar un umbral es una decisión del equipo y se anota en `adl.md`. El mínimo de
+`documentos_previos` (0.8) no se ha medido.
 
 | Agente | Herramientas | Prompt (caracteres) | Herramientas (caracteres) |
 |---|---|---|---|

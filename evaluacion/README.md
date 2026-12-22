@@ -102,8 +102,9 @@ Lo que cada corrida guarda por pregunta, en `preguntas.csv`, para comparar arqui
 - `consumo_por_componente`: el consumo del turno separado por parte (tokens, llamadas y espera), en el
   orden en que empezaron. Las esperas de agentes que trabajan a la vez se traslapan.
 
-El resumen suma `enrutamiento_ok` (preguntas con la ruta esperada) y `precision_enrutamiento` (esas entre
-las que tienen chequeo de ruta).
+`enrutamiento_ok` y `precision_enrutamiento` son el chequeo automático de siempre (herramientas, negativa,
+valores y fuentes), no la ruta. El acierto de la ruta está en el informe, sección «Intención y agentes»
+(«Preguntas que fueron a donde debían»).
 
 ## Flujo y módulos
 

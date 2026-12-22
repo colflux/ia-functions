@@ -429,9 +429,10 @@ b. Medir JEV con sus preguntas propias (solo para las arquitecturas que clasific
      .venv/bin/python -m evaluacion.medir_intencion
    GASTA (con aval):
      .venv/bin/python -m evaluacion.medir_intencion --llamar --precios '{"jev-1.13.0": [<entrada>, <salida>]}'
-   El informe queda en evaluacion/resultados/intencion/informe.txt. Los umbrales de
-   filtro_tema y clasificar_intencion del YAML deben ser los que salen de «ajuste». Si cambian
-   el modelo o los textos de app/arquitecturas/prompts/clasificador/, vuelve a medir.
+   El informe queda en evaluacion/resultados/intencion/informe.txt. Los umbrales vigentes son
+   0,05 (filtro_tema) y 0,35 (clasificar_intencion). El informe solo los propone: cambiarlos es una
+   decisión del equipo, que se anota en adl.md. Si cambian el modelo o los textos de
+   app/arquitecturas/prompts/clasificador/, vuelve a medir.
 
 c. Correr 3 repeticiones de la arquitectura (paso 10, con --arquitectura). GASTA (con aval en
    cada una). El MISMO comando tres veces, cambiando solo el id (r1, r2, r3):
