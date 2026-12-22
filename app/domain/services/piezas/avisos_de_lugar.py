@@ -70,11 +70,11 @@ def _sin_el_grupo_sin_dato(herramienta: str, resultado: dict[str, Any]) -> dict[
 
 
 def _registros_con_ese_nombre(resultado: dict[str, Any], buscado: str) -> dict[str, Any]:
-    nombre = _pegado(buscado)
+    nombre = pegado(buscado)
     if len(nombre) < 3 or nombre.isdigit():
         return resultado
     sitios = resultado.get("sitios") or []
-    iguales = [s for s in sitios if nombre in _pegado(_nombre_propio(s.get("nombre")))]
+    iguales = [s for s in sitios if nombre in pegado(_nombre_propio(s.get("nombre")))]
     if len(iguales) < 2:
         return resultado
     lugares = Counter((s.get("municipio"), s.get("departamento")) for s in iguales if not _vacio(s.get("municipio")))
@@ -136,6 +136,6 @@ def _palabras(texto: Any) -> tuple[str, ...]:
     return tuple(re.findall(r"[a-z0-9]+", "".join(c for c in base if not unicodedata.combining(c))))
 
 
-def _pegado(texto: Any) -> str:
+def pegado(texto: Any) -> str:
     """Como compara nombres el servidor de sitios: «san antonio» encuentra «SanAntonio»."""
     return "".join(_palabras(texto))
