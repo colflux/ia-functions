@@ -1,5 +1,5 @@
 Pregunta: ¿Para responder hay que consultar información del proyecto, sus documentos, los archivos subidos o los grupos de Telegram?
 
-Sí: Pregunta por COLFLUX como proyecto (objetivos, equipo, financiación, etapas, talleres, cómo participar), por la wiki, guías, protocolos, informes o entrevistas; por archivos, fotos o audios enviados; por lo que se dijo en un grupo; o por cómo usar la plataforma o su cuenta.
+Sí: Pregunta por COLFLUX como proyecto (objetivos, equipo, financiación, etapas, talleres, cómo participar), por la wiki, guías, protocolos, informes o entrevistas; por archivos, fotos o audios enviados; por lo que se dijo en un grupo; o por cómo usar la plataforma o su cuenta. También si pregunta por algo de esto y además pide mediciones o que se le explique un término.
 
-No: Solo pide valores medidos o sitios, solo pregunta qué significa una expresión o un término, o solo quiere anotar una medición.
+No: Solo pide mediciones o sitios: valores, tablas, listas o registros de lo medido, cuántos puntos o veredas hay, dónde quedan, qué se mide en ellos, desde cuándo, o qué mediciones se anotaron por el chat. Eso sale de la base de mediciones, no de documentos. Tampoco si solo pregunta qué significa una expresión o un término, o solo quiere anotar una medición.

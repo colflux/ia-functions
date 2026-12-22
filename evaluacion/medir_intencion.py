@@ -14,6 +14,11 @@ Los umbrales salen SOLO de «ajuste»; «comprobacion» (y el banco) se informan
 se mide es la de los pasos «filtro_tema» y «clasificar_intencion» (``decidir``). Las reglas en código
 que no llaman a JEV (dictado evidente, pedido de Excel) no entran en esta medición.
 
+Las rutas equivocadas se cuentan en dos cifras (ni los rechazos ni el general entran en ninguna):
+«falta un tema o es otro», si la ruta deja por fuera alguno de los esperados, con meta; y «tema de
+más», si van todos los esperados y alguno sin falta, que solo se informa: la atiende el agente mixto,
+que tiene las herramientas, pero gasta más.
+
 Precio: ``--precios '{"jev-1.13.0": [E, S]}'`` (USD por millón de tokens) o PRECIOS_LLM.
 """
 
@@ -51,10 +56,11 @@ MODELO_POR_DEFECTO = "jev-1.13.0"
 AJUSTE, COMPROBACION, BANCO = "ajuste", "comprobacion", "banco"
 
 META_RECHAZOS_FALSOS = 0.02
-META_AGENTE_EQUIVOCADO = 0.05
+META_FALTA_TEMA = 0.05
 # Rechazar exige más margen que elegir agente: filtro <= 0,5 y filtro <= 1 - intención.
 UMBRALES_FILTRO = tuple(i / 100 for i in range(0, 51))
 UMBRALES_INTENCION = tuple(i / 100 for i in range(5, 96))
+TITULOS_LISTAS = {"falta_tema": "Falta un tema o es otro", "tema_de_mas": "Tema de más"}
 MAX_FALLAS_SEGUIDAS = 5
 ACCESO = ("HTTP 401", "HTTP 402", "HTTP 403")
 
@@ -205,10 +211,15 @@ def evaluar(casos: list[Caso], respuestas: list[dict[str, Any]], filtro: float,
     validas = [f for f in filas if not f[0].fuera]
     mixtas = [f for f in filas if f[0].mixta]
     fuera = [f for f in filas if f[0].fuera]
+    # Las que fueron a uno o varios agentes por tema. La mixta del banco no dice sus temas: falta si
+    # no es «correcta», y nunca se sabe si lleva uno de más.
+    a_temas = [f for f in validas if f[2] not in ("fuera", "general")]
     return {
         "validas": validas, "mixtas": mixtas, "fuera": fuera,
         "rechazos_falsos": [f for f in validas if f[2] == "fuera"],
-        "agente_equivocado": [f for f in validas if f[2] not in ("fuera", "general") and not _correcta(f[0], f[2], f[3])],
+        "falta_tema": [f for f in a_temas
+                       if (not _correcta(f[0], f[2], f[3]) if f[0].temas is None else not f[0].temas <= f[3])],
+        "tema_de_mas": [f for f in a_temas if f[0].temas is not None and f[0].temas < f[3]],
         "al_general": [f for f in validas if f[2] == "general"],
         "mixtas_no_detectadas": [f for f in mixtas
                                  if (len(f[3]) < 2 if f[0].temas is None else f[3] != f[0].temas)],
@@ -223,14 +234,15 @@ def _tasa(parte: list, total: list) -> float:
 def proponer_umbrales(casos: list[Caso], respuestas: list[dict[str, Any]]) -> tuple[float, float]:
     """(filtro, intención) para ``casos``, que solo pueden ser los de «ajuste».
 
-    Intención: cumplir la meta de agente equivocado y, entre esas, acertar más; si ninguna la cumple,
-    la que menos se equivoca. En un empate, el valor del medio. Filtro: cumplir la meta de rechazos
+    Intención: cumplir la meta de «falta un tema o es otro» y, entre esas, acertar más el tema exacto; si
+    ninguna la cumple, la que menos veces deja un tema por fuera. Un tema de más no cuenta para la
+    meta. En un empate, el valor del medio. Filtro: cumplir la meta de rechazos
     falsos y detectar más preguntas fuera de tema; en un empate, el más bajo (rechaza menos)."""
     def puntaje_intencion(i: float) -> tuple:
         e = evaluar(casos, respuestas, 0.0, i)
-        tasa = _tasa(e["agente_equivocado"], e["validas"])
+        tasa = _tasa(e["falta_tema"], e["validas"])
         aciertos = sum(_correcta(c, ruta, si) for c, _, ruta, si in e["validas"])
-        cumple = tasa <= META_AGENTE_EQUIVOCADO
+        cumple = tasa <= META_FALTA_TEMA
         return (cumple, aciertos, -tasa) if cumple else (cumple, -tasa, aciertos)
 
     puntajes = {i: puntaje_intencion(i) for i in UMBRALES_INTENCION}
@@ -309,18 +321,20 @@ def informe_conjunto(nombre: str, casos: list[Caso], claves: list[str], hechas: 
     lineas += [
         f"Rechazos falsos: {_cifra(len(e['rechazos_falsos']), len(e['validas']))} de las válidas "
         f"({seguimientos} son seguimientos, que no se rechazan)",
-        f"Agente equivocado: {_cifra(len(e['agente_equivocado']), len(e['validas']))} de las válidas",
+        f"Falta un tema o es otro: {_cifra(len(e['falta_tema']), len(e['validas']))} de las válidas",
+        f"Tema de más: {_cifra(len(e['tema_de_mas']), len(e['validas']))} de las válidas (sin meta)",
         f"Enviadas al general: {_cifra(len(e['al_general']), len(e['validas']))} de las válidas; "
         f"{len(e['al_general']) - len(fallas_general)} debían ir ahí",
         f"Mixtas detectadas con sus temas: {_cifra(mixtas_bien, len(e['mixtas']))}"
         + (" (sin lista de temas: basta con dos o más)" if any(c.temas is None for c, _ in con) else ""),
         f"Fuera de tema detectadas: {_cifra(fuera_bien, len(e['fuera']))}"]
-    fallas = {"rechazos_falsos": e["rechazos_falsos"], "agente_equivocado": e["agente_equivocado"],
-              "al_general_sin_deber": fallas_general, "mixtas_no_detectadas": e["mixtas_no_detectadas"],
+    fallas = {"rechazos_falsos": e["rechazos_falsos"], "falta_tema": e["falta_tema"],
+              "tema_de_mas": e["tema_de_mas"], "al_general_sin_deber": fallas_general, "mixtas_no_detectadas": e["mixtas_no_detectadas"],
               "fuera_no_detectadas": e["fuera_no_detectadas"]}
     datos["cifras"] = {
         "rechazos_falsos": [len(e["rechazos_falsos"]), len(e["validas"])],
-        "agente_equivocado": [len(e["agente_equivocado"]), len(e["validas"])],
+        "falta_tema": [len(e["falta_tema"]), len(e["validas"])],
+        "tema_de_mas": [len(e["tema_de_mas"]), len(e["validas"])],
         "al_general": [len(e["al_general"]), len(e["validas"])],
         "mixtas_detectadas": [mixtas_bien, len(e["mixtas"])],
         "fuera_detectadas": [fuera_bien, len(e["fuera"])]}
@@ -328,7 +342,8 @@ def informe_conjunto(nombre: str, casos: list[Caso], claves: list[str], hechas: 
     for n, filas in datos["fallas"].items():
         if not filas:
             continue
-        lineas.append(f"Fallan en {n.replace('_', ' ')} ({len(filas)}):")
+        titulo = TITULOS_LISTAS.get(n, f"Fallan en {n.replace('_', ' ')}")
+        lineas.append(f"{titulo} ({len(filas)}):")
         for f in filas:
             esperado = f["esperado"] if isinstance(f["esperado"], str) else "+".join(f["esperado"]) or "fuera"
             probs = " ".join(f"{t}={p:.2f}" for t, p in f["probabilidades"].items())
@@ -337,7 +352,7 @@ def informe_conjunto(nombre: str, casos: list[Caso], claves: list[str], hechas: 
     if nombre != BANCO:
         metas = {}
         for cifra, meta, texto in (("rechazos_falsos", META_RECHAZOS_FALSOS, "rechazos falsos"),
-                                   ("agente_equivocado", META_AGENTE_EQUIVOCADO, "agente equivocado")):
+                                   ("falta_tema", META_FALTA_TEMA, "«falta un tema o es otro»")):
             parte, total = datos["cifras"][cifra]
             if faltan or not total:
                 metas[cifra] = None
