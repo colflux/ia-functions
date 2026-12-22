@@ -36,6 +36,11 @@ catálogo cerrado** que vive en el código; no trae condiciones, fórmulas ni c�
 | `app/domain/services/piezas/fotos_de_grupo.py` | La entrada `foto_de_grupo` y la pieza `detallar_foto` |
 | `app/domain/ports/image_model.py` | `ImageModel`: enviar una imagen y una instrucción a un modelo |
 | `app/adapters/vision/gemini_imagenes.py` | La única pieza que le envía imágenes a Gemini |
+| `app/domain/ports/clasificador_intencion.py` | `ClasificadorIntencion`: tema e intención de una pregunta, sin usuario ni sesión |
+| `app/adapters/clasificacion/jev.py` | `ClasificadorJev`: JEV de TypeSafe, una llamada por pregunta. Nunca lanza: responde «no disponible» |
+| `app/adapters/clasificacion/consumo.py` | `ClasificadorConConsumo`: la fila de consumo del clasificador |
+| `app/domain/services/piezas/intencion.py` | Las piezas `filtro_tema` y `clasificar_intencion` |
+| `app/domain/services/piezas/varios_agentes.py` | La ruta de varios agentes: reparto, unión y aviso de lo que faltó |
 
 Las seis entradas usan la arquitectura que elige `ARQUITECTURA`.
 
@@ -47,7 +52,8 @@ Las seis entradas usan la arquitectura que elige `ARQUITECTURA`.
 1. Carga y valida el archivo completo, con todas sus entradas.
 2. Comprueba las llaves de los perfiles que usa algún agente. Solo mira que la variable no esté
    vacía: no llama a ningún proveedor. Si falta la del principal, el servicio no arranca y el
-   mensaje nombra la variable; si falta la de un respaldo, avisa y lo omite.
+   mensaje nombra la variable; si falta la de un respaldo, avisa y lo omite. Si algún paso clasifica
+   la pregunta, comprueba también `TYPESAFE_API_KEY`, y su falta tampoco deja arrancar.
 3. Deja en el log la arquitectura activa, su huella sha256 (el YAML y los fragmentos de prompt que
    usa) y el proveedor y modelo de cada agente.
 
@@ -121,10 +127,10 @@ Las seis son obligatorias, para que ninguna parte del bot quede sin atender.
 | `foto_de_grupo` | Foto de un grupo de Telegram | `agente`, `instruccion`; `en_segundo_plano` |
 | `texto_de_grupo` | Descripción escrita, o audio ya transcrito | `agente` |
 
-Cada ruta de `texto` es `{ agente: x }` o `{ respuesta: y }`. `por_defecto` es una ruta más y es
-obligatoria. La ruta la elige un paso de `pasos`. El motor ya lo admite, pero el que lo hará (el
-clasificador) es del siguiente plan y no está en el catálogo: hasta entonces un archivo con rutas es
-válido, pero todo mensaje va por `por_defecto`.
+Cada ruta de `texto` es `{ agente: x }`, `{ respuesta: y }` o la de varios agentes (ver «Varios
+agentes a la vez»). `por_defecto` es una ruta más y es obligatoria. La ruta la elige un paso de
+`pasos`: `filtro_tema` (lleva a `fuera`) y `clasificar_intencion` (lleva al tema o a `mixta`). Los
+dos usan el clasificador de la arquitectura, y el catálogo los declara con sus rutas posibles.
 
 ### Agentes
 
@@ -144,6 +150,9 @@ Los límites van siempre escritos: `max_vueltas` 1–20, `max_caracteres` 100–
 
 El agente de imágenes **no une** sus `instrucciones` ni guarda memoria: cada llamada lleva solo la
 que pide su entrada.
+
+El agente `union`, que escribe la respuesta de una mixta de varios agentes, lleva `modelo` y `prompt`
+y ninguna herramienta.
 
 `herramientas.disponibles` es `todas` o una lista; sin `herramientas`, el agente no tiene ninguna.
 `primera_vuelta` es opcional y acota lo que se declara en la primera llamada, que es donde está el
@@ -176,7 +185,9 @@ por perfil, compartido por sus agentes); la evaluación lo sustituye por su medi
 `imagenes_de_agente`): `general` → `orquestador`; `revisor_descripcion` y
 `revisor_documentos` → `carga_documentos`; `validador_datos` → `validacion_datos`;
 `filtro_descripciones` → `filtro_descripciones`; `imagenes` → `imagenes`; cualquier otro,
-`agente:<nombre>`. Los de texto son los de antes, para no cortar la serie. La tabla no cambia.
+`agente:<nombre>`. Los de texto son los de antes, para no cortar la serie. La tabla no cambia. El
+clasificador de tema e intención registra sus llamadas con el componente `clasificador`, con su
+propia fila por llamada (ver `specs/registro-consumo.md`).
 
 **Las llaves nunca van en el YAML**: el repositorio es público. No hay clave donde ponerlas y todo
 valor con aspecto de llave se rechaza, también en comentarios y fragmentos, sin mostrarlo en el
@@ -204,7 +215,11 @@ Los huecos los fija el catálogo según dónde trabaja el agente, y se rellenan 
 | Pieza | Va en | Parámetros | Qué hace |
 |---|---|---|---|
 | `respuestas_fijas` | `texto.pasos` | — | Saludos, qué puede hacer, cómo subir y descargar: responde sin modelo |
+| `filtro_tema` | `texto.pasos` | `umbral` 0–0,5 | Rechaza con `fuera` si la probabilidad de «es del tema» queda bajo el umbral. Nunca rechaza un seguimiento. Usa el clasificador |
+| `clasificar_intencion` | `texto.pasos` | `umbral` 0,05–0,95 | Elige el tema cuya probabilidad llega al umbral, o `mixta` si son varios; con carga, no elige mixta. Usa el clasificador |
 | `diccionario_previo` | `antes` de un agente de chat | `parecido_minimo` 0–1, `max_terminos` 1–10 | Entrega al modelo los términos del diccionario parecidos a la pregunta. Necesita `buscar_diccionario` entre las disponibles |
+| `documentos_previos` | `antes` de un agente de chat | `parecido_minimo` 0–1, `max_fragmentos` 1–10 | Entrega al modelo los fragmentos de documentos parecidos a la pregunta. Necesita `buscar_documentos` entre las disponibles |
+| `resultados_compactos` | `ajustes` de un agente | `max_sitios` 1–50, `max_filas` 1–30 | Topes de lo que ve el modelo de cada resultado de herramienta. Ningún YAML de `app/arquitecturas/` la usa todavía |
 | `texto_plano` | `texto.salida` | — | Quita el énfasis de Markdown |
 | `sin_tablas_ni_citas` | `texto.salida` | — | Quita citas y convierte tablas en líneas |
 | `frase_diccionario` | `texto.salida` | — | Agrega la frase del diccionario si el dato cumple una regla |
@@ -233,7 +248,8 @@ Una prueba avisa si la lista y el código se separan.
    la definición, así que funciona igual con cualquier arquitectura.
 2. Lee el historial y ejecuta los `pasos` en orden. Cada uno puede **responder**, y la pregunta
    termina ahí, o **elegir una ruta**. Elegirla no salta los pasos que siguen; si dos eligen, vale
-   la última. Una ruta que no existe se avisa en el log y sigue por `por_defecto`.
+   la última. La excepción es la elección final (`filtro_tema` al decir «fuera»): corta los pasos que
+   siguen. Una ruta que no existe se avisa en el log y sigue por `por_defecto`.
 3. Si la ruta lleva a una respuesta, la entrega tal cual, sin modelo ni piezas de `salida`, y guarda
    el turno igual que un saludo.
 4. Si lleva a un agente, arma sus herramientas, ejecuta sus piezas de `antes` y conversa con su
@@ -339,7 +355,7 @@ Excel o acepta su oferta (lo decide el código, antes de clasificar).
 **Umbrales.** `filtro_tema` 0.05 y `clasificar_intencion` 0.35, medidos el 21 de diciembre de 2026 con
 `jev-1.13.0` y las 304 preguntas propias. El informe de `medir_intencion` propone 0.95 para la
 intención, pero cuenta como error agregar un tema de más, y con ese valor la mayoría de las preguntas
-van al general. Con 0.35, cerca de una de cada cinco preguntas válidas llega con un tema de más, casi
+van al general. Con 0.35, una parte de las preguntas válidas llega con un tema de más, casi
 siempre datos y documentos: por eso `mixto` y `union` contestan también preguntas de un solo tema, sin
 mencionar los otros. El mínimo de `documentos_previos` (0.8) no se ha medido.
 
@@ -355,6 +371,89 @@ mencionar los otros. El mínimo de `documentos_previos` (0.8) no se ha medido.
 
 Las herramientas se cuentan como el JSON que se le declara al modelo con todas las disponibles.
 `general`, `datos` y `mixto` declaran menos en la primera vuelta, por el enrutador.
+
+### Qué va al general
+
+El agente `general` atiende lo que no va a un tema con seguridad:
+
+- Las dudas: ninguna probabilidad llega a su umbral.
+- Las mixtas con carga: registrar una medición no se mezcla con otra cosa.
+- Las preguntas que piden el Excel o aceptan su oferta. Lo decide el código antes de clasificar.
+- Las preguntas en las que JEV no responde (ver «Si JEV falla»).
+- Las mixtas que no se pudieron atender entre varios agentes (ver «Varios agentes a la vez»).
+
+Lo que el filtro considera ajeno al proyecto se rechaza con la respuesta fija `fuera_de_tema`, sin
+modelo. Un seguimiento nunca se rechaza, aunque la pregunta sola no parezca del tema.
+
+### Varios agentes a la vez
+
+En `agentes-union`, una pregunta mixta no la contesta un solo agente. La ruta `mixta` del YAML:
+
+```yaml
+mixta:
+  agentes: { datos: datos, documentos: documentos, campo: campo }
+  union: union
+  max_agentes: 3                 # 2–3
+  segundos_por_agente: 30        # 5–40
+  diccionario: { parecido_minimo: 0.86, max_terminos: 2 }
+```
+
+1. El código busca una vez en el diccionario y comparte lo que encuentra con todos los agentes.
+2. Reparte los temas: cada uno va a su agente. Si son solo campo y datos y el diccionario trajo
+   términos, campo queda cubierto por datos y su agente no se llama.
+3. Los agentes trabajan a la vez, cada uno con su plazo. Cada uno es un hilo y una llamada al modelo.
+4. El agente `union`, sin herramientas, escribe la respuesta con lo que entregó cada uno. Lo que no se
+   consultó va en `sin_consultar`, y el código agrega al final qué faltó: el modelo no debe decir que
+   «no hay datos» de esa parte.
+5. Si un agente falla, la respuesta sale con los demás y el aviso. Si fallan todos, falla la unión o no
+   hay cupo (el servicio atiende como mucho 12 agentes a la vez, contando la unión), la pregunta la
+   atiende el general desde el principio.
+
+En `agentes` y `agentes-busqueda`, la mixta va a un solo agente, `mixto`, con las herramientas de datos,
+documentos y campo, y con el diccionario previo.
+
+### Si JEV falla
+
+El clasificador nunca lanza una excepción: una falla, un tiempo agotado (3 segundos en total por
+pregunta), una respuesta ilegible o una llave vacía dan «no disponible». Entonces el filtro no rechaza
+nada, la intención no elige tema y la pregunta va al `por_defecto`, que es el general.
+
+- Tras tres fallas seguidas, JEV no se vuelve a llamar durante 60 segundos. Pasado ese rato, se prueba
+  con una sola pregunta: si sale bien, todo vuelve; si falla, otra pausa.
+- Sin llave, el servicio no arranca con esa arquitectura (ver «Elección y arranque»).
+- Cada falla deja en el log la causa, nunca el texto de la pregunta. Si JEV llegó a recibir la petición,
+  esa llamada queda en el registro de consumo; sin llave o en pausa, no se llamó y no hay fila.
+
+### Qué recibe TypeSafe
+
+Además de lo que ya recibe el modelo de cada agente, es el único envío del chat a otro servicio, y solo
+en las arquitecturas que declaran un clasificador (las cuatro por intención; `actual` no lo hace). Por
+cada pregunta de la entrada `texto` (chat web y Telegram) va:
+
+- la pregunta, tal como la escribió la persona, hasta 2.000 caracteres;
+- si la persona no es anónima (`es_anonimo`: «anonimo», «anonimo-…» o vacío no cuentan), su pregunta
+  anterior, tal como la escribió, hasta 500 caracteres;
+- las instrucciones fijas de `app/arquitecturas/prompts/clasificador/`.
+
+Nada más del chat ni del usuario: no van el identificador, la sesión, el historial, las respuestas del
+asistente ni la conversación. No se llama en «confirmo», en un pedido de Excel ni en un dictado evidente
+(ese va al agente de carga). Una pregunta cuesta una sola llamada.
+
+Según las condiciones de TypeSafe, consultadas el 21 de diciembre de 2026
+(typesafe.ai/legal/privacy-policy y typesafe.ai/legal/data-processing), no entrena modelos con estos
+datos sin permiso, y el servicio se aloja sobre todo en Estados Unidos. El plazo de conservación no
+está publicado, salvo en cuentas con retención cero. **Condición de uso:** antes de activar una de
+estas arquitecturas con personas reales, el equipo debe confirmar la retención de su cuenta.
+
+### Agregar un agente o cambiar el clasificador
+
+- **Un agente nuevo para un tema:** agrégalo en `agentes:` con su `modelo`, `prompt` y herramientas, y
+  apunta la ruta a él. Un agente que ninguna ruta usa se rechaza al validar.
+- **Otro clasificador:** hoy solo hay `jev`, con una versión fijada (`jev-1.13.0`). Para otro, escribe un
+  adaptador de `ClasificadorIntencion` en `app/adapters/clasificacion/`, declara su forma de modelo en
+  `CLASIFICADORES` (`catalogo.py`) y armalo en `get_clasificador` (`container.py`). Los umbrales se miden
+  de nuevo con `python -m evaluacion.medir_intencion`: los de hoy valen solo para `jev-1.13.0` y los
+  textos de `prompts/clasificador/`. Cambiar cualquiera de los dos obliga a medir otra vez.
 
 ### De dónde sale cada regla
 
@@ -540,7 +639,8 @@ Sin Docker, con un entorno que tenga `requirements.txt`:
 ```
 
 Si algo está mal termina con `ErrorArquitectura` y la lista completa de errores. Este comando no lee
-el `.env`: las llaves de los perfiles se comprueban al arrancar. Para revisarlas antes, también sin
+el `.env`: las llaves de los perfiles (y la de TypeSafe, si la arquitectura clasifica) se comprueban
+al arrancar. Para revisarlas antes, también sin
 gastar tokens ni tocar la base (si todo está bien termina sin error; como mucho avisa de un respaldo
 sin llave):
 
@@ -551,7 +651,8 @@ docker compose run --rm --no-deps -e ARQUITECTURA=mi-arq api python -c \
 
 ### Elegirla en local
 
-Arrancar no gasta tokens; **cada mensaje, archivo o foto que le mandes después sí.** En el `.env`:
+Arrancar no gasta tokens; **cada mensaje, archivo o foto que le mandes después sí.** Con clasificador,
+cada pregunta del chat llama además a JEV, de TypeSafe. En el `.env`:
 
 ```bash
 ARQUITECTURA=mi-arq
@@ -591,14 +692,14 @@ No gasta tokens. En el `.env`, borra `ARQUITECTURA` (o pon `actual`, o el nombre
 
 Un cambio de YAML o de prompt **se aplica al volver a desplegar**: el servicio no relee los archivos
 en marcha. El archivo tiene que llegar en un pull request, y al unirlo a `main` se despliega. Elegir
-otra en el servidor es cambiar `ARQUITECTURA` en su `.env` y recrear el servicio. No pongas en
-producción un archivo con `rutas`: todavía no hay un paso que elija la ruta y todo iría por
-`por_defecto`.
+otra en el servidor es cambiar `ARQUITECTURA` en su `.env` y recrear el servicio. Una arquitectura
+con clasificador envía las preguntas del chat a TypeSafe: antes de activarla con personas reales, el
+equipo debe confirmar la retención de su cuenta (ver «Qué recibe TypeSafe»).
 
 ### Cuando el YAML no alcanza: agregar una pieza en código
 
-No gasta tokens. El YAML solo combina lo que existe. Para una pieza de `texto` (p. ej. un paso que
-elija la ruta):
+No gasta tokens. El YAML solo combina lo que existe. Para una pieza de `texto` (p. ej. un paso nuevo
+que elija la ruta, como `clasificar_intencion`):
 
 1. Escríbela en `app/domain/services/piezas/`, como subclase de `PasoEntrada`, `PasoPrevio` o
    `PasoSalida` (`piezas/turno.py`). Sin frameworks ni proveedores: lo externo llega por un puerto.
@@ -636,3 +737,9 @@ HTTP, que cada agente usa su modelo, su prompt y su límite, y que lo fijo en el
 constantes del código y que los valores de `actual.yaml` son los de hoy; hay un caso por cada
 rechazo, y se valida todo `.yaml` de `app/arquitecturas`. Cuando una tarea quite una constante, su
 comparación se omite y queda la huella sha256 del prompt o el valor fijado en la prueba.
+
+Las arquitecturas por intención tienen sus pruebas propias, con dobles del clasificador y de los
+modelos: `test_clasificador_jev.py` (el adaptador de JEV, con su plazo, su pausa y sus fallas),
+`test_piezas_intencion.py` (`filtro_tema` y `clasificar_intencion`), `test_varios_agentes.py` (reparto,
+unión y aviso), `test_documentos_previos.py`, `test_agentes_por_intencion.py` (las cuatro por `/chat`) y
+`test_medir_intencion.py` (la medición de los umbrales, sin llamar a JEV).

@@ -1,3 +1,5 @@
-# Solo para el juez de la evaluación (no lo usa la API ni la imagen de producción).
+# typesafe-sdk lo usan el juez de la evaluación y, desde las arquitecturas por intención, el
+# clasificador de la API (app/adapters/clasificacion/jev.py). La API lo trae en requirements.txt;
+# este archivo lo repite para el entorno del juez.
 # Uso, sobre el entorno de pruebas: uv pip install --python .venv -r evaluacion/requirements-juez.txt
 typesafe-sdk==0.7.2

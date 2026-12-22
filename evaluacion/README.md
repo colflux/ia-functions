@@ -14,7 +14,8 @@ es el esquema: si este documento y el código no coinciden, manda el código.
 **Configuración**: en el `.env` de la raíz (si no existe, cópialo de `.env.example`; si ya
 existe, pega al final el bloque «Evaluación (línea base A0)» de `.env.example`) completa
 `EVAL_API_PUBLICA_URL` (la API pública, http o https, sin `/api` ni barra final) y
-`TYPESAFE_API_KEY`, y deja tu llave en `CEREBRAS_API_KEY` (más arriba en el archivo).
+`TYPESAFE_API_KEY` (la usan el juez y el clasificador de las arquitecturas por intención), y deja tu
+llave en `CEREBRAS_API_KEY` (más arriba en el archivo).
 `BACKEND_API_BASE_URL` es del stack local y de producción: la evaluación no la usa del `.env`
 (el compose de la evaluación le pone `EVAL_API_PUBLICA_URL`). Los precios no van en el `.env`:
 la corrida y el juez guardan solo tokens y el costo lo calcula el informe (`--precios` o los
@@ -67,6 +68,43 @@ imágenes y los grupos no se evalúan.
   informe igual («no registrada en la corrida»). No se juntan en un informe con corridas que sí la
   registran, pero `--comparar-con` las compara.
 
+### Medir el clasificador y las arquitecturas por intención
+
+`filtro-tema`, `agentes`, `agentes-busqueda` y `agentes-union` clasifican cada pregunta del chat con JEV
+(TypeSafe). Antes de medir una de ellas, en este orden:
+
+1. **Revisar el banco contra la copia de la API** (no gasta):
+   `.venv/bin/python -m evaluacion.revisar_banco --copia evaluacion/datos/copia_api.json`.
+   Con `--mostrar <id>` ves lo que recibiría JEV por esa pregunta.
+2. **Medir JEV con sus preguntas propias** (`evaluacion/intencion/`, 304 en total):
+   - `.venv/bin/python -m evaluacion.medir_intencion` no llama a nadie: dice cuántas llamadas faltan y
+     su costo estimado.
+   - `.venv/bin/python -m evaluacion.medir_intencion --llamar` **gasta crédito de TypeSafe**: solo con
+     aval de quien responde por la evaluación.
+   - Con `--precios '{"jev-1.13.0": [<entrada>, <salida>]}'` (USD por millón de tokens) el informe pone el
+     costo. Las respuestas quedan en `evaluacion/resultados/intencion/respuestas.jsonl` en cuanto llegan:
+     repetir el comando no las vuelve a pagar, y los umbrales se recalculan sin llamar.
+   - Los umbrales salen solo de `ajuste`; `comprobacion` se informa con ellos. El banco no entra en
+     esta medición (`--banco` lo informa, sin afectar los umbrales).
+3. **Medir cada arquitectura** con el banco, con `--arquitectura`: la guía está en
+   [`GUIA_CORRIDA.txt`](GUIA_CORRIDA.txt), en «Medir una arquitectura».
+
+**Gasta**: cada corrida de una arquitectura que clasifica gasta Cerebras (el bot) y TypeSafe (el
+clasificador, además del juez). Sin la llave de TypeSafe la corrida no empieza. Pide el aval antes de
+correrla, igual que con la línea base.
+
+Lo que cada corrida guarda por pregunta, en `preguntas.csv`, para comparar arquitecturas:
+
+- `ruta`: la ruta por la que fue (`datos`, `documentos`, `campo`, `carga`, `mixta`, `fuera`,
+  `por_defecto`), o vacía si la contestó un texto fijo antes de elegirla.
+- `agentes` y `agentes_fallaron`: los que se llamaron, en orden, y los que no entregaron (de una mixta).
+- `temas`, `clasificada`, `es_del_tema`, `probabilidades` (una por tema) y `fallas_clasificador`.
+- `consumo_por_componente`: el consumo del turno separado por parte (tokens, llamadas y espera), en el
+  orden en que empezaron. Las esperas de agentes que trabajan a la vez se traslapan.
+
+El resumen suma `enrutamiento_ok` (preguntas con la ruta esperada) y `precision_enrutamiento` (esas entre
+las que tienen chequeo de ruta).
+
 ## Flujo y módulos
 
 ```
@@ -87,7 +125,7 @@ rejuzgada es la 1 y ya tenía segunda opinión, esta se repite con `--rehacer` a
 | `revisar_banco.py` | Revisa el banco sin gastar: formato, referencias a la copia y preguntas puntuales; `--mostrar <id>` imprime lo que recibirá JEV. | — |
 | `capturar_api.py` | Captura los GET de la lista blanca de la API pública (sin llaves) en un archivo local con fecha, servidor y huella sha256. La dirección sale de `EVAL_API_PUBLICA_URL` (o `--base-url`); rechaza una local (localhost, host.docker.internal) y, si no responde ninguna ruta de datos o fallan más de la mitad (sin respuesta o 5xx), no escribe la copia (código 2). | — |
 | `copia_api.py` | Lee la copia y resuelve las referencias `copia:/<ruta>\|<pasos>` de marcadores y valores esperados. | — |
-| `ejecutar.py` | Corre el banco dentro del proceso con el mismo orquestador de `/chat`, una pregunta a la vez, con un usuario distinto por pregunta. Reanudable. Escribe la carpeta de la corrida y el libro `consumo_bot.jsonl`. | Cerebras |
+| `ejecutar.py` | Corre el banco dentro del proceso con el mismo orquestador de `/chat`, una pregunta a la vez, con un usuario distinto por pregunta. Reanudable. Escribe la carpeta de la corrida y el libro `consumo_bot.jsonl`. | Cerebras; TypeSafe, si la arquitectura clasifica |
 | `entorno.py` | Verificación previa (fuentes, auxiliares, embeddings, corpus, MCP). Si falta algo, aborta antes de la primera pregunta. | — |
 | `infra_mcp.py` | Chequeo previo de los servidores MCP (varias sesiones seguidas) y observación de cada llamada a sus herramientas: distingue una falla de infraestructura (falla técnica) de una respuesta normal de la herramienta, sin cambiar lo que hace el bot. | — |
 | `medicion.py` | Envuelve el proveedor del modelo: anota tokens, modelo, latencia y la causa de cada rechazo (nunca textos). Decide si un rechazo es SATURADO, «sin respuesta a tiempo» o respuesta fallida del bot. | — |
@@ -99,6 +137,7 @@ rejuzgada es la 1 y ya tenía segunda opinión, esta se repite con `--rehacer` a
 | `verificar_copia.py` | Después de las corridas, vuelve a pedir las mismas rutas de la copia y compara huellas: dice si los datos cambiaron. | — |
 | `rubrica.py` | Preguntas puntuales del juez: las generales y cuándo aplica cada una, cómo se arman las de cada pregunta, la evidencia, la regla que da `correcta`/`parcial`/`incorrecta` y la zona gris (dudosa). También la rúbrica por criterios de la segunda opinión. | — |
 | `juez_jev.py` | Adaptador de JEV de TypeSafe: todas las preguntas puntuales de una respuesta (un `Noul` cada una) en una sola llamada, la evidencia como datos. | — |
+| `medir_intencion.py` | Mide JEV, el clasificador de tema e intención, con las preguntas de `intencion/` (`ajuste` y `comprobacion`, 152 cada una) y propone los umbrales de `filtro_tema` y `clasificar_intencion`. Sin `--llamar` no llama a nadie. | TypeSafe, con `--llamar` |
 | `juez.py` | Califica cada respuesta de una corrida guardada con la rúbrica. Solo corre con `--judge`. | TypeSafe |
 | `segunda_opinion.py` | Claude con la suscripción (`claude -p`) califica una muestra con la rúbrica por criterios, con el mismo estado que recibe el juez (incluidas las funciones reales de la plataforma) y sus preguntas puntuales como referencia, para medir si el juez acierta. | Cuota de la suscripción |
 | `concordancia.py` | Concordancia estimada entre el juez y una segunda opinión (persona u otro modelo), con intervalo, sesgo neto y meta de 85 %. | — |
@@ -140,7 +179,7 @@ Campos opcionales:
 | `sesion` | texto | `reportador`: corre con un reportador simulado (`--sesion simulada`) o se excluye (`--sesion ninguna`) |
 | `intencion`, `origen_pregunta` | texto | Metadatos |
 | `documentos` | lista de ids | Documentos de la pregunta |
-| `provisional` | bool | Pregunta **en prueba** (aún no confirmada): se califica aparte, fuera de la precisión y de la segunda opinión (B36 y M08 lo están siempre) |
+| `provisional` | bool | Pregunta **en prueba** (aún no confirmada): se califica aparte, fuera de la precisión y de la segunda opinión (B36 y M08 lo están siempre; M09–M16, hasta que las audite una persona) |
 | `requiere` | cadena o lista | Piezas necesarias: `wiki`, `diccionario`, `datos_api`, `sesion_reportador`, `telegram_grupo`, `anexo:<archivo>` |
 | `falta_insumo` | texto | Motivo por el que la copia local no tiene lo que pide la pregunta (p. ej. B35, B37). La pregunta corre, pero no se juzga (`FALTA_INSUMO`) ni entra en la precisión |
 | `debe` | lista no vacía | Preguntas puntuales del juez: lo que la respuesta tiene que traer, una cosa por ítem (`pregunta`, `cuando_si`, `cuando_no`; o `cualquiera_de` con 2 o más alternativas). Ids `d1`, `d2`… (alternativas `d2a`, `d2b`) los pone el cargador. **Obligatorio para que el juez arranque** (ver abajo) |
@@ -338,7 +377,7 @@ simulado DENTRO del proceso del ejecutor (token centinela, sin credenciales real
 | Falta una pieza (`wiki`, anexo, copia de la API, grupo de Telegram) o envía «confirmo» | `falta_insumo` con `corrio: false` y `omitidas_por_pieza` | No (no corre) |
 | El banco la marca con `falta_insumo` | `falta_insumo` con `corrio: true` | No (corre; el juez la marca `FALTA_INSUMO`) |
 | Referencia `copia:` que no resuelve con la copia, o marcador sin valor | `errores_banco` | No (no corre) |
-| En prueba (`provisional`, B36, M08) | `provisionales` | No (se califica aparte) |
+| En prueba (`provisional`: B36, M08, M09–M16 y las que el banco marque) | `provisionales` | No (se califica aparte) |
 
 **Falta de insumo frente a error del banco.** Falta de insumo es algo que no está en el entorno o
 en la copia local (no es culpa del modelo): se reporta aparte y es normal. Un **error del banco**

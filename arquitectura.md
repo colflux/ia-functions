@@ -65,6 +65,7 @@ flowchart TB
             PVec["VectorStore.upsert/search()"]
             PTool["ToolProvider.list_tools/call_tool()"]
             PConv["ConversationRepository"]
+            PClas["ClasificadorIntencion.clasificar()"]
         end
 
         subgraph AdaptersIn["Adaptadores"]
@@ -74,6 +75,7 @@ flowchart TB
             ARagTool["adapters/tools/rag_tool_provider.py\n(local: buscar_documentos, buscar_diccionario)"]
             AMcpTool["adapters/tools/mcp_tool_provider.py\n(cliente MCP)"]
             AConv["adapters/persistence/\npostgres_conversation_repo.py"]
+            AClas["adapters/clasificacion/\njev.py (JEV de TypeSafe)"]
         end
     end
 
@@ -132,6 +134,7 @@ app/
       vector_store.py            # VectorStore.upsert/search(collection, ...)
       tool_provider.py           # ToolProvider.list_tools() / call_tool(name, args)
       conversation_repository.py # historial, guardar turno, pendiente de confirmar
+      clasificador_intencion.py  # ClasificadorIntencion.clasificar(pregunta, anterior) -> Clasificacion
     services/
       rag_service.py             # ingest_document(), retrieve(question, collection)
       tool_registry.py           # agrega varios ToolProvider en uno solo
@@ -146,6 +149,7 @@ app/
     llm/groq.py, gemini.py, anthropic.py, ollama.py
     embeddings/sentence_transformers.py
     vectorstore/pgvector_store.py
+    clasificacion/jev.py         # JEV de TypeSafe: tema e intención (solo arquitecturas por intención)
     tools/
       rag_tool_provider.py       # expone buscar_documentos/buscar_diccionario
                                   # como tools locales (usa rag_service)

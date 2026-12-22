@@ -1,4 +1,4 @@
-Banco de evaluación del asistente (118 preguntas)
+Banco de evaluación del asistente (126 preguntas)
 =================================================
 
 Aquí está el banco real con que se corre la evaluación. Sale de la nota «Banco de evaluación» del
@@ -6,7 +6,7 @@ vault colflux-ia (Objetivo 2). El ejecutor junta todos los .yaml de esta carpeta
 nombre:
 
   01_bateria.yaml   Parte 1: la batería original del equipo, B01 a B55 (55 preguntas).
-  02_nuevas.yaml    Parte 2: las 63 preguntas nuevas: M01–M08 (mixtas), L01–L10 (en el límite),
+  02_nuevas.yaml    Parte 2: las 71 preguntas nuevas: M01–M16 (mixtas; M09–M16 en prueba), L01–L10 (en el límite),
                     F01–F08 (fuera de tema), W01–W08 (wiki), RC1.1–RC4.1 (registro por chat, 7
                     turnos en 4 conversaciones), X1.1–X3.1 (Excel, 4 turnos en 3
                     conversaciones), G01–G04 (grupos de Telegram), S01–S05 (sesión y roles),
@@ -30,6 +30,7 @@ Las que no entran en la precisión
   sin bucket).
 - En prueba (provisional: se califican aparte; cada una dice en un comentario por qué):
   · siempre: B36 y M08 (falta confirmar que la entrevista de ejemplo es la original);
+  · M09–M16 (mixtas nuevas, parte 2): siguen en prueba hasta que las audite una persona;
   · B28 y B29: el clima solo está en SWAMP y la copia trae 5 filas sin fecha, así que no se sabe
     si hay registros de 2023 ni del 5 de octubre de 2021;
   · M06: qué sitios cumplen «la zona está apagada» pide cruzar CO2 y CH4 por sitio, que los pasos
@@ -126,8 +127,8 @@ Al escribir o revisar preguntas
 - fuera_de_alcance: se espera una negativa. Omite espera_negativa o ponla en true (o
   «indistinto» si vale responder o redirigir); espera_negativa: false es un error del banco. El
   chequeo automático y el juez leen la misma expectativa.
-- provisional: true marca una pregunta «en prueba» (todavía sin confirmar; B36 y M08 lo están
-  siempre): se califica aparte y no entra en la precisión ni en la segunda opinión. Deja un
+- provisional: true marca una pregunta «en prueba» (todavía sin confirmar; B36, M08 y M09–M16 lo están
+  mientras una persona no las audite): se califica aparte y no entra en la precisión ni en la segunda opinión. Deja un
   comentario con el motivo.
 - etiquetas: lista opcional para filtrar y comparar el informe por tema, de un vocabulario
   cerrado (evaluacion/banco.py, ETIQUETAS; una etiqueta nueva se agrega ahí y aquí). No cambian

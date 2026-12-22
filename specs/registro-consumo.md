@@ -27,6 +27,14 @@ quien usa el chat no ve el consumo.
   describirla en detalle) también dejan su fila: `imagenes_de_agente` las registra con el componente
   `imagenes`. Con otra arquitectura, un agente que no es de los de hoy usa `agente:<nombre>`
   (ver `specs/arquitectura-modular.md`).
+- **Clasificador** (`app/domain/ports/clasificador_intencion.py`): el puerto `ClasificadorIntencion`
+  (`clasificar(pregunta, anterior)`), con el adaptador `ClasificadorJev` (`app/adapters/clasificacion/jev.py`,
+  TypeSafe). `ClasificadorConConsumo` (`app/adapters/clasificacion/consumo.py`) deja una fila por cada
+  llamada, con el componente `clasificador` (`COMPONENTE_CLASIFICADOR`), los tokens y la latencia; el
+  costo sale de `PRECIOS_LLM` con la clave `jev-1.13.0` y, sin precio, queda vacío. `clasificador_de`
+  (`container.py`) lo arma solo si la arquitectura activa declara un clasificador. Si no se llamó a nadie
+  (sin llave o en pausa por fallas seguidas), no hay fila; si la petición fue rechazada sin cobrar, la fila
+  queda con costo 0. Nunca guarda la pregunta ni la respuesta.
 - **Tabla** (`app/db/session.py::crear_consumo_llm`, dentro de `init_schema`): idempotente, con
   índices por `creado_en`, por `conversacion_id` y por `(usuario, creado_en)`.
 
