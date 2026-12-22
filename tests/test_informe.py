@@ -2828,8 +2828,8 @@ ATENDIDAS = [
     ("D01", "datos", "datos", "datos", ["datos"]),
     ("D02", "datos", "datos", "mixta", ["datos", "campo"]),              # un tema de más
     ("D03", "datos", "datos", "por_defecto", []),                        # al general
-    ("P01", "proyecto", "documentos", "campo", ["campo"]),               # agente equivocado
-    ("P02", "proyecto", "carga", "carga", []),                           # el dictado: sin clasificar
+    ("P01", "proyecto", "documentos", "campo", ["campo"]),               # es otro tema
+    ("P02", "proyecto", "carga", "carga", ["carga"]),                    # el dictado: sin clasificar
     ("M01", "mixta", "mixta", "mixta", ["datos", "documentos"]),
     ("M02", "mixta", "mixta", "por_defecto", ["datos", "carga"]),        # con carga va al general: bien
     ("M03", "mixta", "mixta", "documentos", ["documentos"]),             # no vio que era mixta
@@ -2901,9 +2901,10 @@ def test_cifras_de_intencion_con_su_numero_de_casos():
         "al_general": (2, 9, ["D03", "M02"]),
         "rechazos_falsos": (1, 9, ["L01"]),
         "rechazos_falsos_limite": (1, 1, ["L01"]),
-        "agente_equivocado": (3, 9, ["D02", "M03", "P01"]),
+        "falta_tema": (2, 9, ["M03", "P01"]),
+        "tema_de_mas": (1, 9, ["D02"]),
         "fuera_detectadas": (1, 2, ["F02"])}
-    assert (m["con_un_tema_de_mas"], m["mixtas_al_general"]) == (1, 1)
+    assert m["mixtas_al_general"] == 1 and m["cifras"]["falta_tema"]["meta"] == 0.05
     # Aparte: lo que resolvió el código sin clasificar y lo que JEV no contestó.
     assert m["por_codigo"]["ids"] == ["E01"] and m["sin_clasificador"]["ids"] == ["J01"]
     # Con tres repeticiones, cada una es un caso.
@@ -2953,7 +2954,10 @@ def test_html_de_intencion_y_componentes():
     assert "Mixtas en las que vio dos temas o más</td><td><strong>2</strong> de 3" in seccion
     assert "Rechazos falsos: del tema y contestadas como ajenas</td><td><strong>1</strong> de 9" in seccion
     assert "Agente datos" in seccion and "Unión" in seccion and "Toda la respuesta" in seccion
-    assert "El clasificador no respondió en 1 caso" in seccion and "1 por ver un tema de más" in seccion
+    assert "El clasificador no respondió en 1 caso" in seccion
+    assert "Falta un tema o es otro</td><td><strong>2</strong> de 9" in seccion and "Meta: máximo 5\u00a0%" in seccion
+    assert "Tema de más</td><td><strong>1</strong> de 9" in seccion and "Sin meta" in seccion
+    assert "agente equivocado" not in seccion
     pagina = informe.html_informe(inf)
     tarjeta = _tarjeta_de(pagina, "M01")
     assert "Cómo la atendió el bot" in tarjeta and "datos, documentos, union" in tarjeta
@@ -2977,6 +2981,49 @@ def test_una_corrida_anterior_dice_sin_dato_y_no_cero():
 def test_sin_clasificador_no_aplica():
     inf = _con_agentes(clasificador=None)
     assert inf["intencion"]["estado"] == "no_aplica" and "No aplica: esta arquitectura" in _seccion_intencion(inf)
+
+
+def test_falta_y_de_mas_dan_lo_mismo_que_medir_intencion():
+    from evaluacion import medir_intencion as medir
+    temas = medir.TEMAS
+    casos, respuestas, atendidas = [], [], []
+    # Cada intención del banco contra cada combinación de temas que puede ver el clasificador.
+    for intencion in (*temas, "mixta", "fuera"):
+        for n in range(2 ** len(temas)):
+            si = [t for k, t in enumerate(temas) if n >> k & 1]
+            respuesta = {"es_del_tema": 1.0, "temas": {t: float(t in si) for t in temas}}
+            ruta, _ = medir.decidir(respuesta, False, 0.5, 0.5)
+            i = f"Q{len(casos):03}"
+            esperados = None if intencion == "mixta" else frozenset({intencion} - {"fuera"})
+            casos.append(medir.Caso(i, i, esperados))
+            respuestas.append(respuesta)
+            atendidas.append((i, "datos", intencion, "por_defecto" if ruta == "general" else ruta, si))
+    esperado = medir.evaluar(casos, respuestas, 0.5, 0.5)
+    cifras = _con_agentes(casos=atendidas)["intencion"]["cifras"]
+    for clave, titulo in medir.TITULOS_LISTAS.items():
+        assert cifras[clave]["ids"] == sorted(f[0].id for f in esperado[clave]) != []
+        assert (cifras[clave]["parte"], cifras[clave]["casos"]) == (len(esperado[clave]), len(esperado["validas"]))
+        assert informe.CIFRAS_INTENCION[clave] == titulo
+    assert cifras["falta_tema"]["meta"] == medir.META_FALTA_TEMA
+
+
+def test_comparar_con_un_informe_que_juntaba_falta_y_de_mas_dice_que_no_es_comparable():
+    antes = json.loads(json.dumps(_con_agentes()))
+    cifras = antes["intencion"]["cifras"]
+    cifras["agente_equivocado"] = cifras.pop("falta_tema")
+    del cifras["tema_de_mas"]
+    inf = _con_agentes(anterior=antes)
+    comp = inf["comparacion"]
+    for clave in ("falta_tema", "tema_de_mas"):
+        assert comp["intencion"][clave]["antes"] is None and comp["intencion"][clave]["no_comparable"]
+    assert any("agente equivocado" in a and "no es comparable" in a for a in comp["avisos"])
+    pagina = informe.html_informe(inf)
+    tabla = pagina[pagina.index("Intención, antes y ahora"):pagina.index("<h3>Qué cambió</h3>")]
+    assert tabla.count("no comparable") == 2 and "sin dato" not in tabla
+    # Entre dos informes de ahora sí se compara.
+    nuevo = _con_agentes(anterior=json.loads(json.dumps(_con_agentes())))["comparacion"]
+    assert nuevo["intencion"]["falta_tema"]["antes"]["parte"] == 2
+    assert not any("no es comparable" in a for a in nuevo["avisos"])
 
 
 # Bastantes preguntas en cada categoría para que no salte ningún aviso de pocos casos.

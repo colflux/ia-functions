@@ -6,7 +6,8 @@ import re
 
 
 class ErrorProveedor(Exception):
-    """El de los proveedores que no pasan al respaldo (ver ProveedorNoDisponible)."""
+    """El de los proveedores que no pasan al respaldo (ver ProveedorNoDisponible). La excepción es
+    AnthropicNoDisponible, su subclase, que sí pasa."""
 
 
 def causa(exc: Exception) -> str:

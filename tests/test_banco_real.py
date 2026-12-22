@@ -84,7 +84,7 @@ def test_nuevas_cuentas_por_seccion():
         seccion = re.match(r"[A-Z]+", p.id).group(0)
         por_seccion[seccion] = por_seccion.get(seccion, 0) + 1
     # «Resumen» del vault: 63 preguntas nuevas, más las mixtas M09–M16.
-    assert por_seccion == {"M": 16,"L": 10, "F": 8, "W": 8, "RC": 7, "X": 4, "G": 4, "S": 5, "V": 6, "I": 3}
+    assert por_seccion == {"M": 16, "L": 10, "F": 8, "W": 8, "RC": 7, "X": 4, "G": 4, "S": 5, "V": 6, "I": 3}
 
 
 # Copia sintética con la forma del backend; valores inventados solo para la prueba. Imita la forma

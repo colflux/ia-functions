@@ -58,7 +58,8 @@ libro (o con un libro cuyas líneas no dicen la pregunta) usa la fila de la corr
 respuesta vigente, sin reintentos (el detalle dice de dónde sale).
 
 Intención y agentes: por qué ruta fue cada pregunta frente a la intención del banco (acertadas,
-mixtas detectadas, al agente general, rechazos falsos y agente equivocado, cada cifra con su número
+mixtas detectadas, al agente general, rechazos falsos, «falta un tema o es otro» (meta: máximo 5 %) y
+«tema de más» (sin meta), como las define medir_intencion.evaluar, cada cifra con su número
 de casos), y los tokens, el costo y la espera de cada componente (clasificador, cada agente y la
 unión) y de cada intención. Sale de lo que guarda la corrida; una corrida anterior no lo tiene y se
 muestra «sin dato», no cero.
@@ -312,9 +313,12 @@ CIFRAS_INTENCION = {
     "al_general": "Del tema que fueron al agente general",
     "rechazos_falsos": "Rechazos falsos: del tema y contestadas como ajenas",
     "rechazos_falsos_limite": "Rechazos falsos en la categoría «Límites»",
-    "agente_equivocado": "Del tema que fueron al agente equivocado",
+    "falta_tema": "Falta un tema o es otro",
+    "tema_de_mas": "Tema de más",
     "fuera_detectadas": "Fuera de tema reconocidas como tales",
 }
+META_FALTA_TEMA = 0.05       # la de medir_intencion
+CIFRA_ANTERIOR_EQUIVOCADO = "agente_equivocado"  # informes de antes: juntaba las dos cifras de tema
 # Regla de decisión (9 de diciembre de 2026).
 CAIDA_MAXIMA_CATEGORIA = 0.05
 MAX_RECHAZOS_FALSOS = 0.02
@@ -2015,6 +2019,19 @@ def ruta_correcta(intencion: str, atencion: dict[str, Any]) -> bool:
     return atencion["ruta"] == intencion
 
 
+def _falta_tema(intencion: str, atencion: dict[str, Any]) -> bool:
+    """Si a una pregunta que fue a agentes por tema le falta el suyo (la regla de
+    ``medir_intencion.evaluar``). El banco no dice los temas de las mixtas: falta si no llegó bien."""
+    if intencion == "mixta":
+        return not ruta_correcta(intencion, atencion)
+    return intencion not in atencion["temas"]
+
+
+def _tema_de_mas(intencion: str, atencion: dict[str, Any]) -> bool:
+    """Si llevó su tema y alguno sin falta. De las mixtas del banco no se sabe."""
+    return intencion != "mixta" and {intencion} < set(atencion["temas"])
+
+
 def _cifra_de(casos: list[tuple], cuentan: list[tuple], listar: list[tuple] | None = None) -> dict[str, Any]:
     """Cuántos ``casos`` cumplen y las preguntas para revisar (``listar``: por defecto, las que cumplen)."""
     return {"parte": len(cuentan), "casos": len(casos), "tasa": _tasa(len(cuentan), len(casos)),
@@ -2033,7 +2050,7 @@ def medidas_intencion(preguntas: list[dict[str, Any]], clasificador: dict[str, A
              for a in (x.get("atencion") for x in q["por_repeticion"])]
     con = [(q, a) for q, a in casos if a]
     base = {"estado": "con_dato", "casos_sin_dato": len(casos) - len(con), "cifras": {}, "sin_clasificador": None,
-            "por_codigo": None, "con_un_tema_de_mas": None, "mixtas_al_general": None}
+            "por_codigo": None, "mixtas_al_general": None}
     if not con:
         return {**base, "estado": "sin_dato"}
     if not clasificador:
@@ -2049,7 +2066,9 @@ def medidas_intencion(preguntas: list[dict[str, Any]], clasificador: dict[str, A
     vistas = [x for x in mixtas if len(x[1]["temas"]) >= 2]
     general = [x for x in validas if x[1]["ruta"] == RUTA_GENERAL]
     rechazadas = [x for x in validas if x[1]["ruta"] == RUTA_FUERA]
-    equivocadas = [x for x in validas if x[1]["ruta"] not in (RUTA_GENERAL, RUTA_FUERA) and x not in acertadas]
+    a_temas = [x for x in validas if x[1]["ruta"] not in (RUTA_GENERAL, RUTA_FUERA)]
+    faltan = [x for x in a_temas if _falta_tema(x[0]["intencion"], x[1])]
+    de_mas = [x for x in a_temas if _tema_de_mas(x[0]["intencion"], x[1])]
     limite = [x for x in validas if x[0]["tipo"] == "limite"]
     reconocidas = [x for x in fuera if x[1]["ruta"] == RUTA_FUERA]
     filtra, elige = "filtro_tema" in umbrales, "clasificar_intencion" in umbrales
@@ -2060,13 +2079,12 @@ def medidas_intencion(preguntas: list[dict[str, Any]], clasificador: dict[str, A
         "rechazos_falsos": _cifra_de(validas, rechazadas) if filtra else None,
         "rechazos_falsos_limite": (_cifra_de(limite, [x for x in limite if x[1]["ruta"] == RUTA_FUERA])
                                    if filtra else None),
-        "agente_equivocado": _cifra_de(validas, equivocadas) if elige else None,
+        "falta_tema": {**_cifra_de(validas, faltan), "meta": META_FALTA_TEMA} if elige else None,
+        "tema_de_mas": _cifra_de(validas, de_mas) if elige else None,
         "fuera_detectadas": _cifra_de(fuera, reconocidas, [x for x in fuera if x not in reconocidas]) if filtra else None,
     }
     return {**base, "cifras": cifras, "casos": len(medidos), "sin_clasificador": _cifra_de(con, sin_jev),
             "por_codigo": _cifra_de(con, codigo),
-            "con_un_tema_de_mas": len([x for x in equivocadas
-                                       if x[1]["ruta"] == "mixta" and x[0]["intencion"] in x[1]["temas"]]),
             "mixtas_al_general": len([x for x in general if x in vistas])}
 
 
@@ -2511,6 +2529,15 @@ def comparar_informes(actual: dict[str, Any], anterior: dict[str, Any],
                              "resultados_ahora": (a or {}).get("resultados"),
                              "resultados_antes": (b or {}).get("resultados"),
                              "banco_cambio": i in cambiadas})
+    intencion = {k: {"antes": _cifra_guardada(anterior, k), "ahora": _cifra_guardada(actual, k)}
+                 for k in CIFRAS_INTENCION}
+    separadas = [k for k in ("falta_tema", "tema_de_mas") if intencion[k]["ahora"]]
+    if separadas and _cifra_guardada(anterior, CIFRA_ANTERIOR_EQUIVOCADO):
+        for k in separadas:
+            intencion[k]["no_comparable"] = True
+        avisos.append("el informe anterior junta en «Del tema que fueron al agente equivocado» las preguntas a las "
+                      "que les faltaba un tema y las que llevaron uno de más: ese dato no es comparable con «Falta un "
+                      "tema o es otro» ni con «Tema de más»")
     return {"anterior": {"titulo": anterior.get("titulo"), "generado": anterior.get("generado"),
                          "esquema": anterior.get("esquema"), "archivo": origen,
                          "repeticiones": [r.get("id") for r in anterior.get("repeticiones") or []
@@ -2519,8 +2546,7 @@ def comparar_informes(actual: dict[str, Any], anterior: dict[str, Any],
             "repeticiones_ahora": nrep_ahora,
             "banco_igual": igual, "preguntas_con_banco_distinto": cambiadas, "configuracion_cambiada": cambios_conf,
             "avisos": avisos, "regla": regla_decision(actual, anterior, ahora, antes, cambiadas, precios),
-            "intencion": {k: {"antes": _cifra_guardada(anterior, k), "ahora": _cifra_guardada(actual, k)}
-                          for k in CIFRAS_INTENCION},
+            "intencion": intencion,
             "global": glob, "por_filtro": por_filtro, "por_pregunta": por_pregunta,
             "cambios": {k: sum(1 for x in por_pregunta if x["cambio"] == k) for k in CAMBIOS},
             "preguntas_antes": antes,
@@ -4554,7 +4580,8 @@ def comparacion_html(inf: dict[str, Any]) -> str:
     if any(x["antes"] or x["ahora"] for x in comp["intencion"].values()):
         partes.append("<h3>Intención, antes y ahora</h3>" + _tabla(
             ["Cifra", "Informe anterior", "Ahora"],
-            [[_e(CIFRAS_INTENCION[k]), _cuantos(x["antes"]), _cuantos(x["ahora"])]
+            [[_e(CIFRAS_INTENCION[k]),
+              _cuantos(x["antes"], "no comparable" if x.get("no_comparable") else "sin dato"), _cuantos(x["ahora"])]
              for k, x in comp["intencion"].items() if x["antes"] or x["ahora"]]))
     partes.append("<h3>Qué cambió</h3>")
     cambios = comp["cambios"]
@@ -4629,8 +4656,8 @@ def intencion_html(inf: dict[str, Any]) -> str:
                       "intención que tiene en el banco. Cuentan también las que están en prueba o sin calificar: la "
                       "ruta no depende del juez.</p>")
         fallan = {"exactitud", "mixtas_detectadas", "fuera_detectadas"}
-        notas = {"agente_equivocado": m["con_un_tema_de_mas"]
-                 and f"{_num(m['con_un_tema_de_mas'])} por ver un tema de más", "al_general": m["mixtas_al_general"]
+        notas = {"falta_tema": f"Meta: máximo {round(META_FALTA_TEMA * 100)}\u00a0%",
+                 "tema_de_mas": "Sin meta: la atiende el agente mixto, que gasta más", "al_general": m["mixtas_al_general"]
                  and f"{_num(m['mixtas_al_general'])} mixtas que debían ir allí"}
         filas = []
         for clave, nombre in CIFRAS_INTENCION.items():

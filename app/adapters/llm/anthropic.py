@@ -1,11 +1,12 @@
 import json
+import math
 import time
 
 import anthropic
 
 from app.adapters.llm.consumo import construir_consumo
 from app.adapters.llm.errores import ErrorProveedor, causa
-from app.adapters.llm.openai_compatible import TIEMPO_MAXIMO
+from app.adapters.llm.openai_compatible import PAUSA_CUOTA, TIEMPO_MAXIMO
 from app.config import settings
 from app.domain.models import Message, ModelReply, ToolCall, ToolSpec
 from app.domain.ports.llm_provider import LLMProvider, ProveedorNoDisponible
@@ -18,7 +19,18 @@ class AnthropicNoDisponible(ErrorProveedor, ProveedorNoDisponible):
 def _no_disponible(exc: anthropic.APIError) -> bool:
     if isinstance(exc, anthropic.APIConnectionError):  # incluye el plazo vencido
         return True
-    return isinstance(exc, anthropic.APIStatusError) and (exc.status_code == 429 or exc.status_code >= 500)
+    return isinstance(exc, anthropic.APIStatusError) and (exc.status_code in (402, 429) or exc.status_code >= 500)
+
+
+def _espera(exc: anthropic.APIError) -> float:
+    """Segundos de pausa tras un 429: los de retry-after o, si no viene o no se entiende, PAUSA_CUOTA."""
+    if not (isinstance(exc, anthropic.APIStatusError) and exc.status_code == 429):
+        return 0
+    try:
+        espera = float(exc.response.headers.get("retry-after"))
+    except (TypeError, ValueError):
+        return PAUSA_CUOTA
+    return espera if math.isfinite(espera) and espera >= 0 else PAUSA_CUOTA
 
 
 def _to_anthropic_messages(messages: list[Message]) -> list[dict]:
@@ -84,8 +96,10 @@ class AnthropicProvider(LLMProvider):
                 **kwargs,
             )
         except anthropic.APIError as exc:
-            error = AnthropicNoDisponible if _no_disponible(exc) else ErrorProveedor
-            raise error(f"anthropic: {causa(exc)}") from None
+            mensaje = f"anthropic: {causa(exc)}"
+            if _no_disponible(exc):
+                raise AnthropicNoDisponible(mensaje, _espera(exc)) from None
+            raise ErrorProveedor(mensaje) from None
 
         text = "".join(b.text for b in response.content if b.type == "text")
         tool_calls = [
