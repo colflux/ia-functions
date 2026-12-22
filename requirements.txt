@@ -25,3 +25,5 @@ faster-whisper==1.2.1
 PyYAML==6.0.2
 # JEV, el clasificador de tema e intención: la misma versión de evaluacion/requirements-juez.txt
 typesafe-sdk==0.7.2
+# httpx2: lo importa jev.py y lo trae typesafe-sdk; la versión instalada y probada
+httpx2==2.18.1

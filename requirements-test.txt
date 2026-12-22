@@ -25,4 +25,6 @@ boto3==1.35.36
 Pillow>=10
 PyYAML==6.0.2
 typesafe-sdk==0.7.2
+# httpx2: lo importa jev.py y lo trae typesafe-sdk; la versión instalada y probada
+httpx2==2.18.1
 pytest==8.3.3

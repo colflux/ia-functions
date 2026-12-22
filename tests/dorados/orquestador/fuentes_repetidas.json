@@ -104,6 +104,11 @@
     "source": "b.pdf",
     "content": "contenido de b.pdf",
     "score": 0.6
+   },
+   {
+    "source": "a.pdf",
+    "content": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxuno",
+    "score": 0.4
    }
   ],
   "tools_used": [

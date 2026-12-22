@@ -45,7 +45,7 @@ AFIRMACIONES = {"si", "dale", "claro", "bueno", "si por favor"}
 def _es_afirmacion(texto: str) -> bool:
     """Solo una afirmación corta, sin nada más: «sí, ¿cuánto metano hay?» no lo es."""
     plano = unicodedata.normalize("NFKD", texto.lower()).encode("ascii", "ignore").decode()
-    return " ".join(re.findall(r"[a-z]+", plano)) in AFIRMACIONES
+    return " ".join(re.findall(r"[a-z0-9]+", plano)) in AFIRMACIONES  # con números: «sí, 105» no es solo un sí
 
 
 def _tras_rechazo(turno: Turno) -> bool:

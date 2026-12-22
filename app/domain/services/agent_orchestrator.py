@@ -572,7 +572,7 @@ class AgentOrchestrator:
     def _dedupe_sources(sources: list[dict]) -> list[dict]:
         unique: dict[tuple, dict] = {}
         for s in sources:
-            key = (s["source"], s["content"][:80])
+            key = (s["source"], s["content"])  # el contenido entero: fragmentos de una misma página difieren
             if key not in unique or s["score"] > unique[key]["score"]:
                 unique[key] = s
         return sorted(unique.values(), key=lambda s: s["score"], reverse=True)

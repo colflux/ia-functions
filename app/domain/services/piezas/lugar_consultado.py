@@ -88,9 +88,14 @@ class LugarConsultado(Ajuste):
 
     def _nombres(self, sitios: list[dict], total: int) -> str:
         nombres = sorted({str(s.get("nombre")) for s in sitios})
-        # Faltan los nombres que no caben y los sitios que la búsqueda no entregó.
-        faltan = max(0, len(nombres) - self._max_opciones) + total - len(sitios)
-        return ", ".join(nombres[:self._max_opciones]) + (f" y {faltan} más" if faltan > 0 else "")
+        # Los nombres que no caben son otros nombres; los registros que la búsqueda no entregó pueden llevar
+        # el mismo nombre que los mostrados, así que se dicen aparte.
+        texto = ", ".join(nombres[:self._max_opciones])
+        if len(nombres) > self._max_opciones:
+            texto += f" y {len(nombres) - self._max_opciones} más"
+        if total > len(sitios):
+            texto += f" (se muestran {len(sitios)} de {total} registros)"
+        return texto
 
     def _buscar(self, herramienta: str, resultado: dict[str, Any], nombre: str,
                 niveles: dict[str, str]) -> tuple[list[dict], int]:
@@ -189,6 +194,8 @@ def _nivel(buscado: str, sitios: list[dict]) -> tuple[str, str] | None:
     """El nivel y su nombre en los datos, si lo buscado es exactamente el de la vereda, el municipio o el
     departamento de algún sitio encontrado."""
     nombre = pegado(buscado)
+    if not nombre:  # «!!!»: no tiene letras ni dígitos, y el vacío coincidiría con los niveles sin dato
+        return None
     return next(((nivel, s[nivel]) for nivel in ("departamento", "municipio", "vereda")
                  for s in sitios if pegado(s.get(nivel)) == nombre), None)
 

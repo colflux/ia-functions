@@ -320,7 +320,7 @@ def test_el_recorte_de_los_nombres_dice_cuantos_faltan(backend):
     _, visto = consultar("listar_sitios", filtro="Laguna", limite=50)
     assert visto["sitio_encontrado"].endswith("y 7 más")
     _, visto = consultar("listar_sitios", filtro="Laguna", limite=3)
-    assert visto["sitio_encontrado"] == "Laguna 1, Laguna 2, Laguna 3 y 9 más"
+    assert visto["sitio_encontrado"] == "Laguna 1, Laguna 2, Laguna 3 (se muestran 3 de 12 registros)"
 
 
 @pytest.mark.parametrize("argumentos, llamadas", [
@@ -338,3 +338,35 @@ def test_no_busca_mas_veces(backend, argumentos, llamadas):
 
     LugarConsultado(Contadas(), 5).ajustar("consultar_mediciones", {"sin_datos": True}, argumentos)
     assert hechas == ["listar_sitios"] * llamadas
+
+
+def test_registros_del_mismo_nombre_no_se_cuentan_como_nombres_distintos():
+    sitios = [sitio(n, "Pozo", municipio="Sumapaz") for n in range(50)]
+    texto = pieza._nombres(sitios, 60)
+    assert texto == "Pozo (se muestran 50 de 60 registros)"
+
+
+def test_nombres_que_no_caben_se_cuentan_como_nombres():
+    sitios = [sitio(n, f"Pozo {chr(65 + n)}") for n in range(7)]
+    assert pieza._nombres(sitios, 7) == "Pozo A, Pozo B, Pozo C, Pozo D, Pozo E y 2 más"
+
+
+def test_nivel_sin_letras_ni_digitos_no_coincide_con_nada():
+    from app.domain.services.piezas.lugar_consultado import _nivel
+    sitios = [sitio(1, "Pozo A"), sitio(2, "Pozo B", municipio="Sumapaz", vereda="Alta", departamento="Meta")]
+    assert _nivel("!!!", sitios) is None
+    assert _nivel("¡¿?", sitios) is None
+
+
+@pytest.mark.parametrize("herramienta,argumentos", [
+    ("consultar_mediciones", {"sitio": "!!!", "gas": "CO2"}),
+    ("consultar_promedio", {"sitio": "!!!", "variable": "CO2"}),
+    ("consultar_ultima_medicion", {"sitio": "!!!", "variable": "CO2"}),
+])
+def test_buscar_signos_no_produce_nota_de_lugar(backend, herramienta, argumentos):
+    # Sitios sin departamento, municipio ni vereda: antes «!!!» coincidía con ellos y pedía departamento='None'.
+    backend[0].extend([sitio(n, f"Laguna {n}") for n in range(1, 4)])
+    _, visto = consultar(herramienta, **argumentos)
+    assert not {"lugar_no_es_sitio", "repetir_con_numero", "en_otro_lugar"} & set(visto)
+    assert "None" not in str(visto.get("lugar_no_es_sitio", ""))
+    assert "departamento='None'" not in str(visto)

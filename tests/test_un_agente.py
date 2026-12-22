@@ -234,3 +234,14 @@ def test_el_si_al_excel_tiene_prioridad_sobre_la_bienvenida():
 def test_sin_ruta_fuera_nada_cambia():
     turno = Turno("sí", historial=[Message("assistant", RECHAZO)], texto_fuera=None)
     assert RespuestasFijasCortas().decidir(turno) is None
+
+
+@pytest.mark.parametrize("texto", ["sí, 105", "sí 105", "sí, ¿cuánto metano hay?", "si 7"])
+def test_un_si_con_numero_tras_el_rechazo_sigue_su_camino(texto):
+    turno = Turno(texto, historial=[Message("assistant", RECHAZO)], texto_fuera=RECHAZO)
+    assert RespuestasFijasCortas().decidir(turno) is None
+
+
+def test_un_si_solo_tras_el_rechazo_recibe_la_bienvenida_corta():
+    turno = Turno("Sí.", historial=[Message("assistant", RECHAZO)], texto_fuera=RECHAZO)
+    assert RespuestasFijasCortas().decidir(turno).texto == BIENVENIDA_CORTA
