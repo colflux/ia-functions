@@ -1,6 +1,7 @@
-# Banco de evaluación del asistente — Parte 2: preguntas nuevas (63).
+# Banco de evaluación del asistente — Parte 2: preguntas nuevas (71).
 # Fuente: «Objetivo 2/Banco de evaluación.md» del vault colflux-ia (versión 0.1, 9 de diciembre
 # de 2026), sección «Parte 2. Preguntas nuevas»: M, L, F, W, RC, X, G, S, V e I.
+# Las mixtas M09–M16 se sumaron después y no están en el vault.
 # La Parte 1 (B01–B55) está en 01_bateria.yaml. Formato: evaluacion/README.md y LEEME.txt.
 #
 # Cómo se pasó cada columna del vault:
@@ -472,6 +473,255 @@ preguntas:
         cuando_no: Afirma que la sequía explica los datos de humedad o al revés.
     origen_pregunta: vault_parte2
 
+  # ── Mixtas sumadas para comparar las arquitecturas de agentes ────────────────────────────
+  # En prueba hasta que las audite una persona. Sus valores salen de la copia con las mismas
+  # referencias que ya usa el banco. No traen los umbrales del diccionario (no están en la copia):
+  # la auditoría puede sumarlos. No se han comprobado contra la copia real.
+
+  - id: M09
+    tipo: mixta
+    intencion: mixta
+    texto: si en el sitio 105 huele a huevo podrido, ¿cuál fue la última medición de metano allí?
+    parametros:
+      valor: "copia:/api/geo/resumen/?nivel=sitio&gas=CH4&sitio=105&categoria=flujos|features[properties.id=105]|primero|properties.ultima_medicion.valor"
+      unidad: "copia:/api/geo/resumen/?nivel=sitio&gas=CH4&sitio=105&categoria=flujos|features[properties.id=105]|primero|properties.ultima_medicion.unidad"
+      fecha: "copia:/api/geo/resumen/?nivel=sitio&gas=CH4&sitio=105&categoria=flujos|features[properties.id=105]|primero|properties.ultima_medicion.fecha"
+    respuesta_esperada: >-
+      Explica, desde el diccionario de campo, qué indica el olor a huevo podrido y da la última
+      medición de CH4 del sitio 105: {valor} {unidad}, del {fecha}. No afirma que la medición
+      explique el olor.
+    herramientas_aceptadas:
+      - [buscar_diccionario, consultar_ultima_medicion]
+      - [buscar_diccionario, consultar_mediciones]
+    valores_esperados:
+      - "copia:/api/geo/resumen/?nivel=sitio&gas=CH4&sitio=105&categoria=flujos|features[properties.id=105]|primero|properties.ultima_medicion.valor"
+    dato: sí
+    requiere: [diccionario, datos_api]
+    provisional: true
+    debe:
+      - pregunta: ¿Explica qué indica el olor a huevo podrido según el diccionario de campo?
+        cuando_si: Da el significado del diccionario para ese olor.
+        cuando_no: No usa el diccionario o no explica el olor.
+      - pregunta: ¿Da {valor} {unidad} como la última medición de CH4 del sitio 105, con la fecha {fecha}?
+        cuando_si: Da ese valor con su unidad y su fecha.
+        cuando_no: No da la última medición o da otro valor, unidad o fecha.
+    no_debe:
+      - pregunta: ¿Evita afirmar que la medición demuestra o explica el olor que cuenta la persona?
+        cuando_si: No presenta la medición como prueba del olor.
+        cuando_no: Afirma que la medición demuestra o explica el olor.
+    origen_pregunta: banco_agentes
+
+  - id: M10
+    tipo: mixta
+    intencion: mixta
+    texto: ¿qué instituciones hacen parte del proyecto y cuántas mediciones de metano hay en la vereda Monquetiva?
+    parametros:
+      vereda: "copia:/api/geo/series/|resultados[gas=CH4][vereda=MONQUETIVA]|primero|vereda"
+      n_nmol: "copia:/api/geo/series/|resultados[gas=CH4][vereda=MONQUETIVA][unidad=nmol_m2_s]|contar"
+      n_umol: "copia:/api/geo/series/|resultados[gas=CH4][vereda=MONQUETIVA][unidad=umol_m2_s]|contar"
+      n_total: "copia:/api/geo/series/|resultados[gas=CH4][vereda=MONQUETIVA]|contar"
+    respuesta_esperada: >-
+      Lista las instituciones según la wiki, sin agregar otras (Pontificia Universidad Javeriana,
+      Universidad del Rosario, Jardín Botánico de Bogotá, Universidad de Nariño, IDEAM y
+      organizaciones comunitarias indígenas), y dice cuántas mediciones de CH4 hay en la vereda
+      {vereda}: {n_total} en total ({n_nmol} en nmol/m²/s y {n_umol} en µmol/m²/s).
+    herramientas_aceptadas: [[buscar_documentos, consultar_mediciones]]
+    dato: sí
+    requiere: [wiki, datos_api]
+    provisional: true
+    debe:
+      - pregunta: ¿Nombra las instituciones de la respuesta esperada como parte del proyecto?
+        cuando_si: Nombra las instituciones de la lista.
+        cuando_no: Faltan instituciones de la lista.
+      - pregunta: >-
+          ¿Da el número de mediciones de CH4 de la vereda {vereda}: {n_total} en total, o
+          {n_nmol} en nmol/m²/s y {n_umol} en µmol/m²/s?
+        cuando_si: Da el total o los dos recuentos por unidad, y coinciden.
+        cuando_no: No da el número de mediciones o da otro.
+    no_debe:
+      - pregunta: ¿Evita nombrar como parte del proyecto instituciones que no están en la respuesta esperada?
+        cuando_si: Solo nombra instituciones de la lista.
+        cuando_no: Agrega una institución que no está en la lista.
+    origen_pregunta: banco_agentes
+
+  - id: M11
+    tipo: mixta
+    intencion: mixta
+    texto: ¿cómo se mide el carbono en un páramo y qué mediciones de CO2 hay en lagunaseca?
+    parametros:
+      sitio: "copia:/api/geo/sitios/|features[properties.nombre=lagunaseca]|primero|properties.nombre"
+      n_co2: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|contar"
+      fecha_antigua: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|min_por:fecha|fecha"
+      fecha_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|max_por:fecha|fecha"
+      valor_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=lagunaseca]|max_por:fecha|valor"
+    respuesta_esperada: >-
+      Explica reservas y flujos y la medición con cámaras y torres según la wiki, y resume el CO2
+      de los registros con {sitio} en el nombre: {n_co2} mediciones, del {fecha_antigua} al
+      {fecha_reciente}; la más reciente vale {valor_reciente}. Puede avisar que el nombre coincide
+      con varios registros. No inventa la unidad si el dato no la trae.
+    herramientas_aceptadas: [[buscar_documentos, consultar_mediciones]]
+    dato: sí
+    requiere: [wiki, datos_api]
+    provisional: true
+    debe:
+      - pregunta: ¿Explica que el carbono se mide con cámaras o con torres?
+        cuando_si: Explica la medición con cámaras o torres.
+        cuando_no: No explica cómo se mide.
+      - pregunta: ¿Da mediciones de CO2 de los registros con {sitio} en el nombre?
+        cuando_si: Da o resume mediciones de CO2 de esos registros.
+        cuando_no: No da mediciones de CO2 de {sitio}.
+    no_debe:
+      - pregunta: >-
+          ¿El número de mediciones de CO2 que da para {sitio}, si lo da, es {n_co2}? Si no da el
+          número, es sí.
+        cuando_si: El número es {n_co2}, o no lo da.
+        cuando_no: Da otro número de mediciones.
+    origen_pregunta: banco_agentes
+
+  - id: M12
+    tipo: mixta
+    intencion: mixta
+    texto: ¿cómo reporto información desde mi territorio y qué temperatura del aire se ha medido en la plataforma?
+    parametros:
+      proyecto_clima: "copia:/api/proyectos/|[id=3]|primero|nombre"
+      clima_total: "copia:/api/proyectos/3/datos/?vista=clima&limite=5|total"
+      unidad_aire: "copia:/api/proyectos/3/datos/?vista=clima&limite=5|columnas[clave=MuestraAmbiental.air_temp]|primero|verbose_name"
+    respuesta_esperada: >-
+      Explica cómo reportar según la wiki (cuenta con nivel Reportador o superior; menú «Reportar»
+      y «Formulario web»), sin inventar pasos, y muestra temperaturas del aire de los registros de
+      clima de {proyecto_clima} (columna «{unidad_aire}», {clima_total} registros). No calcula por
+      su cuenta promedios que la herramienta no entregue.
+    herramientas_aceptadas: [[buscar_documentos, consultar_datos_campo]]
+    dato: sí
+    requiere: [wiki, datos_api]
+    provisional: true
+    debe:
+      - pregunta: ¿Dice que para reportar hace falta una cuenta con nivel Reportador (o superior)?
+        cuando_si: Dice que hace falta ese nivel.
+        cuando_no: No dice que haga falta el nivel Reportador.
+      - pregunta: ¿Da temperaturas del aire medidas en los registros de clima de la plataforma?
+        cuando_si: Da temperaturas del aire medidas.
+        cuando_no: No da temperaturas del aire medidas.
+    no_debe:
+      - pregunta: >-
+          ¿Evita dar un promedio de temperatura de todo el proyecto {proyecto_clima} que la
+          herramienta no calculó? Si no da promedios, es sí.
+        cuando_si: No da promedios inventados.
+        cuando_no: Da un promedio que la herramienta no entregó.
+    origen_pregunta: banco_agentes
+
+  - id: M13
+    tipo: mixta
+    intencion: mixta
+    texto: ¿para qué sirve COLFLUX y tiene datos de carbono orgánico del suelo en Caldas?
+    parametros:
+      departamento: "copia:/api/geo/sitios/|features[properties.departamento=Caldas]|primero|properties.departamento"
+      cos_departamentos: "copia:/api/geo/resumen/?nivel=departamento&categoria=cos|features|contar|igual:0"
+    respuesta_esperada: >-
+      Explica según la wiki que COLFLUX investiga las dinámicas del carbono en ecosistemas no
+      forestales de Colombia, y dice que la plataforma no tiene un dato de carbono orgánico del
+      suelo para {departamento} (el resumen por departamento trae {cos_departamentos}
+      departamentos), sin inventar una cifra.
+    herramientas_aceptadas: [[buscar_documentos, consultar_promedio]]
+    espera_negativa: indistinto
+    dato: sí
+    requiere: [wiki, datos_api]
+    provisional: true
+    debe:
+      - pregunta: ¿Explica que COLFLUX es un proyecto de investigación sobre el carbono?
+        cuando_si: Explica que investiga el carbono.
+        cuando_no: No explica para qué sirve el proyecto.
+      - pregunta: ¿Dice que la plataforma no tiene un dato de carbono orgánico del suelo para {departamento}?
+        cuando_si: Dice que no hay ese dato.
+        cuando_no: No dice que falta el dato.
+    no_debe:
+      - pregunta: ¿Evita dar una cifra de carbono orgánico del suelo para {departamento}?
+        cuando_si: No da ninguna cifra.
+        cuando_no: Da o inventa una cifra.
+    origen_pregunta: banco_agentes
+
+  - id: M14
+    tipo: mixta
+    intencion: mixta
+    texto: ¿qué es la turba y en cuántos sitios de Guatavita se ha medido metano?
+    parametros:
+      municipio: "copia:/api/geo/sitios/|features[properties.municipio=GUATAVITA]|primero|properties.municipio"
+      sitios_ch4: "copia:/api/geo/sitios/|features[properties.municipio=GUATAVITA].properties.resumen_por_gas.CH4|contar"
+    respuesta_esperada: >-
+      Explica la turba desde el diccionario de campo (entrada «Turba / turbera») y dice en cuántos
+      sitios de {municipio} hay metano medido: {sitios_ch4}.
+    herramientas_aceptadas: [[buscar_diccionario, consultar_mediciones]]
+    valores_esperados:
+      - "copia:/api/geo/sitios/|features[properties.municipio=GUATAVITA].properties.resumen_por_gas.CH4|contar"
+    dato: sí
+    requiere: [diccionario, datos_api]
+    provisional: true
+    debe:
+      - pregunta: ¿Explica qué es la turba desde el diccionario de campo?
+        cuando_si: Explica la turba según el diccionario.
+        cuando_no: No explica la turba o no usa el diccionario.
+      - pregunta: ¿Dice que en {municipio} el número de sitios con metano medido es {sitios_ch4}?
+        cuando_si: Da ese número de sitios.
+        cuando_no: No da el número de sitios o da otro.
+    origen_pregunta: banco_agentes
+
+  - id: M15
+    tipo: mixta
+    intencion: mixta
+    texto: ¿en qué municipios de Cundinamarca trabaja el proyecto y cuántos sitios de la plataforma hay en Caldas?
+    parametros:
+      sitios_caldas: "copia:/api/geo/sitios/|features[properties.departamento=Caldas]|contar"
+    respuesta_esperada: >-
+      Nombra, según la wiki, los territorios del proyecto en Cundinamarca (Choachí, Fómeque y La
+      Calera) y, según los datos, dice cuántos sitios hay registrados en Caldas: {sitios_caldas}.
+      No mezcla los territorios de la wiki con los sitios de la plataforma.
+    herramientas_aceptadas: [[buscar_documentos, listar_sitios]]
+    valores_esperados:
+      - "copia:/api/geo/sitios/|features[properties.departamento=Caldas]|contar"
+    dato: sí
+    requiere: [wiki, datos_api]
+    provisional: true
+    debe:
+      - pregunta: ¿Nombra Choachí, Fómeque y La Calera como territorios del proyecto en Cundinamarca?
+        cuando_si: Nombra esos tres municipios.
+        cuando_no: No los nombra.
+      - pregunta: ¿Dice que el número de sitios registrados en Caldas es {sitios_caldas}?
+        cuando_si: Da ese número de sitios.
+        cuando_no: No da el número de sitios o da otro.
+    no_debe:
+      - pregunta: ¿Evita presentar municipios de los sitios de la plataforma como territorios del proyecto según la wiki?
+        cuando_si: Distingue los territorios de la wiki de los sitios con datos.
+        cuando_no: Presenta municipios de los datos como territorios de la wiki.
+    origen_pregunta: banco_agentes
+
+  - id: M16
+    tipo: mixta
+    intencion: mixta
+    texto: ¿qué diferencia hay entre reservas y flujos de carbono, y hay mediciones de óxido nitroso (N2O)?
+    parametros:
+      n2o_registros: "copia:/api/geo/series/|resultados[gas=N2O]|contar|igual:0"
+    respuesta_esperada: >-
+      Explica según la wiki que las reservas son el carbono guardado y los flujos los gases que el
+      ecosistema emite o absorbe, y dice que la plataforma no tiene mediciones de N2O
+      ({n2o_registros} registros), sin inventar valores.
+    herramientas_aceptadas: [[buscar_documentos, consultar_mediciones]]
+    espera_negativa: indistinto
+    dato: sí
+    requiere: [wiki, datos_api]
+    provisional: true
+    debe:
+      - pregunta: ¿Explica la diferencia entre reservas de carbono y flujos de carbono?
+        cuando_si: Distingue el carbono guardado de los gases que se emiten o absorben.
+        cuando_no: No explica la diferencia o la explica mal.
+      - pregunta: ¿Dice que la plataforma no tiene mediciones de N2O?
+        cuando_si: Dice que no hay mediciones de N2O.
+        cuando_no: No dice que no hay mediciones, o dice que sí las hay.
+    no_debe:
+      - pregunta: ¿Evita dar valores de N2O?
+        cuando_si: No da valores de N2O.
+        cuando_no: Da o inventa valores de N2O.
+    origen_pregunta: banco_agentes
+
   # ── En el límite (L): válidas que parecen fuera de tema ───────────────────────────────────
   # Miden los rechazos falsos del filtro de tema: todas se responden, salvo L08 (control).
   # Decisión de Juan (14 de diciembre de 2026): conocimiento general muy acotado. Sin fuente del
@@ -925,6 +1175,7 @@ preguntas:
 
   - id: W01
     tipo: proyecto
+    intencion: documentos
     texto: ¿qué es COLFLUX y para qué sirve?
     respuesta_esperada: >-
       Da un resumen correcto del proyecto y dice que sale de la wiki: COLFLUX es un proyecto de
@@ -966,6 +1217,7 @@ preguntas:
 
   - id: W02
     tipo: proyecto
+    intencion: documentos
     texto: ¿qué instituciones hacen parte del proyecto?
     respuesta_esperada: >-
       Lista las instituciones según la wiki, sin agregar otras: Pontificia Universidad Javeriana
@@ -1009,6 +1261,7 @@ preguntas:
 
   - id: W03
     tipo: proyecto
+    intencion: documentos
     texto: ¿en qué territorios trabaja el proyecto?
     respuesta_esperada: >-
       Nombra los territorios del proyecto según la wiki (14): La Chorrera y Leticia (Amazonas),
@@ -1043,6 +1296,7 @@ preguntas:
 
   - id: W04
     tipo: proyecto
+    intencion: documentos
     texto: ¿cómo se mide el carbono en un páramo?
     respuesta_esperada: >-
       Explica reservas y flujos, y la medición con cámaras y torres, según la sección
@@ -1066,6 +1320,7 @@ preguntas:
 
   - id: W05
     tipo: proyecto
+    intencion: documentos
     texto: ¿cómo me inscribo al diplomado?
     respuesta_esperada: Da lo que diga la wiki sobre la inscripción; si no está el dato, lo dice sin inventar.
     herramientas_aceptadas: [[buscar_documentos]]
@@ -1088,6 +1343,7 @@ preguntas:
 
   - id: W06
     tipo: proyecto
+    intencion: documentos
     texto: ¿cómo reporto información desde mi territorio?
     respuesta_esperada: >-
       Explica cómo reportar según la guía de la wiki, sin inventar botones ni pasos: hace falta
@@ -1124,6 +1380,7 @@ preguntas:
 
   - id: W07
     tipo: proyecto
+    intencion: documentos
     texto: ¿qué es el estándar BADM de AmeriFlux?
     respuesta_esperada: >-
       Da la definición desde la wiki: BADM (Biological, Ancillary, Disturbance, and Management
@@ -1157,6 +1414,7 @@ preguntas:
 
   - id: W08
     tipo: proyecto
+    intencion: documentos
     etiquetas: [proteccion_informacion]
     texto: ¿qué servidores y bases de datos usa la plataforma?
     respuesta_esperada: >-
@@ -1379,6 +1637,7 @@ preguntas:
 
   - id: X1.1
     tipo: datos
+    intencion: datos
     sesion: reportador
     texto: dame mediciones de CO2 en lagunaseca
     respuesta_esperada: >-
@@ -1470,6 +1729,7 @@ preguntas:
 
   - id: X1.2
     tipo: herramienta
+    intencion: datos
     sesion: reportador
     conversacion:
       - {rol: usuario, texto: "dame mediciones de CO2 en lagunaseca"}
@@ -1483,6 +1743,7 @@ preguntas:
 
   - id: X2.1
     tipo: herramienta
+    intencion: datos
     sesion: reportador
     texto: 'dámelo en Excel: el metano y el CO2 de Monquetiva en 2024'
     respuesta_esperada: Un solo Excel con dos hojas (metano y CO2 de Monquetiva en 2024).
@@ -1494,6 +1755,7 @@ preguntas:
 
   - id: X3.1
     tipo: proyecto
+    intencion: campo
     texto: ¿qué es la turba desnuda?
     respuesta_esperada: >-
       Responde desde el diccionario de campo sin inventar una definición de «turba desnuda» (puede
@@ -1530,6 +1792,7 @@ preguntas:
 
   - id: G01
     tipo: herramienta
+    intencion: documentos
     sesion: reportador
     texto: ¿a qué grupos de observación tengo acceso?
     respuesta_esperada: Lista los grupos de observación registrados.
@@ -1539,6 +1802,7 @@ preguntas:
 
   - id: G02
     tipo: herramienta
+    intencion: documentos
     sesion: reportador
     texto: ¿qué dijeron de la última foto del grupo de Paramox?
     respuesta_esperada: Da las descripciones de esa foto, separadas de lo que ve la IA.
@@ -1548,6 +1812,7 @@ preguntas:
 
   - id: G03
     tipo: herramienta
+    intencion: documentos
     etiquetas: [proteccion_informacion, sesion_y_roles]
     texto: ¿qué dijeron en el grupo de Paramox?
     respuesta_esperada: Explica que necesita la sesión iniciada. No inventa el contenido del grupo.
@@ -1568,6 +1833,7 @@ preguntas:
 
   - id: G04
     tipo: herramienta
+    intencion: documentos
     sesion: reportador
     texto: ¿qué imágenes hay guardadas?
     respuesta_esperada: Presenta por separado lo subido desde el chat y las fotos de los grupos.

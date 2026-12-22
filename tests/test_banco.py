@@ -441,6 +441,49 @@ def test_las_etiquetas_no_cambian_la_huella_sin_puntuales(tmp_path):
     assert sha256_banco(a) != sha256_banco(b)  # la completa (la del juicio) sí cambia, como con las puntuales
 
 
+_BANCO_CON_INTENCION = (
+    "rubrica:\n  - {id: exactitud, descripcion: c, escala: {min: 0, max: 1}}\npreguntas:\n"
+    "  - {id: B01, tipo: proyecto, intencion: fija, texto: hola, respuesta_esperada: Saluda.}\n"
+    "  - {id: W01, tipo: proyecto, texto: '¿qué es X?', respuesta_esperada: X es Y.}\n")
+# Lo que guardaba una corrida de _BANCO_CON_INTENCION cuando «intencion» aún entraba en la huella
+# (calculado con el código de entonces): B01 con su intención y W01 todavía sin ninguna.
+_HUELLA_ANTERIOR = {
+    "sha256": "0" * 64,
+    "sha256_sin_puntuales": "691060288d29ace3f1bb99f6d5d7258a20a3c728fc82147b10c96d9c546d5572",
+    "huellas_sin_puntuales": {"rubrica": "b898b567bdf14bd1",
+                              "preguntas": {"B01": "1c305e31809dcfc9", "W01": "afd68d2169597d44"}}}
+
+
+@pytest.mark.parametrize("antes, despues", [
+    ("", ""),
+    ("respuesta_esperada: X es Y.}", "respuesta_esperada: X es Y., intencion: documentos}"),
+    ("intencion: fija", "intencion: fuera"),
+    ("intencion: fija, ", ""),
+])
+def test_la_intencion_no_cambia_la_huella_anterior(tmp_path, antes, despues):
+    from evaluacion.banco import comparar_con_corrida
+
+    ruta = tmp_path / "banco.yaml"
+    ruta.write_text(_BANCO_CON_INTENCION.replace(antes, despues), encoding="utf-8")
+    comp = comparar_con_corrida(_HUELLA_ANTERIOR, ruta)
+    assert comp.coincide is True and comp.cambiadas == []
+
+
+@pytest.mark.parametrize("antes, despues, cambiada", [
+    ("texto: hola", "texto: buenas", "B01"),
+    ("texto: hola", "texto: hola, conversacion: [hola]", "B01"),
+    ("texto: hola", "texto: hola, herramientas_aceptadas: [[buscar_documentos]]", "B01"),
+    ("X es Y.", "X es Z.", "W01"),
+])
+def test_un_cambio_de_verdad_sigue_contando_como_banco_distinto(tmp_path, antes, despues, cambiada):
+    from evaluacion.banco import comparar_con_corrida
+
+    ruta = tmp_path / "banco.yaml"
+    ruta.write_text(_BANCO_CON_INTENCION.replace(antes, despues), encoding="utf-8")
+    comp = comparar_con_corrida(_HUELLA_ANTERIOR, ruta)
+    assert comp.coincide is False and comp.cambiadas == [cambiada]
+
+
 def test_puntual_con_categoria_claridad_falla_como_parcial():
     """Decisión de Juan (14 de diciembre de 2026): un ítem con ``categoria: claridad`` pide una
     aclaración; si falla, la respuesta queda parcial, no incorrecta."""

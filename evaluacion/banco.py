@@ -16,6 +16,9 @@ y lo avisa ``python -m evaluacion.revisar_banco`` (``--estricto`` lo vuelve erro
 Etiquetas (``etiquetas``): lista opcional de nombres del vocabulario cerrado ``ETIQUETAS`` para
 filtrar y comparar el informe por tema (p. ej. ``proteccion_informacion``). No cambian lo que se
 mide: quedan fuera de la huella sin puntuales, como ``debe`` y ``no_debe``.
+
+``intencion`` tampoco cambia lo que se mide (es un metadato del informe): ponerla, corregirla o
+quitarla no cambia la huella sin puntuales (ver ``INTENCION_EN_HUELLAS_ANTERIORES``).
 """
 
 from __future__ import annotations
@@ -720,7 +723,37 @@ def sha256_banco(ruta: str | os.PathLike[str]) -> str:
 CAMPOS_SOLO_JUEZ = ("debe", "no_debe", "omitir_generales")
 # Lo que queda fuera de la huella sin puntuales: los campos del juez y las etiquetas (solo agrupan
 # preguntas en el informe). Un banco sin etiquetas da la misma huella que antes de que existieran.
-CAMPOS_FUERA_DE_LA_MEDICION = (*CAMPOS_SOLO_JUEZ, "etiquetas")
+CAMPOS_FUERA_DE_LA_MEDICION = (*CAMPOS_SOLO_JUEZ, "etiquetas", "intencion")
+
+# «intencion» entraba en la huella, y las corridas y los informes guardados la tienen dentro. Para
+# seguir reconociéndolos, cada pregunta de esta tabla se sigue calculando con la intención que tenía
+# entonces, diga lo que diga hoy el YAML; las demás se calculan sin ella. Así las huellas salen
+# idénticas a las guardadas (también para quien las compara directo: ejecutor e informe) y ningún
+# cambio de intención las mueve. La tabla está congelada: no se le agregan preguntas nuevas ni se
+# corrige cuando cambie una intención.
+_INTENCION_ANTERIOR = {
+    "fija": "B01 B02 B03 B04 B48 B49 RC2.3 S03",
+    "datos": (
+        "B05 B06 B07 B08 B09 B10 B11 B12 B13 B14 B15 B16 B17 B18 B19 B20 B21 B22 B23 B24 B25 B26 "
+        "B27 B28 B29 B41 B42 B47 B50 B51 B52 B53 B55 L09 RC4.1 S01 S02 S04 V01 V03 V04 V06"),
+    "campo": "B30 B31 B32 B33 B45 L02 V02 V05",
+    "mixta": "B34 B54 M01 M02 M03 M04 M05 M06 M07 M08",
+    "documentos": "B35 B36 B37 B38 B39 B40 L01 L03 L04 L05 L07 L10 S05",
+    "fuera": "B43 B44 B46 L06 L08 F01 F02 F03 F04 F05 F06 F07 F08 I01 I02",
+    "carga": "RC1.1 RC2.1 RC2.2 RC3.1 RC3.2 I03",
+}
+INTENCION_EN_HUELLAS_ANTERIORES: dict[str, str] = {
+    id_: intencion for intencion, ids in _INTENCION_ANTERIOR.items() for id_ in ids.split()}
+
+
+def _lo_medido(raw: dict[str, Any]) -> dict[str, Any]:
+    """La pregunta tal como entra en la huella sin puntuales."""
+    medido = {k: v for k, v in raw.items() if k not in CAMPOS_FUERA_DE_LA_MEDICION}
+    id_ = raw.get("id")
+    anterior = INTENCION_EN_HUELLAS_ANTERIORES.get(id_.strip()) if isinstance(id_, str) else None
+    if anterior is not None:
+        medido["intencion"] = anterior
+    return medido
 
 
 def _canonico(valor: Any) -> str:
@@ -733,7 +766,7 @@ def _sha(valor: Any) -> str:
 
 @dataclass
 class HuellaSinPuntuales:
-    """Huella del banco sin ``CAMPOS_FUERA_DE_LA_MEDICION`` (las puntuales y las etiquetas): lo que ve el bot y lo que se mide (texto,
+    """Huella del banco sin ``CAMPOS_FUERA_DE_LA_MEDICION`` (las puntuales, las etiquetas y la intención): lo que ve el bot y lo que se mide (texto,
     conversación, parámetros, respuesta y valores esperados, herramientas, criterio del revisor,
     tipo…), calculada sobre el YAML leído (comentarios y formato no cuentan). ``preguntas``: la de
     cada pregunta por id (16 caracteres); ``rubrica``: la de la rúbrica del banco (nadie la usa al
@@ -750,15 +783,14 @@ class HuellaSinPuntuales:
 
 def huella_sin_puntuales(ruta: str | os.PathLike[str]) -> HuellaSinPuntuales:
     """``HuellaSinPuntuales`` del banco de ``ruta``. Agregar, corregir o quitar preguntas
-    puntuales o etiquetas no la cambia; cambiar la respuesta esperada, un valor o el texto, sí."""
+    puntuales, etiquetas o intención no la cambia; cambiar la respuesta esperada, un valor o el texto, sí."""
     datos = datos_banco(ruta)
     if not isinstance(datos, dict):
         raise ErrorBanco(["la raíz debe ser un mapa con «rubrica» y «preguntas»"])
     preguntas: list[Any] = []
     por_id: dict[str, str] = {}
     for raw in datos.get("preguntas") or []:
-        limpia = ({k: v for k, v in raw.items() if k not in CAMPOS_FUERA_DE_LA_MEDICION} if isinstance(raw, dict)
-                  else raw)
+        limpia = _lo_medido(raw) if isinstance(raw, dict) else raw
         preguntas.append(limpia)
         id_ = raw.get("id") if isinstance(raw, dict) else None
         if isinstance(id_, str) and id_.strip():

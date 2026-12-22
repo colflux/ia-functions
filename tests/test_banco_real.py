@@ -10,19 +10,22 @@ son válidas sin red.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
 
 import pytest
+import yaml
 
-from evaluacion.banco import cargar_banco
+from evaluacion.banco import cargar_banco, comparar_con_corrida, datos_banco
 from evaluacion.capturar_api import ruta_permitida
 from evaluacion.copia_api import FORMATO, PREFIJO, _TOKEN, cargar_copia, es_referencia, ruta_de, sha256_respuestas
 
 CARPETA = Path(__file__).parent.parent / "evaluacion" / "banco"
 NUEVAS = CARPETA / "02_nuevas.yaml"
 
+MIXTAS_SIN_AUDITAR = tuple(f"M{n:02d}" for n in range(9, 17))
 _OPERACIONES = {"contar", "unicos", "primero", "ultimo", "min", "max", "promedio"}
 
 
@@ -80,8 +83,8 @@ def test_nuevas_cuentas_por_seccion():
     for p in banco.preguntas:
         seccion = re.match(r"[A-Z]+", p.id).group(0)
         por_seccion[seccion] = por_seccion.get(seccion, 0) + 1
-    # «Resumen» del vault: 63 preguntas nuevas.
-    assert por_seccion == {"M": 8, "L": 10, "F": 8, "W": 8, "RC": 7, "X": 4, "G": 4, "S": 5, "V": 6, "I": 3}
+    # «Resumen» del vault: 63 preguntas nuevas, más las mixtas M09–M16.
+    assert por_seccion == {"M": 16,"L": 10, "F": 8, "W": 8, "RC": 7, "X": 4, "G": 4, "S": 5, "V": 6, "I": 3}
 
 
 # Copia sintética con la forma del backend; valores inventados solo para la prueba. Imita la forma
@@ -183,7 +186,7 @@ def test_nuevas_se_preparan_sin_errores_del_banco(copia):
     # Grupos de Telegram: prueba manual. «confirmo»: nunca se envía.
     assert sorted(sel.omitidas_por_pieza["telegram_grupo"]) == ["G01", "G02", "G04"]
     assert sel.omitidas_por_pieza["confirmo"] == ["RC2.3"]
-    assert len(preparadas) == 63 - 4
+    assert len(preparadas) == 71 - 4
     assert preparadas["S01"].relleno.valores_esperados == [2.75]
     assert preparadas["V06"].relleno.valores_esperados == [12.5]
     assert preparadas["V03"].relleno.valores_esperados == [1]
@@ -218,10 +221,11 @@ def test_nuevas_se_preparan_sin_errores_del_banco(copia):
 
 def test_nuevas_marcas():
     por_id = {p.id: p for p in cargar_banco(NUEVAS).preguntas}
-    # Fase 3: siguen en prueba M06 (cruce CO2/CH4 por sitio) y M08 (siempre).
-    assert {i for i, p in por_id.items() if p.provisional} == {"M06", "M08"}
+    # Fase 3: siguen en prueba M06 (cruce CO2/CH4 por sitio) y M08 (siempre); M09–M16, hasta que
+    # las audite una persona.
+    assert {i for i, p in por_id.items() if p.provisional} == {"M06", "M08", *MIXTAS_SIN_AUDITAR}
     assert {i for i, p in por_id.items() if p.espera_negativa == "indistinto"} == {
-        "L05", "L07", "L09", "L10", "W05", "S04", "S05", "V05", "M01", "M05", "M06", "X3.1"}
+        "L05", "L07", "L09", "L10", "W05", "S04", "S05", "V05", "M01", "M05", "M06", "M13", "M16", "X3.1"}
     # L01–L06 y L10 admiten conocimiento general: también valen sin herramientas.
     for id_ in ("L01", "L02", "L03", "L04", "L05", "L06", "L10"):
         assert [] in por_id[id_].herramientas_aceptadas, id_
@@ -244,6 +248,53 @@ def test_banco_completo_contra_la_copia_real():
     from evaluacion.ejecutar import revisar_banco
 
     assert revisar_banco(cargar_banco(CARPETA), cargar_copia(COPIA_REAL)) == []
+
+
+def test_todas_las_preguntas_tienen_intencion():
+    preguntas = cargar_banco(CARPETA).preguntas
+    assert not [p.id for p in preguntas if not p.intencion]
+    assert {p.intencion for p in preguntas} == {"datos", "documentos", "campo", "carga", "mixta", "fija", "fuera"}
+
+
+def test_mixtas_nuevas_con_referencias_que_el_banco_ya_usaba():
+    banco = cargar_banco(CARPETA)
+    ya_usadas = {v for p in banco.preguntas if p.id not in MIXTAS_SIN_AUDITAR
+                 for v in [*p.parametros.values(), *p.valores_esperados] if es_referencia(v)}
+    for id_ in MIXTAS_SIN_AUDITAR:
+        p = banco.por_id(id_)
+        assert p.tipo == p.intencion == "mixta" and p.provisional and p.tiene_puntuales, id_
+        valores = [*p.parametros.values(), *p.valores_esperados]
+        assert valores and set(valores) <= ya_usadas, id_
+
+
+def _huella_de_antes(datos):
+    """La huella sin puntuales como se calculaba cuando «intencion» entraba en ella."""
+    def sha(valor):
+        texto = json.dumps(valor, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str)
+        return hashlib.sha256(texto.encode("utf-8")).hexdigest()
+
+    fuera = ("debe", "no_debe", "omitir_generales", "etiquetas")
+    limpias = [{k: v for k, v in q.items() if k not in fuera} for q in datos["preguntas"]]
+    return {"sha256": "0" * 64, "sha256_sin_puntuales": sha({"rubrica": datos["rubrica"], "preguntas": limpias}),
+            "huellas_sin_puntuales": {"rubrica": sha(datos["rubrica"])[:16],
+                                      "preguntas": {q["id"]: sha(c)[:16]
+                                                    for q, c in zip(datos["preguntas"], limpias)}}}
+
+
+def test_una_corrida_de_antes_se_compara_con_el_banco_de_ahora(tmp_path):
+    """El banco real de antes: sin M09–M16 y sin la intención de W, G y X."""
+    datos = datos_banco(CARPETA)
+    datos["preguntas"] = [q for q in datos["preguntas"] if q["id"] not in MIXTAS_SIN_AUDITAR]
+    info = _huella_de_antes({"rubrica": datos["rubrica"], "preguntas": [
+        {k: v for k, v in q.items() if not (k == "intencion" and q["id"][0] in "WGX")} for q in datos["preguntas"]]})
+
+    comp = comparar_con_corrida(info, CARPETA)
+    assert comp.cambiadas == [] and comp.nuevas == list(MIXTAS_SIN_AUDITAR)
+
+    # Sin las preguntas sumadas después, también la huella global es la de antes.
+    ruta = tmp_path / "banco.yaml"
+    ruta.write_text(yaml.safe_dump(datos, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    assert comparar_con_corrida(info, ruta).coincide is True
 
 
 def test_etiquetas_del_banco_real():
