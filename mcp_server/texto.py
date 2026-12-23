@@ -8,6 +8,7 @@ import unicodedata
 ANTES_DEL_NUMERO = r"(?:(?:el\s+)?sitio\s*)?(?:(?:n[uú]mero|nro\.?|n\.?\s*[°º]|no\.|#|id)\s*)?"
 DESPUES_DEL_NUMERO = r"(?:\s*\(.*\))?"
 _NUMERO_DICHO = re.compile(ANTES_DEL_NUMERO + r"([^()]*)(?:\(.*\))?", re.IGNORECASE)
+_MAX_NUMERO_DICHO = 200  # ningún número de sitio dicho es más largo
 
 
 def normalizar(texto) -> str:
@@ -74,6 +75,8 @@ def en_cifras(sitio):
 
     Solo si, quitando lo que se dice antes y después de un número, todo lo demás es un número. Cualquier
     otra cosa («Tres Esquinas», «sitio 105») vuelve tal cual."""
-    dicho = _NUMERO_DICHO.fullmatch(unicodedata.normalize("NFC", str(sitio or "")).strip())
+    # Con los espacios juntados, la expresión no se demora repartiéndolos entre sus partes.
+    texto = " ".join(unicodedata.normalize("NFC", str(sitio or "")).split())
+    dicho = _NUMERO_DICHO.fullmatch(texto) if len(texto) <= _MAX_NUMERO_DICHO else None
     numero = _numero([normalizar(p) for p in dicho.group(1).split()]) if dicho else None
     return sitio if numero is None else str(numero)

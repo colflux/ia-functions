@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 pytest.importorskip("httpx")
@@ -62,3 +64,16 @@ def test_nombres_y_cifras_siguen_igual(sitio):
 def test_un_numero_sin_sitio_no_encuentra_nada():
     assert "error" in consultar_mediciones(sitio="novecientos")
     assert listar_sitios(filtro="novecientos")["sin_resultados"]
+
+
+@pytest.mark.parametrize("texto", [
+    "sitio" + " " * 32000 + ")", "el sitio número" + " " * 32000 + "(", "id" + " \t\n" * 11000 + ")",
+    "sitio" + " " * 32000 + "x", "105" + " " * 32000 + "x", "5 " + "(" * 32000 + "x", "el" + " " * 32000 + "x",
+    "sitio n" + " " * 32000 + "x", "uno " * 8000,
+], ids=["cierra", "abre", "saltos", "letra", "cifras", "parentesis", "el", "n", "palabras"])
+def test_un_texto_largo_se_lee_pronto(texto):
+    from mcp_server.texto import en_cifras
+    for leer in (en_cifras, backend_client.numero_de_sitio):
+        antes = time.perf_counter()
+        leer(texto)
+        assert time.perf_counter() - antes < 0.2
