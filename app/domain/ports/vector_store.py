@@ -11,7 +11,12 @@ class VectorStore(ABC):
         chunks: list[str],
         embeddings: list[list[float]],
         collection: str,
+        apartados: list[str] | None = None,
+        modelo: str | None = None,
     ) -> int:
+        """Guarda una fuente nueva, con el apartado de cada fragmento y el modelo que
+        calculó los vectores. Si la fuente ya existe no escribe nada y devuelve 0. Sin
+        `modelo`, los vectores no se usan y se recalculan en el próximo arranque."""
         raise NotImplementedError
 
     @abstractmethod
@@ -20,14 +25,19 @@ class VectorStore(ABC):
         query_embedding: list[float],
         top_k: int,
         collection: str,
+        modelo: str,
     ) -> list[RetrievedChunk]:
+        """Los más parecidos entre los que tienen vector de `modelo`: los vectores de
+        otro modelo no son comparables, aunque tengan la misma dimensión."""
         raise NotImplementedError
 
     @abstractmethod
     def buscar_texto(self, terminos: list[str], prefijo_fuente: str, limite: int) -> list[RetrievedChunk]:
         """Fragmentos de fuentes que empiezan por `prefijo_fuente` y contienen
         TODOS los términos, tal cual (sin distinguir mayúsculas). Sirve donde la
-        búsqueda por significado falla: fechas, coordenadas, códigos."""
+        búsqueda por significado falla: fechas, coordenadas, códigos. Del más
+        reciente al más antiguo. Sin términos, los `limite` primeros fragmentos de
+        esas fuentes, en ese mismo orden."""
         raise NotImplementedError
 
     @abstractmethod
@@ -49,23 +59,25 @@ class VectorStore(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def fragmentos(self, fuente: str) -> list[str]:
-        """Texto de los fragmentos de `fuente`, en el orden en que se guardaron."""
+    def fragmentos(self, fuente: str, coleccion: str | None = None) -> list[str]:
+        """Texto de los fragmentos de `fuente` (de esa colección, si se da), en el
+        orden en que se guardaron."""
         raise NotImplementedError
 
     @abstractmethod
-    def reemplazar(self, fuente: str, chunks: list[str], embeddings: list[list[float]], collection: str) -> int:
+    def reemplazar(self, fuente: str, chunks: list[str], embeddings: list[list[float]], collection: str,
+                   apartados: list[str] | None = None, modelo: str | None = None) -> int:
         """Borra los fragmentos de `fuente` y escribe los nuevos en una sola
         transacción: nunca queda la fuente a medias. Devuelve cuántos escribió."""
         raise NotImplementedError
 
     @abstractmethod
     def pendientes_de_reindexar(self, limite: int) -> list[tuple[int, str]]:
-        """Fragmentos cuyo vector está vacío — por ejemplo tras cambiar de
+        """Fragmentos cuyo vector está vacío: los vacía el arranque al cambiar de
         modelo de embeddings. Devuelve pares (id, texto)."""
         raise NotImplementedError
 
     @abstractmethod
-    def guardar_embeddings(self, pares: list[tuple[int, list[float]]]) -> None:
-        """Escribe en lote los vectores recalculados de fragmentos existentes."""
+    def guardar_embeddings(self, pares: list[tuple[int, list[float]]], modelo: str) -> None:
+        """Escribe en lote los vectores de fragmentos existentes, recalculados con `modelo`."""
         raise NotImplementedError

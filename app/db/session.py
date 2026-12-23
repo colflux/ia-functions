@@ -25,12 +25,15 @@ def init_schema() -> None:
                 source TEXT NOT NULL,
                 content TEXT NOT NULL,
                 collection TEXT NOT NULL DEFAULT 'documents',
-                embedding VECTOR({EMBEDDING_DIM}) NOT NULL,
+                embedding VECTOR({EMBEDDING_DIM}),
+                section TEXT,
+                embedding_model TEXT,
                 created_at TIMESTAMPTZ NOT NULL DEFAULT now()
             )
             """
         )
         _migrar_dimension(conn)
+        _migrar_modelo(conn, settings.embedding_model)
         conn.execute(
             "CREATE INDEX IF NOT EXISTS document_chunks_collection_idx "
             "ON document_chunks (collection)"
@@ -162,3 +165,21 @@ def _migrar_dimension(conn) -> None:
     print(f"[schema] embedding: vector({actual}) -> vector({EMBEDDING_DIM}); se reindexará el contenido", flush=True)
     conn.execute("ALTER TABLE document_chunks DROP COLUMN embedding")
     conn.execute(f"ALTER TABLE document_chunks ADD COLUMN embedding VECTOR({EMBEDDING_DIM})")
+
+
+def _migrar_modelo(conn, modelo: str) -> None:
+    """Dos modelos distintos dan vectores que no son comparables aunque tengan la misma
+    dimensión. Se conserva el texto y se vacían los vectores que no son de `modelo`, para
+    recalcularlos al arrancar. Los fragmentos de antes de esta columna no dicen su modelo:
+    también se recalculan, una sola vez, en vez de suponer que es el actual."""
+    conn.execute("ALTER TABLE document_chunks ADD COLUMN IF NOT EXISTS section TEXT")
+    conn.execute("ALTER TABLE document_chunks ADD COLUMN IF NOT EXISTS embedding_model TEXT")
+    conn.execute("ALTER TABLE document_chunks ALTER COLUMN embedding DROP NOT NULL")
+    vaciados = conn.execute(
+        "UPDATE document_chunks SET embedding = NULL, embedding_model = NULL "
+        "WHERE embedding IS NOT NULL AND embedding_model IS DISTINCT FROM %s",
+        (modelo,),
+    ).rowcount
+    if vaciados:
+        print(f"[schema] {vaciados} fragmentos con vectores de otro modelo o sin modelo anotado; "
+              f"se recalculan con {modelo}", flush=True)

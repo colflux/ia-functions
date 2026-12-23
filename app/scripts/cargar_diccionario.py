@@ -22,6 +22,7 @@ import openpyxl
 from pgvector.utils import Vector
 
 from app.bootstrap.container import get_embedding_provider
+from app.config import settings
 from app.db.session import get_connection
 
 HOJA = "Diccionario de términos"
@@ -79,8 +80,11 @@ def main() -> None:
                          (COLECCION,))
             with conn.cursor() as cur:
                 cur.executemany(
-                    "INSERT INTO document_chunks (source, content, collection, embedding) VALUES (%s, %s, %s, %s)",
-                    [(f, c, COLECCION, Vector(v)) for (f, c), v in zip(terminos, vectores)],
+                    "INSERT INTO document_chunks (source, content, collection, embedding, section, embedding_model) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)",
+                    # El apartado es el término, que en la fuente va después del número.
+                    [(f, c, COLECCION, Vector(v), f.split(" ", 1)[1], settings.embedding_model)
+                     for (f, c), v in zip(terminos, vectores)],
                 )
         despues = conn.execute(
             "SELECT count(*) FROM document_chunks WHERE collection = %s AND source LIKE 'diccionario-%%'",

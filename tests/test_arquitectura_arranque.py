@@ -142,6 +142,29 @@ def test_arranque_de_actual_sin_llaves_ni_llamadas(monkeypatch, llamadas, sin_ba
     assert f"agente imagenes | modelo env_imagenes: gemini/{settings.image_model}" in caplog.text
 
 
+def test_recalcular_vectores_no_demora_el_arranque(sin_base):
+    """El chat atiende mientras se recalculan: pueden ser minutos tras cambiar de modelo."""
+    seguir, llamado = threading.Event(), threading.Event()
+
+    def recalcular():
+        llamado.set()
+        assert seguir.wait(10)
+        return 3
+
+    sin_base.get_rag_service.return_value.reindexar_pendientes.side_effect = recalcular
+    main.on_startup()  # vuelve aunque no haya terminado
+    assert llamado.wait(10)
+    seguir.set()
+
+
+def test_si_falla_el_recalculo_el_servicio_sigue_y_lo_dice(caplog):
+    rag = MagicMock()
+    rag.reindexar_pendientes.side_effect = RuntimeError("sin memoria")
+    with caplog.at_level(logging.ERROR, logger="uvicorn.error"):
+        main._reindexar(rag)
+    assert "no salen en la búsqueda por significado" in caplog.text
+
+
 @pytest.mark.parametrize("nombre, cambio, esperado", [
     ("no-existe", None, "no existe"),
     ("rota", ("max_vueltas: 7", "max_vueltas: 70"), "agentes.general.max_vueltas"),

@@ -7,7 +7,6 @@ import pytest
 
 from app.config import Settings
 from app.domain.services import wiki
-from app.domain.services.chunking import chunk_text
 from app.domain.services.rag_service import RagService
 
 BASE = "https://wiki.ejemplo/context/"
@@ -29,17 +28,19 @@ class Embeddings:
 class Almacen:
     def __init__(self):
         self.datos = {}
+        self.apartados = {}
         self.reemplazadas = []
 
-    def upsert(self, fuente, chunks, embeddings, collection):
+    def upsert(self, fuente, chunks, embeddings, collection, apartados=None, modelo=None):
         self.datos[fuente] = list(chunks)
+        self.apartados[fuente] = apartados
         return len(chunks)
 
-    def reemplazar(self, fuente, chunks, embeddings, collection):
+    def reemplazar(self, fuente, chunks, embeddings, collection, apartados=None, modelo=None):
         self.reemplazadas.append(fuente)
-        return self.upsert(fuente, chunks, embeddings, collection)
+        return self.upsert(fuente, chunks, embeddings, collection, apartados, modelo)
 
-    def fragmentos(self, fuente):
+    def fragmentos(self, fuente, coleccion=None):
         return self.datos.get(fuente, [])
 
     def fuentes(self, prefijo):
@@ -81,7 +82,7 @@ def entorno(monkeypatch):
     texto_pdf = LARGO.replace("<p>", "").replace("</p>", "\n\n")
     monkeypatch.setattr(wiki, "extraer_texto", lambda nombre, datos: texto_pdf)
     sitio, almacen, embeddings = Sitio(), Almacen(), Embeddings()
-    sincronizador = wiki.SincronizadorWiki(RagService(embeddings, almacen), almacen, BASE, sitio.descargar, TODAS)
+    sincronizador = wiki.SincronizadorWiki(RagService(embeddings, almacen, "modelo"), almacen, BASE, sitio.descargar, TODAS)
     return sitio, almacen, embeddings, sincronizador
 
 
@@ -93,6 +94,17 @@ def test_todos_los_fragmentos_traen_el_titulo(entorno):
     encabezado = f"Wiki de COLFLUX — Cómo se mide el carbono\n{BASE}conocimiento/carbono/\n\n"
     assert all(f.startswith(encabezado) for f in fragmentos)
     assert all(f in embeddings.textos for f in fragmentos)  # el título entra en el vector
+
+
+def test_cada_fragmento_es_de_un_apartado_y_lleva_su_titulo(entorno):
+    _, almacen, _, sincronizador = entorno
+    sincronizador.sincronizar()
+    pagina = BASE + "conocimiento/carbono/"
+    cuerpos = [f.split("\n\n", 1)[1] for f in almacen.datos[pagina]]
+    assert all(c.startswith("Cómo se mide el carbono\n") for c in cuerpos)
+    # «Detalle» es una línea suelta: va con el último, no en un fragmento de dos palabras.
+    assert cuerpos[-1].endswith("\n\nDetalle\nMás datos.")
+    assert almacen.apartados[pagina] == ["Cómo se mide el carbono"] * len(cuerpos)
 
 
 def test_solo_requisitos_y_roadmap_van_marcados(entorno):
@@ -161,16 +173,16 @@ def test_indice_vacio_no_borra(entorno):
     assert almacen.datos == antes
 
 
-def test_archivos_subidos_se_fragmentan_igual():
+def test_archivos_subidos_se_fragmentan_por_parrafos_con_la_cola_del_anterior():
     almacen = Almacen()
-    parrafos = [c * 500 for c in "abc"]
-    RagService(Embeddings(), almacen).ingest_document("documentos/nota.txt", "\n\n".join(parrafos + ["fin"]))
+    parrafos = [" ".join(c * 9 for _ in range(50)) for c in "abc"]
+    RagService(Embeddings(), almacen, "modelo").ingest_document("documentos/nota.txt", "\n\n".join(parrafos + ["fin"]))
+    cola = [" ".join([c * 9] * 15) for c in "ab"]  # 149 caracteres: palabras completas
     assert almacen.datos["documentos/nota.txt"] == [
         parrafos[0],
-        f"{'a' * 150}\n\n{parrafos[1]}",
-        f"{'b' * 150}\n\n{parrafos[2]}\n\nfin",
+        f"{cola[0]}\n\n{parrafos[1]}",
+        f"{cola[1]}\n\n{parrafos[2]}\n\nfin",
     ]
-    assert chunk_text("corto") == []
 
 
 PERMITIDAS = ["", "conocimiento/carbono/", "social/a/", "faq/roadmap/", "guias/a/", "institucional/a/",
@@ -180,7 +192,7 @@ INTERNAS = ["requisitos/f01/", "arquitectura/a/", "conceptos/a/", "roadmap/", "m
 
 
 def sincronizador_de(sitio, almacen, secciones):
-    return wiki.SincronizadorWiki(RagService(Embeddings(), almacen), almacen, BASE, sitio.descargar, secciones)
+    return wiki.SincronizadorWiki(RagService(Embeddings(), almacen, "modelo"), almacen, BASE, sitio.descargar, secciones)
 
 
 def por_defecto():

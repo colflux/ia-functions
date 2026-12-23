@@ -18,6 +18,24 @@ def _sin_tildes(texto: str) -> str:
     return texto.lower().translate(str.maketrans(CON_TILDE, SIN_TILDE))
 
 
+def _bloquear_fuente(conn, fuente: str) -> None:
+    """Hasta el fin de la transacción nadie más escribe esa fuente: dos cargas a la vez
+    no la duplican."""
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (fuente,))
+
+
+def _insertar(conn, fuente: str, chunks: list[str], embeddings: list[list[float]], collection: str,
+              apartados: list[str] | None, modelo: str | None) -> None:
+    filas = zip(chunks, embeddings, apartados or [None] * len(chunks), strict=True)
+    with conn.cursor() as cur:
+        cur.executemany(
+            "INSERT INTO document_chunks (source, content, collection, embedding, section, embedding_model) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
+            [(fuente, chunk, collection, Vector(vector), apartado or None, modelo)
+             for chunk, vector, apartado in filas],
+        )
+
+
 class PgVectorStore(VectorStore):
     def upsert(
         self,
@@ -25,17 +43,15 @@ class PgVectorStore(VectorStore):
         chunks: list[str],
         embeddings: list[list[float]],
         collection: str,
+        apartados: list[str] | None = None,
+        modelo: str | None = None,
     ) -> int:
         with get_connection() as conn:
-            with conn.cursor() as cur:
-                cur.executemany(
-                    "INSERT INTO document_chunks (source, content, collection, embedding) "
-                    "VALUES (%s, %s, %s, %s)",
-                    [
-                        (source, chunk, collection, Vector(embedding))
-                        for chunk, embedding in zip(chunks, embeddings)
-                    ],
-                )
+            with conn.transaction():
+                _bloquear_fuente(conn, source)
+                if conn.execute("SELECT 1 FROM document_chunks WHERE source = %s LIMIT 1", (source,)).fetchone():
+                    return 0
+                _insertar(conn, source, chunks, embeddings, collection, apartados, modelo)
         return len(chunks)
 
     def search(
@@ -43,6 +59,7 @@ class PgVectorStore(VectorStore):
         query_embedding: list[float],
         top_k: int,
         collection: str,
+        modelo: str,
     ) -> list[RetrievedChunk]:
         vector = Vector(query_embedding)
         with get_connection() as conn:
@@ -51,31 +68,35 @@ class PgVectorStore(VectorStore):
                     """
                     SELECT source, content, 1 - (embedding <=> %s) AS score
                     FROM document_chunks
-                    WHERE collection = %s
+                    WHERE collection = %s AND embedding IS NOT NULL AND embedding_model = %s
                     ORDER BY embedding <=> %s
                     LIMIT %s
                     """,
-                    (vector, collection, vector, top_k),
+                    (vector, collection, modelo, vector, top_k),
                 )
                 rows = cur.fetchall()
         return [RetrievedChunk(source=r[0], content=r[1], score=r[2]) for r in rows]
 
     def buscar_texto(self, terminos: list[str], prefijo_fuente: str, limite: int) -> list[RetrievedChunk]:
         # Sin distinguir mayúsculas ni tildes: "doña" encuentra "dona" y al revés.
-        # Sin términos, trae todos los fragmentos de las fuentes con ese prefijo
-        # (así se lee un archivo completo pasando su clave como prefijo).
+        # Sin términos se lee un archivo desde el comienzo, pasando su clave como
+        # prefijo: si no cabe entero, lo que queda fuera es el final.
         patrones = [f"%{_literal(_sin_tildes(t))}%" for t in terminos]
         condicion = "AND translate(lower(content), %s, %s) LIKE ALL(%s::text[])" if patrones else ""
         parametros = (CON_TILDE, SIN_TILDE, patrones) if patrones else ()
+        orden = "DESC" if patrones else "ASC"
         with get_connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     f"""
-                    SELECT source, content
-                    FROM document_chunks
-                    WHERE source LIKE %s {condicion}
+                    SELECT source, content FROM (
+                        SELECT id, source, content
+                        FROM document_chunks
+                        WHERE source LIKE %s {condicion}
+                        ORDER BY id {orden}
+                        LIMIT %s
+                    ) AS encontrados
                     ORDER BY id DESC
-                    LIMIT %s
                     """,
                     (f"{_literal(prefijo_fuente)}%", *parametros, limite),
                 )
@@ -117,23 +138,22 @@ class PgVectorStore(VectorStore):
             cur = conn.execute("DELETE FROM document_chunks WHERE source = %s", (fuente,))
             return cur.rowcount
 
-    def fragmentos(self, fuente: str) -> list[str]:
+    def fragmentos(self, fuente: str, coleccion: str | None = None) -> list[str]:
         with get_connection() as conn:
             filas = conn.execute(
-                "SELECT content FROM document_chunks WHERE source = %s ORDER BY id", (fuente,)
+                "SELECT content FROM document_chunks "
+                "WHERE source = %s AND (%s::text IS NULL OR collection = %s) ORDER BY id",
+                (fuente, coleccion, coleccion),
             ).fetchall()
         return [f[0] for f in filas]
 
-    def reemplazar(self, fuente: str, chunks: list[str], embeddings: list[list[float]], collection: str) -> int:
+    def reemplazar(self, fuente: str, chunks: list[str], embeddings: list[list[float]], collection: str,
+                   apartados: list[str] | None = None, modelo: str | None = None) -> int:
         with get_connection() as conn:
             with conn.transaction():
+                _bloquear_fuente(conn, fuente)
                 conn.execute("DELETE FROM document_chunks WHERE source = %s", (fuente,))
-                with conn.cursor() as cur:
-                    cur.executemany(
-                        "INSERT INTO document_chunks (source, content, collection, embedding) "
-                        "VALUES (%s, %s, %s, %s)",
-                        [(fuente, chunk, collection, Vector(e)) for chunk, e in zip(chunks, embeddings)],
-                    )
+                _insertar(conn, fuente, chunks, embeddings, collection, apartados, modelo)
         return len(chunks)
 
     def pendientes_de_reindexar(self, limite: int) -> list[tuple[int, str]]:
@@ -146,12 +166,12 @@ class PgVectorStore(VectorStore):
                 )
                 return [(r[0], r[1]) for r in cur.fetchall()]
 
-    def guardar_embeddings(self, pares: list[tuple[int, list[float]]]) -> None:
+    def guardar_embeddings(self, pares: list[tuple[int, list[float]]], modelo: str) -> None:
         if not pares:
             return
         with get_connection() as conn:
             with conn.cursor() as cur:
                 cur.executemany(
-                    "UPDATE document_chunks SET embedding = %s WHERE id = %s",
-                    [(Vector(vector), chunk_id) for chunk_id, vector in pares],
+                    "UPDATE document_chunks SET embedding = %s, embedding_model = %s WHERE id = %s",
+                    [(Vector(vector), modelo, chunk_id) for chunk_id, vector in pares],
                 )

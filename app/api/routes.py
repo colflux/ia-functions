@@ -15,6 +15,7 @@ from app.domain.services.agent_orchestrator import HISTORY_MINUTES
 from app.domain.services.bienvenida import BIENVENIDA
 from app.domain.services.carga_documentos import ErrorDeCarga
 from app.domain.services.consumo import en_conversacion
+from app.domain.services.rag_service import FuenteExistente
 
 logger = logging.getLogger("uvicorn.error")
 router = APIRouter()
@@ -28,7 +29,12 @@ def bienvenida() -> dict:
 
 @router.post("/ingest", response_model=IngestResponse)
 def ingest(payload: IngestRequest) -> IngestResponse:
-    count = get_rag_service().ingest_document(payload.source, payload.text, payload.collection)
+    """Guarda un texto como fuente nueva. Repetir la misma carga no agrega nada
+    (`chunks_indexed` 0); una fuente que ya existe con otro contenido da 409."""
+    try:
+        count = get_rag_service().ingest_document(payload.source, payload.text, payload.collection)
+    except FuenteExistente as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     return IngestResponse(chunks_indexed=count)
 
 

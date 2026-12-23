@@ -346,7 +346,7 @@ def get_embedding_provider() -> SentenceTransformersProvider:
 def get_rag_service() -> RagService:
     embeddings = get_embedding_provider()
     vector_store = PgVectorStore()
-    return RagService(embeddings, vector_store)
+    return RagService(embeddings, vector_store, settings.embedding_model)
 
 
 @lru_cache

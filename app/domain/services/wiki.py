@@ -12,7 +12,8 @@ documentación interna. "/" es la portada (solo esa página) y "faq/" es todo lo
 que hay bajo faq/. Un PDF entra únicamente si lo enlaza una página permitida,
 esté donde esté.
 
-Cada fragmento empieza con el título de su página. Los de requisitos/ y
+El índice trae cada página por apartados, con su ancla: cada fragmento es de un
+apartado (los muy cortos se juntan) y lleva el título de su página y el suyo. Los de requisitos/ y
 roadmap/ llevan además la marca de planeado, para que no se presenten como
 funciones que ya existen.
 
@@ -31,6 +32,7 @@ from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
 from app.domain.ports.vector_store import VectorStore
+from app.domain.services.chunking import Apartado
 from app.domain.services.extraccion_texto import FormatoNoSoportado, extraer_texto
 from app.domain.services.rag_service import RagService
 
@@ -49,7 +51,7 @@ BLOQUES = {"p", "li", "tr", "br", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "bl
 @dataclass
 class Documento:
     encabezado: str  # va al comienzo de cada fragmento
-    cuerpo: str
+    apartados: list[Apartado]  # un PDF es uno solo, sin título
 
 
 @dataclass
@@ -126,23 +128,22 @@ def _encabezado(titulo: str, url: str, planeado: bool, inicio: str = "Wiki de CO
 def paginas_del_indice(indice: dict, url_base: str) -> tuple[dict[str, str], dict[str, Documento]]:
     """Título y documento de cada página: ({url: título}, {url: documento})."""
     titulos: dict[str, str] = {}
-    secciones: dict[str, list[str]] = {}
+    secciones: dict[str, list[Apartado]] = {}
     for doc in indice.get("docs", []):
         ruta, _, ancla = (doc.get("location") or "").partition("#")
         url = urljoin(url_base, ruta)
         texto, _ = _plano(doc.get("text", ""))
-        titulo = " ".join((doc.get("title") or "").split())
+        titulo = " ".join(_plano(doc.get("title", ""))[0].split())  # puede traer <code>
         if not ancla:
             titulos[url] = titulo
-            secciones.setdefault(url, []).insert(0, texto)
-        else:
-            secciones.setdefault(url, []).append(f"{titulo}\n{texto}".strip())
+            if texto:  # lo que va antes del primer apartado lleva el título de la página
+                secciones.setdefault(url, []).insert(0, Apartado(titulo or url, texto))
+        elif titulo or texto:
+            secciones.setdefault(url, []).append(Apartado(titulo, texto))
     paginas = {}
-    for url, partes in secciones.items():
-        cuerpo = "\n\n".join(p for p in partes if p)
-        if cuerpo:
-            titulos[url] = titulos.get(url) or url
-            paginas[url] = Documento(_encabezado(titulos[url], url, _es_planeada(url, url_base)), cuerpo)
+    for url, apartados in secciones.items():
+        titulos[url] = titulos.get(url) or url
+        paginas[url] = Documento(_encabezado(titulos[url], url, _es_planeada(url, url_base)), apartados)
     return titulos, paginas
 
 
@@ -238,12 +239,12 @@ class SincronizadorWiki:
                     _es_planeada(p, self._url_base) for p in enlazan)
                 titulo = f"{titulos[enlazan[0]]}» ({enlazan[0]})"
                 documentos[url_pdf] = Documento(
-                    _encabezado(titulo, url_pdf, planeado, inicio=INICIO_PDF), texto)
+                    _encabezado(titulo, url_pdf, planeado, inicio=INICIO_PDF), [Apartado("", texto)])
                 resumen.pdfs += 1
         resumen.paginas = len(paginas)
 
         for url, doc in documentos.items():
-            if self._rag.actualizar_fuente(url, doc.cuerpo, encabezado=doc.encabezado) is not None:
+            if self._rag.actualizar_fuente(url, doc.apartados, encabezado=doc.encabezado) is not None:
                 resumen.actualizadas.append(url)
         # Un fallo de descarga no debe borrar lo que ya estaba indexado: un PDF
         # que no se pudo leer sigue vigente mientras esté enlazado, y si alguna
