@@ -2,9 +2,9 @@
 
 ## Introducción
 
-El asistente usa como fuente la wiki del proyecto, https://colflux.github.io/context/:
-todas sus páginas y los PDF que enlazan. La wiki se vuelve a leer sola cada día, y solo
-se recalcula lo que cambió.
+El asistente usa como fuente la wiki del proyecto, https://colflux.github.io/context/: la
+portada, las secciones públicas y los PDF que enlazan esas páginas. La wiki se vuelve a leer
+sola cada día, y solo se recalcula lo que cambió.
 
 ## Contexto
 
@@ -17,7 +17,18 @@ decía que no tenía información.
 
 Decisiones:
 
-- **Toda la wiki**, incluida la documentación técnica y las tareas del equipo.
+- **Solo lo público.** Se indexan la portada (`/`, solo esa página) y las secciones
+  `conocimiento/`, `social/`, `faq/`, `guias/`, `institucional/` y `roles/`, con todo lo que
+  hay bajo cada una. Lo demás de la wiki, como «conceptos» y la documentación interna y las
+  tareas del equipo, queda fuera. Un PDF entra solo si lo enlaza una página permitida.
+  La lista sale de `WIKI_SECCIONES` (en `.env.example` y en `app/config.py`): «/» es la
+  portada y cada entrada con barra final es una sección. Esta decisión reemplaza la de
+  «toda la wiki», que se tomó antes de revisar qué publica la wiki (D-02 y D-03 del plan
+  «Subir la precisión de un-agente»).
+- **Requisitos y roadmap, marcados como planeados.** Si una sección permitida es
+  `requisitos/` o `roadmap/`, sus páginas llevan la marca «PLANEADO» en su encabezado, para
+  que el modelo no las presente como funciones que ya existen. Hoy ninguna de las dos está
+  en la lista.
 - **Actualización automática diaria.**
 
 ## Qué hace
@@ -32,9 +43,13 @@ todas sus páginas por secciones. `domain/services/wiki.py` (`SincronizadorWiki`
 2. El índice no trae enlaces, así que descarga el HTML de cada página, busca los
    enlaces a PDF y los lee con el mismo extractor de la subida de archivos
    (`extraer_texto`).
-3. Guarda cada página y cada PDF en la colección `documents` con su **URL como
-   fuente**. `buscar_documentos` los encuentra junto a los archivos subidos, y el chat
-   muestra la URL en «fuentes».
+3. Parte cada página por apartados (`partir_apartados` en `chunking.py`): un fragmento por
+   apartado, con el título de la página al comienzo y el del apartado en su campo
+   `section`. Los apartados muy cortos se juntan con sus vecinos y uno largo se parte
+   repitiendo su título. Los PDF se parten como texto corrido (`partir_texto`).
+4. Guarda cada fragmento en la colección `documents` con su **URL como fuente**. Cada
+   vector se guarda con el modelo que lo calculó. `buscar_documentos` los encuentra junto
+   a los archivos subidos, y el chat muestra la URL en «fuentes».
 
 ### Solo lo que cambió
 
@@ -42,7 +57,10 @@ todas sus páginas por secciones. `domain/services/wiki.py` (`SincronizadorWiki`
   son iguales no recalcula nada; si cambiaron, calcula los vectores y reemplaza la
   fuente en una sola transacción (`VectorStore.reemplazar`). Nunca queda una página a
   medias.
-- Las páginas que ya no están en la wiki se retiran del índice.
+- Las páginas que ya no están en la wiki, o que dejaron de estar en `WIKI_SECCIONES`, se
+  retiran del índice. Así sale la documentación interna que se indexaba antes de esa lista.
+- Con la partición nueva (un tema por fragmento), las páginas cuyos fragmentos cambian se
+  recalculan una vez, en la primera sincronización. Después vuelve a ser solo lo que cambia.
 - Si la wiki no responde o el índice llega vacío, no se borra nada. Si un PDF o una
   página no se pudo leer, lo que ya estaba indexado se conserva.
 

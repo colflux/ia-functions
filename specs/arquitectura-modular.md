@@ -158,7 +158,7 @@ que pide su entrada.
 El agente `union`, que escribe la respuesta de una mixta de varios agentes, lleva `modelo` y `prompt`
 y ninguna herramienta.
 
-Los agentes de chat pueden llevar `no_repetir_consultas` y `cierre_obligado` (true o false). Son opcionales:
+Los agentes de chat pueden llevar `no_repetir_consultas` y `cierre_obligado` (true o false). `exigir_registro` (true o false) va en el agente que registra mediciones: si contesta sin llamar a `registrar_medicion`, se le pide una vez más. No se pide si la persona cancela, cambia de tema o no tiene sesión. Son opcionales:
 sin ellas, el agente trabaja como antes. `descripciones: cortas` usa `herramientas/cortas.yaml`. Lo que
 hacen, y el orden en que actúan, está en «Mejoras de actual-mejorada». `consultas_a_la_vez` (2 a 8) y `prompt_por_pregunta` (ver «Un solo agente») también son opcionales.
 
@@ -229,8 +229,8 @@ Los huecos los fija el catálogo según dónde trabaja el agente, y se rellenan 
 | `filtro_tema` | `texto.pasos` | `umbral` 0–0,5 | Rechaza con `fuera` si la probabilidad de «es del tema» queda bajo el umbral. No rechaza un seguimiento, salvo a quien es anónimo. Usa el clasificador |
 | `clasificar_intencion` | `texto.pasos` | `umbral` 0,05–0,95 | Elige el tema cuya probabilidad llega al umbral, o `mixta` si son varios; con carga, no elige mixta. Usa el clasificador |
 | `detectar_temas` | `texto.pasos` | `umbral` 0,05–0,95; `umbral_carga` 0,05–0,95, no menor que `umbral` | Anota los temas que llegan a `umbral`, para que el agente elija sus herramientas (`por_tema`) y su prompt. Lleva a `carga` solo si ese es el único tema que llega a `umbral_carga`. Usa el clasificador. Va en vez de `clasificar_intencion` |
-| `diccionario_previo` | `antes` de un agente de chat | `parecido_minimo` 0–1, `max_terminos` 1–10 | Entrega al modelo los términos del diccionario parecidos a la pregunta. Necesita `buscar_diccionario` entre las disponibles |
-| `documentos_previos` | `antes` de un agente de chat | `parecido_minimo` 0–1, `max_fragmentos` 1–10 | Entrega al modelo los fragmentos de documentos parecidos a la pregunta. Necesita `buscar_documentos` entre las disponibles |
+| `diccionario_previo` | `antes` de un agente de chat | `parecido_minimo` 0–1, `max_terminos` 1–10; opcional `marcar_parecidos` (sí o no) | Entrega al modelo los términos del diccionario parecidos a la pregunta. Con `marcar_parecidos`, dice de cada uno si es el preguntado o solo parecido. Necesita `buscar_diccionario` entre las disponibles |
+| `documentos_previos` | `antes` de un agente de chat | `parecido_minimo` 0–1, `max_fragmentos` 1–10; opcionales `tema_claro` 0,05–0,95 y `max_fragmentos_sin_tema` 1–10 (van juntas), `max_caracteres` 1.500–20.000, `busquedas_despues` 0–5 | Entrega al modelo los fragmentos de documentos parecidos a la pregunta. Necesita `buscar_documentos` entre las disponibles. Sus opciones están en «Búsqueda previa en documentos» |
 | `seguimiento_de_registro` | `antes` de un agente de chat | — | Si la persona sigue un registro («fue de día»), le recuerda al modelo lo ya dicho de esa medición. Necesita `registrar_medicion` |
 | `unidad_completa` | `ajustes` de un agente | — | Mira lo que escribió la persona: si no dijo la unidad por área y por tiempo, no se registra. Necesita `registrar_medicion` |
 | `avisos_de_lugar` | `ajustes` de un agente | `proyectos` (lista de nombres que son proyectos, no sitios) | Corrige por código lo que las herramientas dicen de los lugares, antes de que lo lea el modelo |
@@ -426,7 +426,7 @@ descripciones cortas (`herramientas/cortas.yaml`), que las acortan.
 
 `mixto`, de `agentes` y `agentes-busqueda`, no está en `agentes-union`: su prompt mide 3.625 caracteres, y
 sus herramientas, 9.926 antes de las descripciones cortas.
-Las herramientas se cuentan como el JSON que se le declara al modelo con todas las disponibles.
+Las herramientas se cuentan igual que en «Agentes por intención».
 
 ## Un solo agente (`un-agente`)
 
@@ -483,6 +483,25 @@ o no se le pregunta, o ningún tema llega a 0,20) y con `activo: false`. Ese úl
 prompt vuelve a ir completo en todas las vueltas y las herramientas siguen por tema. Los bloques se validan
 igual, así que volver a encenderla es cambiar esa línea.
 
+### Búsqueda previa en documentos
+
+`documentos_previos` va en `antes` del agente `general`, después de `seguimiento_de_registro` (así «fue de día»
+no busca). Antes de que el modelo lea la pregunta, busca en los documentos con la misma pregunta y entrega los
+fragmentos que llegan a `parecido_minimo` (0,80 en `un-agente`), del más parecido al menos parecido, hasta
+`max_fragmentos` (4). Si ningún tema es claro y «documentos» no llega a detectarse, el tope baja a
+`max_fragmentos_sin_tema` (2). Con otro tema claro, y sin «documentos», no busca:
+
+- **`tema_claro` (0,35)**: busca si el tema «documentos» llega a ese valor, o si ningún tema llega. Si otro tema
+  es claro, no busca: casi todas las preguntas de datos también marcan «documentos» con probabilidad baja.
+- **`max_caracteres` (3.500)**: tope de todo lo que se entrega, incluida la consulta adicional que la búsqueda
+  pida (`consultar_tambien`). Esa consulta ocupa como mucho la mitad.
+- **`busquedas_despues` (1)**: cuántas búsquedas más puede pedir el modelo en la misma pregunta. Una búsqueda que
+  devolvió error no cuenta. Si no encontró nada, el modelo lo sabe y, con la búsqueda agotada, no busca otra vez.
+
+Si la búsqueda no encuentra nada, la nota dice que el tema no está en los documentos y que lo diga así. Que la
+pregunta sea del proyecto solo se afirma si el clasificador respondió. Un fallo de la búsqueda se registra y la
+pregunta se atiende igual, sin fragmentos.
+
 ### Ajustes del agente `general`
 
 En este orden, antes de que el modelo lea cada resultado:
@@ -528,6 +547,12 @@ fija el código.
 | `primera_vuelta.mas_parecidas` | 1–30 | Se rechaza |
 | `prompt_por_pregunta.activo` | true o false | Se rechaza. Con false, el prompt va completo |
 | `bloques.*.al_pedir_excel` | solo true | Se rechaza. Con false el bloque nunca iría en la primera vuelta |
+| `diccionario_previo.marcar_parecidos` | sí o no | Se rechaza. Sin ella, cada término va sin marca |
+| `documentos_previos.tema_claro` | 0,05–0,95 | Se rechaza. Va junto con `max_fragmentos_sin_tema` o no hace nada |
+| `documentos_previos.max_fragmentos_sin_tema` | 1–10 | Se rechaza. Va junto con `tema_claro` |
+| `documentos_previos.max_caracteres` | 1.500–20.000 | Se rechaza. Es el tope de todo lo que entrega la búsqueda previa |
+| `documentos_previos.busquedas_despues` | 0–5 | Se rechaza. Cuántas búsquedas más puede pedir el modelo en la misma pregunta |
+| `exigir_registro` | true o false | Se rechaza si el agente no tiene `registrar_medicion` o `max_vueltas` es menor que 3 |
 
 ### Ejemplo que carga
 

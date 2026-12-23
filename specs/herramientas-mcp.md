@@ -61,7 +61,31 @@ Las tres correcciones se probaron contra la API de producción con el conjunto
 de datos completo. No se modifica ningún dato: las tres herramientas solo hacen
 peticiones GET sobre endpoints públicos ya existentes.
 
+## Consultas a la vez, caché y conexiones
+
+Con las consultas de datos más precisas (plan «Subir la precisión de un-agente», fase 2), el
+servidor cambió cómo atiende las llamadas. Los nombres de las herramientas y sus respuestas
+no cambian.
+
+- **Herramientas en hilos** (`ServidorEnHilos`, en `mcp_server/__main__.py`). FastMCP corría
+  cada herramienta síncrona dentro de su bucle de eventos: mientras una esperaba al backend,
+  esperaban todas las demás, incluidas las de otras personas. Ahora cada una corre en un hilo
+  aparte, con un límite de 16 a la vez (`MAX_HERRAMIENTAS_A_LA_VEZ`); las que no caben esperan
+  su turno. Por eso lo que usen las herramientas, como la caché y el cliente HTTP, debe
+  aguantar hilos.
+- **Cliente HTTP compartido** (`mcp_server/backend_client.py`). Una sola conexión para todas
+  las personas, sin cookies. Las conexiones ociosas se cierran a los 60 s, por debajo de los
+  75 s a los que nginx cierra las suyas. Un GET que falla porque la conexión guardada ya estaba
+  cerrada se repite con un cliente nuevo; solo hay GET, así que repetirlo es seguro.
+- **Caché de dos respuestas**: la lista de sitios y los resúmenes por nivel. Dura
+  `MCP_CACHE_SEGUNDOS` (300 por defecto; 0 la apaga) y guarda hasta 256 entradas. Solo se
+  guardan respuestas 2xx con GeoJSON válido, y si varias personas piden lo mismo a la vez,
+  una descarga y las demás esperan su resultado. Cada llamada recibe su propia copia, así que
+  nadie modifica lo de otra. No se guardan series, proyectos ni datos.
+- **Verificación.** Esta rama no tiene una prueba automática del servidor con hilos ni de la
+  caché. Queda como deuda en el backlog.
+
 ## Fuera de alcance
 
-El cambio del modelo de embeddings, que se propone por separado con su propia
-medición. Este documento cubre únicamente las herramientas del servidor MCP.
+El cambio del modelo de embeddings, que se midió por separado (ver `specs/embeddings-espanol.md`).
+Este documento cubre únicamente las herramientas del servidor MCP y cómo atiende sus llamadas.

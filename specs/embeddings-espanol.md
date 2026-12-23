@@ -57,10 +57,66 @@ Por eso el arranque compara la dimensión declarada en la tabla con
 `EMBEDDING_DIM`. Si no coinciden, vacía la columna conservando el texto, y los
 vectores se recalculan en lotes de 32.
 
+Además, cada fragmento guarda el nombre del modelo que calculó su vector
+(`embedding_model`). Al arrancar, los vectores de otro modelo, y los de filas que
+no dicen su modelo (las de antes de esa columna), se vacían y se recalculan una
+vez. Así un cambio de `EMBEDDING_MODEL` con la misma dimensión tampoco deja vectores
+mezclados.
+
+## Cómo se parten, guardan y buscan los textos
+
+**Partir** (`app/domain/services/chunking.py`). Hay dos entradas:
+
+- Lo que ya viene por apartados, como la wiki: `partir_apartados`. Un fragmento por
+  apartado, con su título; los apartados muy cortos se juntan con sus vecinos y uno
+  largo se parte repitiendo su título.
+- Lo demás, como un documento subido: `partir_texto`. Agrupa párrafos completos hasta
+  un tamaño objetivo de 900 caracteres, sin pasar de 1.400, y arrastra al fragmento
+  siguiente el final del anterior (hasta 150 caracteres) para que una idea partida en el
+  límite se encuentre desde ambos lados.
+
+En los dos casos el corte va por párrafos, luego por líneas, luego por frases y, si una
+frase sola no cabe, entre palabras. Nunca se corta dentro de una palabra. Una tabla no se
+parte ni se arrastra, y un título no queda al final de un fragmento, separado de lo que
+le sigue. Un Excel o un CSV se parte por filas: un bloque de números va entero, porque
+partirlo llenaría la búsqueda de fragmentos casi iguales. El título de la sección va en
+el campo `section`, y el texto de cada fragmento empieza con el encabezado de su fuente.
+
+**Guardar** (`document_chunks`, `app/adapters/vectorstore/pgvector_store.py`). Una fila por
+fragmento, con `source` (la fuente: la URL de la wiki o el nombre del archivo),
+`content`, `collection` (`documents` o `dictionary`), `embedding` (el vector),
+`section` (el título del apartado) y `embedding_model`. Reemplazar una fuente
+(`actualizar_fuente`) cambia todas sus filas en una sola transacción, así que nunca
+queda a medias.
+
+**Buscar** (`RagService.retrieve`). La pregunta se convierte en un vector con el mismo
+modelo, con el prefijo `query:`. Luego se buscan los fragmentos más cercanos por coseno
+en pgvector, filtrando por `collection`, por `embedding_model` y por vector no nulo. Los
+fragmentos que aún no tienen vector no salen: esperan a recalcularse. Se descartan los
+que quedan por debajo de `RETRIEVAL_MIN_SCORE`. No hay índice vectorial: cada búsqueda
+recorre la tabla de la colección.
+
+## Lo que no entró y por qué
+
+- **Búsqueda por palabras (híbrida).** Los embeddings no distinguen un código de sitio
+  o una fórmula química de palabras parecidas. Combinarlos con la búsqueda de texto de
+  PostgreSQL resolvería eso, pero cambia cómo se elige el resultado y necesita su propia
+  medición. Queda como cambio aparte.
+- **Índice vectorial.** No se agregó: la búsqueda recorre la tabla completa y, con el
+  volumen actual, no se midió que tarde lo suficiente para justificarlo. Un índice pide
+  elegir parámetros y reconstruirse cada vez que cambia el modelo, así que se deja para
+  cuando una medición lo pida.
+- **Otro modelo de embeddings.** Este plan solo midió el anterior contra
+  `multilingual-e5-base`, con el diccionario de campo en español. No se midió ningún otro
+  modelo. Cambiar de modelo recalcula todos los vectores, así que no se hace sin una
+  medición que lo justifique.
+
 ## Consecuencias que conviene conocer
 
 - **El primer arranque tras el cambio hace trabajo extra**: recalcular los
-  vectores de todo el contenido. Con la base actual es cuestión de segundos.
+  vectores de todo el contenido, en segundo plano. Tarda unos minutos. Mientras tanto
+  el servicio ya atiende, y la búsqueda omite los fragmentos sin vector. El arranque
+  deja en el registro cuántos se recalcularon (`[schema]`).
 - **La columna queda sin `NOT NULL`** después de migrar, porque las filas
   existentes pasan un momento sin vector. Es necesario para el diseño.
 - **El modelo multilingüe pesa más de 1 GB**, frente a los 90 MB del actual, y

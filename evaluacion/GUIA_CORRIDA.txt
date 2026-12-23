@@ -479,6 +479,114 @@ Separar el prompt por pregunta (solo si el resultado baja y hace falta saber por
   pide otro aval escrito. Después vuelve a dejar `activo: true`; dejarlo apagado es una decisión del
   equipo, que se anota en adl.md.
 
+Repetir solo las preguntas que fallan (opcional, con aprobación)
+-----------------------------------------------------------------
+Qué hace: vuelve a correr solo las 38 preguntas que la repetición `un-agente-<AAAA-MM>-r1` dejó
+fallando, con la misma configuración de `un-agente`, para ver cuáles mejoran, cuáles siguen igual y
+cuáles empeoran. NO es una medición del banco completo.
+
+**GASTA, y necesita aprobación explícita de la persona responsable antes de CADA paso que gasta**:
+la corrida (Cerebras y TypeSafe), el juez (TypeSafe) y repetir las saturadas. Aprobar el plan no es
+esa aprobación, y la de un paso no vale para otro ni para repetirlo. Sin ella, no corras el comando.
+
+Antes de la corrida, todo lo siguiente NO gasta:
+
+a. Reconstruir la API y el servidor de datos con este código. Un contenedor que ya estaba arriba
+   sigue con el código viejo, así que hazlo aunque ya los hayas levantado:
+     docker compose --env-file .env -f evaluacion/compose.eval.yml build api mcp-backend
+     docker compose --env-file .env -f evaluacion/compose.eval.yml up -d --force-recreate api mcp-backend
+
+b. Sincronizar la wiki:
+     docker compose --env-file .env -f evaluacion/compose.eval.yml exec api \
+       python -m app.scripts.sincronizar_wiki
+   La primera vez tras este cambio, la wiki retira las secciones internas que se indexaban antes
+   («Retiradas») y vuelve a partir las que quedan («Actualizadas»). No debe traer «Errores»: si
+   trae, PARA y corrígelo antes de seguir. Que «Actualizadas» salga vacía solo es normal si la
+   wiki ya se sincronizó con este código.
+
+c. Esperar a que no queden fragmentos sin vector. Al primer arranque, la API recalcula en segundo
+   plano los vectores de los fragmentos que ya existían (tarda unos minutos), y la búsqueda deja
+   fuera los que aún no tienen vector. Antes de lanzar la corrida, comprueba en la base de
+   evaluación que no queda ninguno y que todos son del modelo actual:
+     docker compose --env-file .env -f evaluacion/compose.eval.yml exec db psql -U colflux -d colflux_ia \
+       -c "SELECT count(*) FILTER (WHERE embedding IS NULL) AS sin_vector, count(*) FILTER (WHERE embedding_model IS DISTINCT FROM 'intfloat/multilingual-e5-base') AS otro_modelo FROM document_chunks;"
+   Las dos cifras deben ser 0. Si no, espera unos minutos y repite la consulta. Si después de un
+   rato siguen sin ser 0, PARA: busca en el registro de la API la línea «RAG no se pudieron
+   recalcular todos los vectores» (`docker compose ... logs api`) y consulta con el responsable.
+   Si el registro dice «[schema] N fragmentos reindexados», esas N ya tienen vector.
+
+d. Correr la prueba de búsqueda (no llama a ningún modelo de lenguaje, ni a JEV, ni al backend):
+     .venv/bin/python -m evaluacion.medir_busqueda
+   Necesita el entorno completo con torch (`evaluacion/README.md`, «Entorno completo») y la wiki
+   pública, así que hace falta internet. Si falla, PARA.
+
+e. Si la corrida se hace desde una copia del código (otra carpeta o un worktree), copia a esa
+   copia `evaluacion/anexos/` y `evaluacion/datos/` (diccionario.xlsx y la copia de la API).
+   Git no los trae, porque están ignorados.
+
+Corrida (GASTA; con aprobación). Son las 38 preguntas, en una sola lista, y nunca el banco completo.
+El id de la corrida es nuevo: no reutilices ninguno de las corridas anteriores.
+  docker compose --env-file .env -f evaluacion/compose.eval.yml run --rm --no-deps \
+    -e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= api python -m evaluacion.ejecutar \
+    --banco evaluacion/banco/ --copia-api evaluacion/datos/copia_api.json --sesion simulada \
+    --pausa 3 --arquitectura un-agente --corrida un-agente-fallidas-<AAAA-MM>-r1 \
+    --solo "$(cat evaluacion/resultados/preguntas-a-repetir.txt)"
+
+Los códigos de salida y las reglas de SATURADO, fallas técnicas y --reanudar son los del paso 10 de
+arriba, con estas diferencias:
+- Si quedan SATURADO o fallas técnicas, repítelas con aprobación, y el --solo se conserva al reanudar:
+    docker compose --env-file .env -f evaluacion/compose.eval.yml run --rm --no-deps \
+      -e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= api python -m evaluacion.ejecutar \
+      --reanudar evaluacion/resultados/un-agente-fallidas-<AAAA-MM>-r1 --repetir-saturadas
+- Código 1 (error del banco) o 2 (no se pudo correr o el proveedor la detuvo): PARA, como en el paso 10.
+
+Verificar la copia (no gasta): el paso 11, con esta carpeta:
+  .venv/bin/python -m evaluacion.verificar_copia --copia evaluacion/datos/copia_api.json \
+    --corrida evaluacion/resultados/un-agente-fallidas-<AAAA-MM>-r1
+
+Juzgar (GASTA; con aprobación): el paso 12, con esta carpeta. El juez juzga lo que tiene la corrida
+y no necesita --solo:
+  .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/un-agente-fallidas-<AAAA-MM>-r1
+Los códigos de salida son los del paso 12. Si el juez dice que quedan saturadas, sigue el orden de
+«Si quedan saturadas después de juzgar».
+
+La segunda opinión no está en este paso. El informe saldrá con «cifras provisionales» por eso, y es
+lo esperado: no es un error.
+
+Informe (no gasta). Para comparar pregunta por pregunta, primero arma el informe de la corrida
+anterior con esta misma versión de la herramienta, porque un informe de una versión vieja no guarda
+los tokens por pregunta y no sirve para comparar tokens:
+  .venv/bin/python -m evaluacion.informe --corridas evaluacion/resultados/un-agente-<AAAA-MM>-r1 \
+    --salida evaluacion/resultados/informe-un-agente-<AAAA-MM>-r1 \
+    --precios '{"gpt-oss-120b": [<entrada>, <salida>], "jev-1.13.0": [<entrada>, <salida>]}' \
+    --fecha-precios <AAAA-MM-DD>
+Y después el de esta corrida, comparado con ese:
+  .venv/bin/python -m evaluacion.informe --corridas evaluacion/resultados/un-agente-fallidas-<AAAA-MM>-r1 \
+    --salida evaluacion/resultados/informe-un-agente-fallidas-<AAAA-MM> \
+    --comparar-con evaluacion/resultados/informe-un-agente-<AAAA-MM>-r1/informe.json \
+    --precios '{"gpt-oss-120b": [<entrada>, <salida>], "jev-1.13.0": [<entrada>, <salida>]}' \
+    --fecha-precios <AAAA-MM-DD>
+Los precios son los del paso 14.
+
+Cómo leerla
+- Por pregunta: en `informe.json`, dentro de «comparacion», la lista «por_pregunta» trae para cada
+  pregunta su `cambio`: «mejoró», «igual» o «empeoró».
+- Tokens y llamadas por pregunta: compara la misma pregunta en las dos corridas, con la misma regla.
+  En `corrida.json`, cada pregunta trae `consumo_por_componente`, con una entrada por parte del bot:
+  `clasificador` es JEV, y las demás son el modelo que responde. Suma `tokens_entrada` y `llamadas`
+  de todas las partes MENOS `clasificador`, en las dos corridas. Las llamadas de los turnos previos
+  (`tokens_entrada_previos`, `llamadas_llm_previas`) van aparte, y se comparan con la misma regla.
+  NO uses las columnas `tokens_entrada` y `llamadas_llm` de `preguntas.csv` para esto: incluyen las
+  de JEV.
+- NO compares el porcentaje global de esta corrida con el de la corrida completa, ni la «Regla de
+  decisión» del informe. Esta corrida son 38 preguntas, elegidas por haber fallado, y la completa
+  tiene el banco entero: son medidas distintas. El cambio global que muestra el informe tampoco se
+  lee como el efecto del cambio sobre el banco, porque se mide sobre preguntas distintas.
+- Esta corrida no dice si alguna de las preguntas que ya estaban bien en la corrida anterior empeoró,
+  porque no se volvieron a preguntar. Para eso haría falta correr esas también, con aprobación aparte.
+- La meta de tiempo (mediana de 2 s, en «Tiempos de respuesta») se mira a mano, como en
+  «Medir un-agente».
+
 Medir agentes-union (en pausa)
 ------------------------------
 `agentes-union` está en pausa, sin borrarla: ahora no se corre. Si se retoma, estos son sus pasos.

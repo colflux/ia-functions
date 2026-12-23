@@ -15,8 +15,10 @@ from mcp_server.tools.sitios import listar_sitios
 # hasta que el ETL de la plataforma pueda recibirlas.
 
 # Consultas que se atienden a la vez, entre todas las personas; las demás esperan su
-# turno. Acota la carga que se le manda al backend, que es el mismo de la plataforma,
-# y queda por debajo de las 20 conexiones abiertas que httpx guarda para reutilizar.
+# turno. Acota la carga que se le manda al backend, que es el mismo de la plataforma.
+# El cliente compartido de backend_client usa el límite por defecto de httpx para las
+# conexiones que guarda y reutiliza (max_keepalive_connections, 20): con 16 consultas
+# a la vez no hace falta abrir más de esas conexiones guardadas.
 MAX_HERRAMIENTAS_A_LA_VEZ = 16
 
 

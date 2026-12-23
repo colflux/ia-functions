@@ -8,12 +8,15 @@ backend Django vía un servidor MCP propio.
 
 - [x] **Funcionalidad 1 — RAG documental**: confirmada, con fragmentación
   tipo compañero (párrafos completos, corte por frases, solapamiento por
-  cola de frases) en vez del corte por conteo fijo de palabras. Embeddings
+  cola de frases) en vez del corte por conteo fijo de palabras; hoy por
+  apartados o por párrafos con título, y cómo se parte, guarda y busca
+  cada texto en `specs/embeddings-espanol.md`. Embeddings
   se mantienen locales (sentence-transformers), con el modelo multilingüe
   `multilingual-e5-base` — ver `specs/embeddings-espanol.md`.
 - [x] **Funcionalidad 2 — Colección "diccionario de campo"**: confirmada.
   Una sola tabla (`document_chunks`) con columna `collection`
-  (`documents`/`dictionary`), en vez de las dos tablas separadas
+  (`documents`/`dictionary`), además de `section` (el título del apartado)
+  y `embedding_model` (el modelo que calculó el vector), en vez de las dos tablas separadas
   (`FragmentoConocimiento`/`TerminoCampo`) que usó el compañero.
 - [x] **Funcionalidad 3 — Tool-calling multi-proveedor**: confirmada. Un
   formato neutro (`Message`/`ToolSpec`/`ToolCall`/`ModelReply`) vive en
@@ -89,7 +92,7 @@ flowchart TB
     end
 
     subgraph DB["Postgres + pgvector (BD propia de ia-functions)"]
-        Chunks["document_chunks\n(+ columna collection)"]
+        Chunks["document_chunks\n(+ collection, section, embedding_model)"]
         Conv["conversations / messages /\npending_confirmations"]
     end
 
@@ -184,14 +187,15 @@ lugar que conoce todas las implementaciones concretas y las conecta según
 
 1. **RAG documental** (reubicación de lo existente en `app/rag/*` →
    `domain/services/rag_service.py` + `adapters/embeddings` +
-   `adapters/vectorstore`), con un cambio: se reemplaza el `chunk_text()`
-   actual (corte por conteo fijo de palabras, puede partir una oración a la
-   mitad) por la fragmentación del compañero (`app/ia/fragmentacion.py`):
-   agrupa párrafos completos hasta un tamaño objetivo, solo parte por frases
-   (nunca a mitad de oración) si un párrafo es muy grande, y el solapamiento
-   arrastra la cola de frases completas del fragmento anterior en vez de un
-   corte arbitrario de caracteres. Se mantienen los embeddings locales
-   (sentence-transformers), solo cambia cómo se arman los chunks.
+   `adapters/vectorstore`), con un cambio: ya no hay corte por conteo fijo de
+   palabras. `domain/services/chunking.py` parte lo que viene por apartados
+   (la wiki, `partir_apartados`) o agrupa párrafos completos hasta un tamaño
+   objetivo (`partir_texto`); solo parte por frases, y entre palabras si una
+   frase no cabe, nunca dentro de una palabra. El solapamiento arrastra la
+   cola de frases completas del fragmento anterior. Cada fragmento guarda su
+   apartado y el modelo que calculó su vector. Detalle y cifras de tamaño en
+   `specs/embeddings-espanol.md`. Se mantienen los embeddings locales
+   (sentence-transformers), solo cambia cómo se arman los fragmentos.
 2. **Colección "diccionario de campo"**: en vez de una tabla nueva por tipo de
    conocimiento, se generaliza `document_chunks` agregando una columna
    `collection TEXT NOT NULL DEFAULT 'documents'`. `ingest_document(source,
