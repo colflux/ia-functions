@@ -1,6 +1,13 @@
 """Normalización de texto para comparar nombres escritos por personas."""
 
+import re
 import unicodedata
+
+# Lo que puede ir antes del número de un sitio («el sitio», «sitio n°», «id»…) y después («(vereda, municipio)»).
+# La pieza lugar_consultado de la app repite esta regla: son paquetes separados y una prueba las compara.
+ANTES_DEL_NUMERO = r"(?:(?:el\s+)?sitio\s*)?(?:(?:n[uú]mero|nro\.?|n\.?\s*[°º]|no\.|#|id)\s*)?"
+DESPUES_DEL_NUMERO = r"(?:\s*\(.*\))?"
+_NUMERO_DICHO = re.compile(ANTES_DEL_NUMERO + r"([^()]*)(?:\(.*\))?", re.IGNORECASE)
 
 
 def normalizar(texto) -> str:
@@ -65,11 +72,8 @@ def _numero(palabras: list[str]) -> int | None:
 def en_cifras(sitio):
     """El sitio dicho en palabras, en cifras: «sitio ciento cinco» → «105».
 
-    Solo si todo el texto es un número, con o sin «sitio» o «número» delante.
-    Cualquier otra cosa («Tres Esquinas», «sitio 105») vuelve tal cual."""
-    palabras = [normalizar(p) for p in str(sitio or "").split()]
-    for delante in ("sitio", "numero"):
-        if palabras[:1] == [delante]:
-            palabras = palabras[1:]
-    numero = _numero(palabras)
+    Solo si, quitando lo que se dice antes y después de un número, todo lo demás es un número. Cualquier
+    otra cosa («Tres Esquinas», «sitio 105») vuelve tal cual."""
+    dicho = _NUMERO_DICHO.fullmatch(unicodedata.normalize("NFC", str(sitio or "")).strip())
+    numero = _numero([normalizar(p) for p in dicho.group(1).split()]) if dicho else None
     return sitio if numero is None else str(numero)

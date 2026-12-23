@@ -13,7 +13,7 @@ from http.cookiejar import CookieJar, DefaultCookiePolicy
 import httpx
 
 from mcp_server.config import BACKEND_API_BASE_URL, MCP_CACHE_SEGUNDOS
-from mcp_server.texto import en_cifras, normalizar
+from mcp_server.texto import ANTES_DEL_NUMERO, DESPUES_DEL_NUMERO, en_cifras, normalizar
 
 GASES = {"CO2", "CH4", "N2O"}
 
@@ -132,8 +132,14 @@ def _get_con_cache(path: str, params: dict | None = None) -> dict:
 
 def get_sitios(filtro: str | None = None) -> list[dict]:
     data = _get_con_cache("/api/geo/sitios/")
+    features = data.get("features", [])
+    # «sitio #105» no es parte de ningún nombre: se busca por id. Las cifras solas siguen buscando en el nombre.
+    numero = None if str(filtro or "").strip().isdigit() else numero_de_sitio(filtro)
+    por_id = [f for f in features if numero is not None and f.get("properties", {}).get("id") == numero]
+    if por_id:
+        features, filtro = por_id, None
     sitios = []
-    for feature in data.get("features", []):
+    for feature in features:
         props = feature.get("properties", {})
         nombre = (props.get("nombre") or "").strip()
         vereda = props.get("vereda") or ""
@@ -156,16 +162,16 @@ def get_sitios(filtro: str | None = None) -> list[dict]:
     return sitios
 
 
-# «105», «sitio 105», «sitio número 105» y «Sitio 254 (vereda, municipio)», el nombre que se le arma
-# al sitio que no tiene. Un número dentro de otro nombre («Parcela 2») no es un id.
-_SOLO_NUMERO = re.compile(r"(?:sitio\s*)?(?:n[uú]mero\s*)?([0-9]+)|sitio\s*([0-9]+)\s*\(.*\)", re.IGNORECASE)
+# «105», «el sitio 105», «sitio n° 105», «id 105» y «Sitio 254 (vereda, municipio)», el nombre que se le
+# arma al sitio que no tiene. Un número dentro de otro nombre («Parcela 2») no es un id.
+_SOLO_NUMERO = re.compile(ANTES_DEL_NUMERO + r"([0-9]{1,9})" + DESPUES_DEL_NUMERO, re.IGNORECASE)
 _EL_NIVEL = {"vereda": "la vereda", "municipio": "el municipio", "departamento": "el departamento"}
 
 
 def numero_de_sitio(texto) -> int | None:
     """El id, solo si todo lo buscado es el número de un sitio."""
     m = _SOLO_NUMERO.fullmatch(str(texto or "").strip())
-    return int(m.group(1) or m.group(2)) if m else None
+    return int(m.group(1)) if m else None
 
 
 def filtrar_por_lugar(sitios: list[dict], nombre, lugar: dict[str, str]) -> tuple[list[dict], dict | None]:

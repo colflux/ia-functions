@@ -82,6 +82,8 @@ def _es_argumentos(datos: Any, disponibles: Iterable[ToolSpec]) -> bool:
 
 # Una línea que empieza con el cerco de un bloque de código (```json), o nada: el JSON va en su propia línea.
 _ABRE = re.compile(r"(?:^|\n)[ \t]*(?P<cerco>```[\w-]*[ \t]*\n[ \t]*)?\Z")
+_LLAVE_AL_EMPEZAR = re.compile(r"^[ \t]*(\{)", re.MULTILINE)  # un JSON solo en su línea empieza así
+_MAX_ARGUMENTOS = 2000  # los argumentos de una llamada son cortos: no se lee más allá
 _CIERRA = re.compile(r"[ \t]*(?P<cerco>\n[ \t]*```)?[ \t]*(?=\n|\Z)")
 
 
@@ -93,14 +95,18 @@ def quitar_argumentos(texto: str, disponibles: Iterable[ToolSpec]) -> str:
     decodificador = json.JSONDecoder()
     partes: list[str] = []
     cortado = 0  # hasta dónde ya se copió el texto
-    for inicio in (m.start() for m in re.finditer(r"\{", texto)):
+    for llave in _LLAVE_AL_EMPEZAR.finditer(texto):
+        inicio = llave.start(1)
         if inicio < cortado:
             continue
-        abre = _ABRE.search(texto, 0, inicio)
         try:
-            datos, fin = decodificador.raw_decode(texto, inicio)
+            datos, largo = decodificador.raw_decode(texto[inicio:inicio + _MAX_ARGUMENTOS])
         except (ValueError, RecursionError):
             continue
+        fin = inicio + largo
+        # El cerco, si lo hay, está en la línea de antes: no hace falta mirar más atrás.
+        linea_anterior = texto.rfind("\n", 0, max(llave.start() - 1, 0))
+        abre = _ABRE.search(texto, max(linea_anterior, 0), inicio)
         cierra = _CIERRA.match(texto, fin)
         if not abre or not cierra or not _es_argumentos(datos, disponibles):
             continue  # en una frase, con texto antes en la línea: se deja

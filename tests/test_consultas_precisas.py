@@ -23,6 +23,7 @@ from app.domain.services.tool_registry import ToolRegistry  # noqa: E402
 from mcp_server import backend_client  # noqa: E402
 from mcp_server.tools.mediciones import consultar_promedio, consultar_ultima_medicion  # noqa: E402
 from mcp_server.tools.mediciones_gei import consultar_mediciones  # noqa: E402
+from mcp_server.tools.sitios import listar_sitios  # noqa: E402
 from tests import doble_backend  # noqa: E402
 
 
@@ -125,6 +126,25 @@ def test_las_demas_consultas_tampoco_toman_el_numero_del_nombre(backend, consult
 def test_un_numero_que_no_es_de_ningun_sitio_no_trae_otro(backend, numero):
     for visto in (_mediciones(sitio=numero), _promedio(sitio=numero)):
         assert "error" in visto and "sitios" not in visto and "promedio" not in visto
+
+
+# ── formas de decir el número ──────────────────────────────────────────────
+
+FORMAS = ["el sitio 105", "sitio #105", "sitio n° 105", "sitio nº 105", "sitio no. 105", "id 105",
+          "105 (Vereda Uno, Guatavita)"]
+
+
+@pytest.mark.parametrize("sitio", FORMAS + ["el sitio ciento cinco", "sitio n° ciento cinco", "id ciento cinco"])
+def test_las_formas_de_decir_el_numero_encuentran_el_sitio(backend, sitio):
+    assert backend_client.resolve_sitio(sitio)[0]["id"] == 105
+    assert _ids(_mediciones(sitio=sitio)) == [105]
+    assert _promedio(sitio=sitio)["sitio"] == "Calostros"
+    assert [s["id"] for s in listar_sitios(filtro=sitio)["sitios"]] == [105]
+
+
+@pytest.mark.parametrize("texto", ["Parcela 2", "Calostros 105", "el Parcela 2", "no 105", "Pozo #2"])
+def test_un_numero_dentro_de_un_nombre_no_es_un_id(texto):
+    assert backend_client.numero_de_sitio(texto) is None
 
 
 # ── 3. el plazo de espera ──────────────────────────────────────────────────

@@ -4,6 +4,7 @@ Sin red, base de datos ni modelos: el modelo es un doble y, en los proveedores, 
 las llaves están vacías."""
 
 import json
+import time
 
 import httpx
 import pytest
@@ -467,6 +468,15 @@ def con_argumentos(monkeypatch):
 ])
 def test_un_json_de_argumentos_no_llega_y_el_resto_se_conserva(texto, esperado):
     assert quitar_argumentos(texto, CONSULTAR) == esperado
+
+
+@pytest.mark.parametrize("texto", [
+    "{" * 32000, "{}" * 16000, "a {" * 10000, "{\n" * 16000, '{"gas":\n' * 4000, "\n" * 16000 + "{x}\n" * 4000,
+], ids=["llaves", "vacios", "frase", "lineas", "anidadas", "saltos"])
+def test_un_texto_largo_con_llaves_se_revisa_pronto(texto):
+    antes = time.perf_counter()
+    assert quitar_argumentos(texto, CONSULTAR) is texto
+    assert time.perf_counter() - antes < 0.2
 
 
 def test_en_la_respuesta_entregada_el_json_sale_y_el_resto_queda(con_argumentos):

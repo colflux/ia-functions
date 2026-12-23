@@ -2,6 +2,7 @@
 import logging
 import re
 import unicodedata
+from functools import partial
 
 from app.domain.models import Message, ToolCall
 from app.domain.services.piezas.turno import PasoPrevio, Turno
@@ -42,8 +43,12 @@ _ENVOLTURA = re.compile(r"^(?:(?:eso de|lo que llaman|lo que|cuando|si|que|"
 _COLA = re.compile(r" (?:(?:y|e|o|pero|ademas) (?:que|para|por|como|donde|cuando|cual|quien|a que|en que|de que|si)|"
                    r"para que|por que|por favor|porfa(?:vor)?|gracias|en colflux|como (?:se|le|lo|dicen)|"
                    r"para (?:el|la|los|las|un|una|mi))\b.*$")
-# Palabras al final que no cambian de qué se habla.
-_RELLENO = re.compile(r"(?: (?:y|o|pues|entonces|ahora|hoy|aqui|ahi|alli|alla|profe|colflux|\w+mente))+$")
+# Palabras al final que no cambian de qué se habla (además de las terminadas en «mente»).
+_RELLENO = frozenset((
+    "y o pues entonces ahora hoy aqui aca ahi alli alla por colflux "
+    "profe profesor profesora maestro maestra doctor doctora ingeniero ingeniera senor senora amigo amiga compa "
+    "mucho muchisimo poco un bastante demasiado harto tanto ya tambien todavia siempre seguido").split())
+_MAX_EXPRESION = 300  # más larga no es un término que se pueda marcar
 # Dónde o según quién: no hace parte de la expresión. «en llamas» sí.
 _CONTEXTO = re.compile(r" (?:en (?:el|la|un|una|este|esta) (?:diccionario|paramo|humedal|turbera|sabana|campo|sitio|"
                        r"lugar)|en campo|segun)\b.*$")
@@ -76,17 +81,26 @@ def _preguntadas(texto: str) -> list[str]:
         for pedida, siguiente in zip(pedidas, [*pedidas[1:], None]):
             hasta = siguiente.start() if siguiente else len(frase)
             expresion = _ENVOLTURA.sub("", frase[pedida.end():hasta].strip())
-            if _nucleo(expresion):
+            if len(expresion) <= _MAX_EXPRESION and _nucleo(expresion):
                 expresiones.append(expresion)
     return expresiones
+
+
+def _sin_relleno(expresion: str) -> str:
+    """La expresión sin las palabras de relleno del final; la primera palabra nunca se quita."""
+    palabras = expresion.split()
+    while len(palabras) > 1 and (palabras[-1] in _RELLENO or (len(palabras[-1]) > 5 and palabras[-1].endswith("mente"))):
+        palabras.pop()
+    return " ".join(palabras)
 
 
 def _recortes(expresion: str) -> list[str]:
     """La expresión tal cual y, después, quitándole cada vez más de lo que no es el término. Se
     prueban todas, porque lo que se quita puede ser parte de un término."""
     recortes = [expresion]
-    for patron in (_COLA, _CONTEXTO, _RELLENO, _SUJETO_DEL_OLOR):
-        recortes.append(patron.sub("", recortes[-1]))
+    for recortar in (partial(_COLA.sub, ""), partial(_CONTEXTO.sub, ""), _sin_relleno,
+                     partial(_SUJETO_DEL_OLOR.sub, "")):
+        recortes.append(recortar(recortes[-1]))
     return recortes
 
 

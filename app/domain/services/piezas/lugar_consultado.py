@@ -4,8 +4,9 @@ Cuando se buscó un sitio, agrega al resultado `sitio_encontrado` (None si la he
 varios) y `total_coincidencias`. Los sitios se buscan con listar_sitios, que compara los nombres como las
 demás herramientas. La búsqueda se acota por la vereda, el municipio o el departamento que traiga la consulta
 cuando no hubo datos y, con datos, solo en las herramientas que filtran por ellos (consultar_mediciones y
-consultar_promedio). Si el servidor de datos no respondió, no busca nada. Según lo que quede, agrega una nota: `preguntar_cual` (la herramienta no eligió entre varios),
-`sin_datos_en_ninguno` (los consultó todos), `repetir_con_numero` (el lugar deja uno solo) o `en_otro_lugar`
+consultar_promedio). Si el servidor de datos no respondió, no busca nada. Según lo que quede, agrega una nota:
+`preguntar_cual` (la herramienta no eligió entre varios), `sin_datos_en_ninguno` (los consultó todos),
+`repetir_con_numero` (el lugar deja uno solo) o `en_otro_lugar`
 (el único sitio con ese nombre no está donde se pidió).
 
 Decide por los campos del resultado, nunca por el texto de un error, y no repite los avisos de
@@ -25,8 +26,12 @@ _ARGUMENTO = {"listar_sitios": "filtro", "consultar_mediciones": "sitio", "consu
 _DE_UN_SITIO = ("consultar_promedio", "consultar_ultima_medicion")
 # Las que consultan solo los sitios del lugar que se les pide.
 _FILTRAN_POR_LUGAR = ("consultar_mediciones", "consultar_promedio")
-# «105», «sitio número 105» y «Sitio 105 (vereda, municipio)», el nombre que se le pone al que no tiene: el mismo.
-_POR_NUMERO = re.compile(r"(?:sitio\s*)?(?:n[uú]mero\s*)?(\d{1,9})(?:\s*\(.*\))?", re.IGNORECASE)
+# «105», «el sitio 105», «sitio n° 105», «id 105» y «Sitio 105 (vereda, municipio)», el nombre que se le pone al
+# que no tiene: el mismo. Es la regla del servidor de datos (mcp_server); una prueba compara las dos.
+_POR_NUMERO = re.compile(
+    r"(?:(?:el\s+)?sitio\s*)?(?:(?:n[uú]mero|nro\.?|n\.?\s*[°º]|no\.|#|id)\s*)?"
+    r"([0-9]{1,9})"
+    r"(?:\s*\(.*\))?", re.IGNORECASE)
 _NIVELES = {"vereda": "una vereda", "municipio": "un municipio", "departamento": "un departamento"}
 _INDICADOS = {"vereda": ("la vereda", "indicada"), "municipio": ("el municipio", "indicado"),
               "departamento": ("el departamento", "indicado")}

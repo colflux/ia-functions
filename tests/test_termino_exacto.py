@@ -3,6 +3,7 @@
 Los términos son inventados y las herramientas son dobles: sin modelos ni red."""
 
 import shutil
+import time
 
 import pytest
 import test_orquestador_caracterizacion as car
@@ -65,6 +66,36 @@ def test_lo_que_viene_despues_del_termino_no_lo_vuelve_otro(pregunta, titulo):
     recibido, _ = entregado(pregunta, titulo, marcar_parecidos=True)
     assert [f["coincidencia"] for f in recibido["resultados"]] == [EL_MISMO]
     assert recibido["nota"] == NOTA
+
+
+HIRVIENDO = "diccionario-92 “El humedal está hirviendo”"
+
+
+@pytest.mark.parametrize("pregunta,titulo", [
+    ("¿Qué es barro acá?", BARRO),
+    ("¿Qué significa que el humedal esté hirviendo mucho?", HIRVIENDO),
+    ("¿Qué es el barro profesor?", BARRO),
+    ("¿Qué es el barro, pues, profesora?", BARRO),
+    ("¿Qué es el barro un poco?", BARRO),
+    ("¿Qué significa que el humedal esté hirviendo bastante ya?", HIRVIENDO),
+    ("¿Qué es el barro por acá doctora?", BARRO),
+])
+def test_las_palabras_de_relleno_no_lo_vuelven_otro(pregunta, titulo):
+    recibido, _ = entregado(pregunta, titulo, marcar_parecidos=True)
+    assert [f["coincidencia"] for f in recibido["resultados"]] == [EL_MISMO]
+    assert recibido["nota"] == NOTA
+
+
+@pytest.mark.parametrize("pregunta", [
+    "¿Qué es barro" + " pues" * 6400 + " morado",
+    "¿Qué es barro " + "a" * 32000,
+    "¿Qué es barro" + " y" * 16000 + " morado",
+    "¿Qué es el barro " * 1900,
+])
+def test_un_texto_largo_se_marca_pronto(pregunta):
+    antes = time.perf_counter()
+    entregado(pregunta, BARRO, marcar_parecidos=True)
+    assert time.perf_counter() - antes < 0.2
 
 
 @pytest.mark.parametrize("pregunta", [

@@ -430,3 +430,17 @@ def test_buscar_signos_no_produce_nota_de_lugar(backend, herramienta, argumentos
     assert not {"lugar_no_es_sitio", "repetir_con_numero", "en_otro_lugar"} & set(visto)
     assert "None" not in str(visto.get("lugar_no_es_sitio", ""))
     assert "departamento='None'" not in str(visto)
+
+
+@pytest.mark.parametrize("texto", [
+    "105", "sitio 105", "sitio número 105", "el sitio 105", "sitio #105", "sitio n° 105", "sitio nº 105",
+    "sitio no. 105", "id 105", "105 (vereda, municipio)", "Sitio 105 (vereda, municipio)", "Parcela 2",
+    "Calostros 105", "no 105", "sitio",
+])
+def test_la_pieza_y_el_servidor_de_datos_leen_el_mismo_numero(texto):
+    from mcp_server import backend_client
+    from app.domain.services.piezas.lugar_consultado import _POR_NUMERO
+    leido = _POR_NUMERO.fullmatch(texto)
+    assert (int(leido.group(1)) if leido else None) == backend_client.numero_de_sitio(texto)
+    assert (_POR_NUMERO.pattern, _POR_NUMERO.flags) == (backend_client._SOLO_NUMERO.pattern,
+                                                        backend_client._SOLO_NUMERO.flags)
