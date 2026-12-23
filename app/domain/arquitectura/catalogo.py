@@ -102,7 +102,10 @@ MAS_PARECIDAS = Parametro(ENTERO, 1, 30)
 # De un agente de chat, true o false. A diferencia de los límites se pueden omitir: sin ellas el
 # agente trabaja como siempre.
 OPCION_CIERRE = "cierre_obligado"
-OPCIONES = ("no_repetir_consultas", OPCION_CIERRE)
+# Si contesta un registro sin llamar a la herramienta que lo prepara, se le pide una vez más que la llame.
+OPCION_REGISTRO = "exigir_registro"
+MIN_VUELTAS_REGISTRO = 3  # la que contesta sin llamarla, la que la llama y la que responde
+OPCIONES = ("no_repetir_consultas", OPCION_CIERRE, OPCION_REGISTRO)
 # También opcional y de un agente de chat: cuántas de las consultas que el modelo pide en una misma
 # vuelta se ejecutan a la vez. Sin ella, una por una.
 OPCION_CONSULTAS = "consultas_a_la_vez"

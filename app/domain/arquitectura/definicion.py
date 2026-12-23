@@ -100,6 +100,7 @@ class Agente:
     max_lineas: int | None = None
     no_repetir_consultas: bool = False  # una consulta idéntica se ejecuta una sola vez por pregunta
     cierre_obligado: bool = False       # en la última vuelta responde, sin poder pedir herramientas
+    exigir_registro: bool = False       # un reintento si contesta un registro sin llamar a su herramienta
     prompt_por_pregunta: PromptPorPregunta | None = None  # None: `prompt` en todas las vueltas
     consultas_a_la_vez: int | None = None  # tope de las de una misma vuelta; None: una por una
 

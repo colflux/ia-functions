@@ -499,6 +499,8 @@ class _Validador:
             else:
                 self._con_su_herramienta(ajustes, herramientas, f"{lugar}.ajustes")
             opciones = self._opciones(crudo, lugar)
+            if opciones.get(cat.OPCION_REGISTRO):
+                self._registro_exigible(crudo, herramientas, f"{lugar}.{cat.OPCION_REGISTRO}")
             if cat.OPCION_PROMPT in crudo:
                 por_pregunta = self._prompt_por_pregunta(crudo, lugar, prompt, fragmentos, herramientas)
                 fragmentos = (*fragmentos, *(b.fragmento for b in por_pregunta.bloques))
@@ -539,6 +541,17 @@ class _Validador:
                 self.error(f"{lugar}.{opcion}", "con «max_vueltas: 1» la única vuelta sería la del cierre y el agente "
                                                 "nunca podría usar sus herramientas; pon al menos 2")
         return opciones
+
+    def _registro_exigible(self, crudo: Mapping, herramientas: Herramientas | None, lugar: str) -> None:
+        """Sin la herramienta o sin vueltas para llamarla, la opción no haría nada y nadie lo notaría."""
+        if herramientas and herramientas.disponibles is not None \
+                and cat.HERRAMIENTA_DE_CARGA not in herramientas.disponibles:
+            self.error(lugar, f"necesita la herramienta «{cat.HERRAMIENTA_DE_CARGA}», y el agente no la tiene en "
+                              "herramientas.disponibles")
+        vueltas = crudo.get("max_vueltas")
+        if isinstance(vueltas, int) and 0 < vueltas < cat.MIN_VUELTAS_REGISTRO:
+            self.error(lugar, f"con «max_vueltas: {vueltas}» no alcanza para volver a pedir la herramienta y responder "
+                              f"con lo que diga; pon al menos {cat.MIN_VUELTAS_REGISTRO}")
 
     def _que_dice(self, crudo: Mapping, lugar: str, clase: str | None = None) -> None:
         """Un agente trae «prompt» (texto) o «instrucciones» (imágenes), según dónde trabaja."""

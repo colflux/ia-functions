@@ -1,7 +1,7 @@
 # Un solo agente consulta y responde. JEV no le reparte la pregunta a nadie: sus temas eligen qué
 # herramientas y qué bloques del prompt recibe ese agente en la primera vuelta. Desde la segunda, o si
 # JEV falla, van todas las herramientas y el prompt completo. Solo el registro de una medición va a otro
-# agente, «carga», que es el de agentes.yaml.
+# agente, «carga», que es el de agentes.yaml con exigir_registro.
 # Las mejoras del chat son las de actual-mejorada.yaml; las demás entradas, las de actual.yaml. El formato
 # y las reglas de cada prompt están en specs/arquitectura-modular.md. Aquí nunca van llaves de proveedores.
 nombre: un-agente
@@ -121,6 +121,9 @@ agentes:
     ajustes:
       - unidad_completa
       - resultados_compactos: { max_sitios: 10, max_filas: 10 }
+    # Preguntaba por su cuenta si el sitio existe o cuál es, que lo resuelve registrar_medicion. Si contesta sin
+    # llamarla, se le pide una sola vez más; no si la persona cancela, habla de otra cosa o no tiene sesión.
+    exigir_registro: true
     no_repetir_consultas: true
     cierre_obligado: true
     max_vueltas: 5

@@ -641,6 +641,15 @@ CASOS = {
     "opción: cierre con una sola vuelta": (
         lambda d: d["agentes"]["general"].update(cierre_obligado=True, max_vueltas=1),
         ["agentes.general.cierre_obligado", "max_vueltas: 1", "al menos 2"]),
+    "opción: exigir el registro sin su herramienta": (
+        lambda d: d["agentes"]["general"].update(
+            exigir_registro=True, antes=[], herramientas={"disponibles": ["buscar_diccionario"]}),
+        ["agentes.general.exigir_registro", "registrar_medicion", "herramientas.disponibles"]),
+    "opción: exigir el registro sin vueltas para hacerlo": (
+        lambda d: d["agentes"]["general"].update(exigir_registro=True, max_vueltas=2),
+        ["agentes.general.exigir_registro", "max_vueltas: 2", "al menos 3"]),
+    "opción: exigir el registro con un texto": (_poner(*GENERAL, "exigir_registro", "una vez"),
+                                                ["agentes.general.exigir_registro", "true o false", "una vez"]),
     "consultas a la vez: true en vez del tope": (
         _poner(*GENERAL, "consultas_a_la_vez", True),
         ["agentes.general.consultas_a_la_vez", "número entero", "un sí/no"]),
@@ -874,14 +883,16 @@ def test_opciones_apagadas_si_no_se_escriben(carpeta, datos):
     def leer():
         (carpeta / "actual.yaml").write_text(yaml.safe_dump(datos), encoding="utf-8")
         general = cargar_arquitectura("actual", carpeta).agentes["general"]
-        return general.no_repetir_consultas, general.cierre_obligado
+        return general.no_repetir_consultas, general.cierre_obligado, general.exigir_registro
 
     assert not any(opcion in datos["agentes"]["general"] for opcion in catalogo.OPCIONES)  # el bot de hoy
-    assert leer() == (False, False)
+    assert leer() == (False, False, False)
     datos["agentes"]["general"].update(no_repetir_consultas=True, cierre_obligado=False)
-    assert leer() == (True, False)
+    assert leer() == (True, False, False)
     datos["agentes"]["general"].update(no_repetir_consultas=False, cierre_obligado=True)
-    assert leer() == (False, True)
+    assert leer() == (False, True, False)
+    datos["agentes"]["general"].update(cierre_obligado=False, exigir_registro=True)
+    assert leer() == (False, False, True)
 
 
 @pytest.mark.parametrize("tope", [None, 2, 8])

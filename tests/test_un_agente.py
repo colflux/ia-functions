@@ -7,6 +7,7 @@ cada pieza por separado, en test_seleccion_por_tema.py y test_prompt_por_pregunt
 
 import re
 import shutil
+from dataclasses import replace
 from unittest.mock import MagicMock
 
 import pytest
@@ -20,16 +21,18 @@ from test_prompt_por_pregunta import Modelo, fragmento, preguntar
 
 from app.adapters.arquitectura.cargador import CARPETA, arquitecturas_disponibles, cargar_arquitectura
 from app.adapters.clasificacion.jev import ClasificadorJev
+from app.adapters.tools import mediciones_chat_tool_provider as mediciones_chat
 from app.bootstrap import container as c
 from app.config import settings
 from app.domain.arquitectura.catalogo import HERRAMIENTAS
-from app.domain.models import Message
+from app.domain.models import Message, ModelReply
 from app.domain.ports.clasificador_intencion import TEMAS, Clasificacion
 from app.domain.services.agent_orchestrator import AgentOrchestrator
 from app.domain.services.piezas.cierre import INDICACION_CIERRE, NOTA_SIN_MAS_BUSQUEDAS
 from app.domain.services.piezas.diccionario_previo import EL_MISMO, NOTA_NO_ESTA, PARECIDO
 from app.domain.services.piezas.diccionario_previo import NOTA as NOTA_DICCIONARIO
 from app.domain.services.piezas.documentos_previos import BUSCAR_COMPLETA, ES_DEL_PROYECTO, NOTA, SIN_RESULTADOS
+from app.domain.services.piezas.registro import AVISO_SESION, AVISO_UNIDAD, INDICACION_REGISTRO
 from app.domain.services.piezas.respuestas_fijas_cortas import BIENVENIDA_CORTA, RespuestasFijasCortas
 from app.domain.services.piezas.turno import Turno
 from app.domain.services.tool_registry import ToolRegistry
@@ -79,7 +82,10 @@ def test_dos_agentes_de_chat_y_el_de_carga_es_el_de_agentes():
     rutas = definicion.entradas["texto"].rutas
     assert {nombre: r.agente for nombre, r in rutas.items()} == {"fuera": None, "carga": "carga",
                                                                  "por_defecto": "general"}
-    assert definicion.agentes["carga"] == cargar_arquitectura("agentes").agentes["carga"]
+    # Solo cambia que no contesta un registro sin llamar a la herramienta; nadie más trae esa opción.
+    assert replace(definicion.agentes["carga"], exigir_registro=False) == cargar_arquitectura("agentes").agentes["carga"]
+    assert [(nombre, a.nombre) for nombre in arquitecturas_disponibles()
+            for a in cargar_arquitectura(nombre).agentes.values() if a.exigir_registro] == [("un-agente", "carga")]
     primera = definicion.agentes["general"].herramientas.primera_vuelta
     assert set(primera.siempre) == FIJAS and primera.con_sesion == ("consultar_observaciones_grupo",)
     assert {t: set(p) - FIJAS for t, p in primera.por_tema.items()} == PAQUETES
@@ -125,14 +131,141 @@ def test_con_sesion_va_siempre_la_de_los_grupos(chat):
 def test_solo_se_desvia_lo_que_es_carga_y_nada_mas(chat, temas, agente):
     chat.clasificacion = Clasificacion(0.95, {t: temas.get(t, 0.0) for t in TEMAS})
     chat.guion(**{agente: [dice("Listo.")]})
-    chat.preguntar("quiero dejar una medición mía", SESION)
+    chat.preguntar("quiero dejar una medición mía")  # sin sesión: con ella, «carga» tendría que preparar el registro
     assert chat.agentes == [agente]
 
 
 def test_un_dictado_evidente_va_a_carga_sin_llamar_a_jev(chat):
-    chat.guion(carga=[dice("¿Fue de día o de noche?")])
+    chat.guion(carga=[pide((REGISTRAR, DICHO)), dice("¿Fue de día o de noche?")])
     chat.preguntar(DICTADO, SESION)
-    assert [v[:2] for v in vueltas(chat)] == [("carga", SUYAS["carga"])] and not chat.clasificadas
+    assert [v[:2] for v in vueltas(chat)] == [("carga", SUYAS["carga"])] * 2 and not chat.clasificadas
+
+
+# ── un registro no se contesta sin la herramienta que lo prepara ───────────
+
+REGISTRAR = "registrar_medicion"
+DICHO = {"sitio": "105", "fecha": "hoy", "gas": "CO2", "valor": 3.2, "unidad": "umol_m2_s"}
+FALTA_LUZ, FALTA_UNIDAD = mediciones_chat.PREGUNTAS["condicion_luz"], mediciones_chat.PREGUNTAS["unidad"]
+POR_SU_CUENTA = dice("¿El sitio 105 ya existe? Si no, dame sus coordenadas.")
+SIN_UNIDAD_COMPLETA = "hoy medí 3,2 umol de CO2 en el sitio 105"
+
+
+def reintentos(chat):
+    """Las llamadas al modelo que llevaron la indicación de llamar a la herramienta."""
+    return [n for n, e in enumerate(chat.envios) if INDICACION_REGISTRO in e["prompt"]]
+
+
+def registro_abierto(chat, texto=DICTADO, respuesta="¿La medición fue de día o de noche?"):
+    chat.conversaciones.mensajes += [Message("user", texto), Message("assistant", respuesta)]
+
+
+@pytest.mark.parametrize("dictado,faltan", [(DICTADO, [FALTA_LUZ]), (SIN_UNIDAD_COMPLETA, [FALTA_UNIDAD, FALTA_LUZ])])
+def test_un_dictado_pregunta_solo_lo_que_falta_y_al_completarlo_sale_el_resumen(chat, dictado, faltan):
+    """El modelo contesta cada vez por su cuenta: el reintento lo lleva a la herramienta."""
+    chat.guion(carga=[POR_SU_CUENTA, pide((REGISTRAR, DICHO)), dice(" ".join(faltan))])
+    r = chat.preguntar(dictado, SESION)
+    resultado = chat.envios[-1]["mensajes"][-1].tool_result
+    assert resultado["faltan"] == faltan and resultado["problemas"] == []  # ni el sitio ni sus coordenadas
+    assert ("avisos" in resultado) == (FALTA_UNIDAD in faltan) and resultado.get("avisos", [AVISO_UNIDAD]) == [AVISO_UNIDAD]
+    assert r["answer"] == " ".join(faltan) and r["pendiente_de_confirmacion"] is None
+    assert reintentos(chat) == [1] and len(chat.envios) == 3
+    # Lo que iba a contestar no le llega a la persona ni queda en la conversación.
+    assert all(POR_SU_CUENTA.text != m.text for e in chat.envios for m in e["mensajes"])
+
+    chat.envios.clear()
+    chat.clasificacion = jev("carga", es_del_tema=0.0)
+    resumen = "CO2 = 3,2 µmol/m²/s en el sitio 105, hoy, de día. Escribe «confirmo» para guardarla."
+    chat.guion(carga=[dice("Anotado. ¿Confirmas?"), pide((REGISTRAR, {**DICHO, "condicion_luz": "dia"})), dice(resumen)])
+    r = chat.preguntar("fue de día" if FALTA_UNIDAD not in faltan else "umol/m2/s, fue de día", SESION)
+    assert r["answer"] == resumen and r["pendiente_de_confirmacion"]["sitio_id"] == 105
+    assert reintentos(chat) == [1] and len(chat.envios) == 3
+    assert not chat.base.filas  # nada se guarda sin «confirmo»
+
+    chat.guion()
+    assert chat.preguntar("confirmo", SESION)["answer"].startswith("Listo, guardé la medición")
+    assert len(chat.base.filas) == 1
+
+
+@pytest.mark.parametrize("segunda,queda", [
+    (dice("¿Fue de día?"), "¿Fue de día?"),
+    (dice(""), POR_SU_CUENTA.text),                                    # el reintento no trajo nada que entregar
+    (dice('registrar_medicion({"sitio": "105"})'), POR_SU_CUENTA.text),  # escribió la llamada en vez de hacerla
+    (ModelReply(text="Servicio saturado.", saturado=True), POR_SU_CUENTA.text),
+])
+def test_hay_un_solo_reintento_aunque_insista(chat, segunda, queda):
+    chat.guion(carga=[POR_SU_CUENTA, segunda])
+    r = chat.preguntar(DICTADO, SESION)
+    assert len(chat.envios) == 2 and reintentos(chat) == [1]
+    assert r["answer"] == queda and r["pendiente_de_confirmacion"] is None and not chat.base.filas
+
+
+def test_consultar_los_sitios_no_reemplaza_a_la_herramienta(chat):
+    chat.guion(carga=[pide(("listar_sitios", {"texto": "105"})), POR_SU_CUENTA, pide((REGISTRAR, DICHO)), dice(FALTA_LUZ)])
+    assert chat.preguntar(DICTADO, SESION)["answer"] == FALTA_LUZ
+    assert reintentos(chat) == [2] and len(chat.envios) == 4
+
+
+def test_en_el_reintento_puede_consultar_antes_y_sigue_siendo_uno(chat):
+    chat.guion(carga=[POR_SU_CUENTA, pide(("listar_sitios", {"texto": "105"})), dice("¿Cuál sitio?")])
+    assert chat.preguntar(DICTADO, SESION)["answer"] == "¿Cuál sitio?"
+    assert len(chat.envios) == 3
+
+
+def test_sin_vueltas_para_llamarla_y_responder_no_se_reintenta(chat):
+    busca = [pide(("listar_sitios", {"texto": str(n)})) for n in range(3)]
+    chat.guion(carga=[*busca, POR_SU_CUENTA])
+    chat.preguntar(DICTADO, SESION)
+    assert len(chat.envios) == 4 and not reintentos(chat)
+
+
+def test_con_el_servicio_saturado_no_se_reintenta(chat):
+    chat.guion(carga=[ModelReply(text="Servicio saturado.", saturado=True)])
+    assert chat.preguntar(DICTADO, SESION)["answer"] == "Servicio saturado."
+    assert len(chat.envios) == 1
+
+
+@pytest.mark.parametrize("texto", [
+    "cancelar", "cancela eso", "mejor no", "ya no la quiero registrar", "no la guardes", "olvídalo", "bórrala",
+    "luego te digo", "no, gracias", "gracias", "no sé", "cambié de idea",
+    "¿qué es la turba?", "cuanto metano hay en el 105", "¿cuánto CO2 medí ayer?", "mejor muéstrame los sitios",
+    "¿cómo registro una medición?", "¿puedo registrar mediciones?", "que significa CH4",
+])
+def test_si_cancela_o_cambia_de_tema_no_hay_reintento(chat, texto):
+    registro_abierto(chat)
+    chat.clasificacion = jev("carga")
+    chat.guion(carga=[dice("Listo, no registré nada.")])
+    assert chat.preguntar(texto, SESION)["answer"] == "Listo, no registré nada."
+    assert chat.agentes == ["carga"] and len(chat.envios) == 1 and not chat.base.filas
+
+
+@pytest.mark.parametrize("texto", [
+    "fue de día", "no, fue de noche", "se me olvidó: de noche", "olvidé decirte que fue de noche", "sí", "en lagunaseca",
+    "corrige: eran 4,2", "regístralo", "¿la puedes registrar?", "quiero registrar una medición", "no fue ayer, fue hoy",
+    "ya no era de día, de noche", "¿me la registras?", "quiero dejar una medición mía",
+])
+def test_lo_que_sigue_el_registro_si_lo_exige(chat, texto):
+    registro_abierto(chat)
+    chat.clasificacion = jev("carga")
+    chat.guion(carga=[dice("¿Cuál sitio?"), pide((REGISTRAR, DICHO)), dice(FALTA_LUZ)])
+    assert chat.preguntar(texto, SESION)["answer"] == FALTA_LUZ
+    assert reintentos(chat) == [1]
+
+
+@pytest.mark.parametrize("texto", [DICTADO, "les dejo un dato: 105, CO2, 3 umol"])
+def test_sin_sesion_no_hay_reintento(chat, texto):
+    chat.clasificacion = jev("carga")
+    evidente = texto == DICTADO  # RC1.1: el texto fijo, sin modelo
+    chat.guion(carga=[] if evidente else [dice("Inicia sesión.")])
+    assert chat.preguntar(texto)["answer"] == (AVISO_SESION if evidente else "Inicia sesión.")
+    assert len(chat.envios) == (0 if evidente else 1)
+
+
+def test_el_general_no_reintenta(chat):
+    registro_abierto(chat)
+    chat.clasificacion = jev("datos", "carga")
+    chat.guion(general=[dice("Contesto yo.")])
+    chat.preguntar("fue de día", SESION)
+    assert len(chat.envios) == 1
 
 
 # ── buscar en los documentos antes de preguntarle al modelo ────────────────

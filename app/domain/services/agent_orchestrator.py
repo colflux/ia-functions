@@ -48,6 +48,7 @@ from app.domain.services.piezas.declaraciones import declarar
 from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
 from app.domain.services.piezas.oferta_excel import AVISO_EXCEL, acepta_excel
 from app.domain.services.piezas.prompt_por_pregunta import prompt_inicial
+from app.domain.services.piezas.registro import INDICACION_REGISTRO, exige_la_herramienta
 from app.domain.services.piezas.seleccion_herramientas import SeleccionHerramientas, agregar
 from app.domain.services.piezas.turno import (
     Ajuste, ElegirRuta, PasoPrevio, Rastro, Responder, Turno, canal_de, clave_consulta,
@@ -380,11 +381,13 @@ class AgentOrchestrator:
         """El bucle de tool-calling: lo que el modelo responde cuando deja de pedir herramientas, o su
         última respuesta si se le acabaron las vueltas. Con cierre_obligado, en la última ya no las
         puede pedir, y lo que no sea una respuesta no sale de aquí (None). Lo mismo pasa antes si insiste
-        en buscar cuando ya no le quedan búsquedas (`limite_busquedas` del turno)."""
+        en buscar cuando ya no le quedan búsquedas (`limite_busquedas` del turno). Con exigir_registro, si
+        contesta un registro sin llamar a su herramienta, se le pide una sola vez que la llame."""
         llm = self._modelos.get(agente.nombre, self._llm)
         tope = agente.consultas_a_la_vez or 1
         reply = None
         cierre = insiste = False
+        sin_registro: ModelReply | None = None  # lo que contestó antes del reintento de exigir_registro
         for vuelta in range(agente.max_vueltas):
             if turno.detenido:  # ya nadie espera la respuesta: no se gasta otra llamada
                 return None
@@ -403,10 +406,19 @@ class AgentOrchestrator:
             if cierre:
                 reply = llm.converse(turno.mensajes, declaradas, f"{prompt}\n\n{INDICACION_CIERRE}", solo_texto=True)
             else:
+                if sin_registro and HERRAMIENTA_DE_CARGA not in turno.herramientas_usadas:
+                    prompt = f"{prompt}\n\n{INDICACION_REGISTRO}"
                 reply = llm.converse(turno.mensajes, declaradas, prompt)
             if turno.detenido:  # el plazo venció mientras respondía: lo que pidió ya no se ejecuta
                 return None
             if cierre or not reply.tool_calls:
+                # Hace falta una vuelta para llamarla y otra para responder con lo que diga.
+                if (agente.exigir_registro and not sin_registro and not reply.saturado
+                        and vuelta + 2 < agente.max_vueltas and exige_la_herramienta(turno)):
+                    logger.info("AGENTE %s contestó sin llamar a %s: se le pide una vez", agente.nombre,
+                                HERRAMIENTA_DE_CARGA)
+                    sin_registro = reply
+                    continue
                 break
             turno.mensajes.append(Message(role="assistant", text=reply.text, tool_calls=reply.tool_calls))
             encadenadas: list[dict] = []
@@ -417,6 +429,9 @@ class AgentOrchestrator:
             self._encadenar(turno, encadenadas)
             if turno.limite_busquedas:
                 insiste = turno.limite_busquedas.toca_cerrar([c.name for c in reply.tool_calls])
+        if sin_registro and HERRAMIENTA_DE_CARGA not in turno.herramientas_usadas \
+                and (reply.saturado or not es_respuesta(reply, turno.disponibles)):
+            reply = sin_registro  # el reintento no sirvió de nada: queda lo que ya había contestado
         if (cierre or agente.cierre_obligado) and not es_respuesta(reply, turno.disponibles):
             # Sin el texto: puede traer lo que escribió la persona.
             logger.warning("AGENTE %s no terminó con una respuesta: se descarta lo que escribió", agente.nombre)

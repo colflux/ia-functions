@@ -247,6 +247,31 @@ def test_el_historial_compartido_de_los_anonimos_no_completa_la_unidad(abrir):
     assert "9 nmol/m2/s" not in chat.modelo.llamadas[0]["mensajes"][-1].text
 
 
+# ── cuál sitio es lo dice la herramienta ───────────────────────────────────
+
+# Como en la plataforma: un sitio con ese nombre y las series del IDEAM, que lo repiten con prefijo y número.
+SERIES = [{"id": 161, "nombre": "lagunaseca"}, *(
+    {"id": 300 + n, "nombre": f"IDEAM_Humedales_Flujos_PNN Chingaza_lagunaseca_{n}"} for n in range(1, 4))]
+
+
+@pytest.mark.parametrize("dicho,sitio,varios", [
+    ("lagunaseca", "lagunaseca (id 161)", False), ("Laguna Seca", "lagunaseca (id 161)", False),
+    ("chingaza", None, True), ("calostros", None, True),
+])
+def test_un_nombre_pegado_y_en_minusculas_lo_resuelve_la_herramienta(abrir, dicho, sitio, varios):
+    chat = abrir()
+    chat.sitios.sitios.return_value = [*SERIES, {"id": 1, "nombre": "Calostros"}, {"id": 2, "nombre": "calostros"}]
+    chat.decir(f"medí metano en {dicho} ayer, 25 nmol/m2/s, de noche", guion=[
+        pide(("registrar_medicion", {**METANO, "sitio": dicho, "unidad": "nmol_m2_s"})), dice("Listo.")])
+    resultado = chat.ultimo_resultado
+    if varios:
+        (problema,) = resultado["problemas"]
+        assert problema.startswith("Hay varios sitios con ese nombre; pregunta cuál: ") and problema.count("(id ") >= 2
+        assert resultado["faltan"] == []  # no pide coordenadas
+    else:
+        assert resultado["completa"] and sitio in resultado["resumen"]
+
+
 # ── el seguimiento ─────────────────────────────────────────────────────────
 
 def test_una_medicion_en_dos_mensajes_llega_completa_a_confirmo(abrir):
