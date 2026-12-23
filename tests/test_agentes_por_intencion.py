@@ -217,16 +217,19 @@ PROPIO_DE_UN_AGENTE = {"antes": ("documentos_previos",),
 def test_el_general_y_lo_que_no_es_el_chat_son_los_de_actual_mejorada(nombre):
     """Archivos, imágenes y grupos, con sus agentes, prompts y límites; el general y la salida del chat.
     En un-agente, el general cambia en cómo elige las herramientas, en cómo arma el prompt, en que busca antes en
-    los documentos y en que hace a la vez las consultas de una vuelta, y en nada más."""
+    los documentos, en que marca si cada término del diccionario es el preguntado o solo parecido y en que hace a la
+    vez las consultas de una vuelta, y en nada más."""
     nueva, mejorada = cargar_arquitectura(nombre), cargar_arquitectura("actual-mejorada")
     for entrada in set(mejorada.entradas) - {"texto"}:
         assert nueva.entradas[entrada] == mejorada.entradas[entrada], entrada
     for agente, definido in mejorada.agentes.items():
         suyo = nueva.agentes[agente]
         if (nombre, agente) == ("un-agente", "general"):
+            antes = tuple(replace(p, parametros={k: v for k, v in p.parametros.items() if k != "marcar_parecidos"})
+                          if p.nombre == "diccionario_previo" else p for p in suyo.antes)
             suyo = replace(suyo, prompt=definido.prompt, fragmentos=definido.fragmentos, prompt_por_pregunta=None,
                            consultas_a_la_vez=None,
-                           antes=tuple(p for p in suyo.antes if p.nombre not in PROPIO_DE_UN_AGENTE["antes"]),
+                           antes=tuple(p for p in antes if p.nombre not in PROPIO_DE_UN_AGENTE["antes"]),
                            ajustes=tuple(p for p in suyo.ajustes if p.nombre not in PROPIO_DE_UN_AGENTE["ajustes"]),
                            herramientas=replace(suyo.herramientas,
                                                 primera_vuelta=definido.herramientas.primera_vuelta))

@@ -78,6 +78,7 @@ USOS = {
 
 # ── Parámetros ─────────────────────────────────────────────────────────────
 ENTERO, DECIMAL, LISTA, AGENTE, INSTRUCCION = "entero", "decimal", "lista", "agente", "instruccion"
+SI_O_NO = "si_o_no"
 
 
 @dataclass(frozen=True)
@@ -149,7 +150,10 @@ PIEZAS = {
     PASO_TEMAS: DefPieza("texto", "pasos", {"umbral": Parametro(DECIMAL, 0.05, 0.95),
                                             "umbral_carga": Parametro(DECIMAL, 0.05, 0.95)},
                          rutas=(RUTA_CARGA,), clasifica=True, en_vez_de="clasificar_intencion"),
-    "diccionario_previo": DefPieza("texto", "antes", _PARECIDO, "buscar_diccionario"),
+    # `marcar_parecidos`: dice de cada término si es el preguntado o solo parecido. Sin ella, no.
+    "diccionario_previo": DefPieza("texto", "antes",
+                                   {**_PARECIDO, "marcar_parecidos": Parametro(SI_O_NO, opcional=True)},
+                                   "buscar_diccionario"),
     # Sin las opcionales busca siempre y, si no encuentra, el modelo no se entera. `tema_claro` (con
     # `max_fragmentos_sin_tema`): busca solo si la pregunta es de documentos o si ningún tema llega ahí.
     # `max_caracteres`: tope de todo lo que entrega. `busquedas_despues`: cuántas veces más puede buscar el modelo.

@@ -20,13 +20,94 @@ def _normalizar_termino(texto: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9 ]", " ", base).split())
 
 
+# ── el mismo término o solo parecido (opción `marcar_parecidos`) ──
+EL_MISMO, PARECIDO = "el mismo", "parecido"
+NOTA = "Términos del diccionario de campo muy parecidos a la pregunta. Si aplican, úsalos y cítalos."
+NOTA_NO_ESTA = ("La expresión que preguntan NO está en el diccionario de campo. Lo que sigue son otros términos, "
+                "solo parecidos: di primero que esa expresión exacta no está en el diccionario y, si sirve, presenta "
+                "el parecido con su nombre («termino»). No des su definición como si fuera la de la preguntada.")
+NOTA_HAY_PARECIDOS = (" Los marcados «el mismo» son lo que se nombró y los marcados «parecido», otros términos: "
+                      "si preguntan por una expresión que no es «el mismo» de ninguno, di que esa exacta no está en "
+                      "el diccionario y presenta el parecido con su nombre («termino»), sin darle su definición a "
+                      "la preguntada.")
+# Lo que va antes de la expresión en una pregunta de definición.
+_PIDE_DEFINICION = re.compile(r"\b(?:que (?:es|son|significan?|quieren? decir|se entiende por)|a que se refieren?|"
+                              r"(?:definicion|significado) de|define(?:me)?)\b")
+_ENVOLTURA = re.compile(r"^(?:(?:eso de|lo que llaman|lo que|cuando|si|que|"
+                        r"(?:(?:la|el) )?(?:expresion|termino|frase|palabra))\b ?)+")
+# Dónde o según quién: no hace parte de la expresión. «en llamas» sí.
+_CONTEXTO = re.compile(r" (?:en (?:el|la|un|una|este|esta) (?:diccionario|paramo|humedal|turbera|sabana|campo|sitio|"
+                       r"lugar)|en campo|segun)\b.*$")
+# De qué se dice que huele: «que el agua huela a X» pregunta por «Olor a X».
+_SUJETO_DEL_OLOR = re.compile(r"^(?:(?:el|la|este|esta) )?(?:agua|suelo|zona|sitio|lugar|humedal|paramo) "
+                              r"(?=(?:huele|huela|olor)\b)")
+_VACIAS = {"el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "a", "al", "como", "que", "se",
+           "es", "esta", "estan", "este", "esten", "hay", "cuando"}
+_OLER = {"huele", "huelen", "huela", "huelan", "oler", "olia", "oliendo", "olor", "olores"}
+
+
+def _titulo(fila: dict) -> str:
+    return re.sub(r"^diccionario-\d+\s*", "", str(fila.get("source", "")))
+
+
+def _nucleo(texto: str) -> frozenset[str]:
+    """Las palabras que distinguen una expresión: «Huele a X» y «Olor a X» dan las mismas."""
+    palabras = (p for p in _normalizar_termino(texto).split() if p not in _VACIAS)
+    return frozenset("olor" if p in _OLER else p[:-1] if len(p) > 3 and p.endswith("s") else p for p in palabras)
+
+
+def _preguntada(texto: str) -> str | None:
+    """La expresión cuya definición se pide, o None si no se pide ninguna o no se puede separar
+    (en «turba roja, ¿qué significa?» queda antes)."""
+    for frase in re.split(r"[?¿!¡.;:,]", texto):
+        frase = _normalizar_termino(frase)
+        hallada = _PIDE_DEFINICION.search(frase)
+        if not hallada:
+            continue
+        expresion = _ENVOLTURA.sub("", frase[hallada.end():].strip())
+        if _nucleo(expresion):
+            return expresion
+    return None
+
+
+def _es_el_mismo(fila: dict, texto: str, preguntada: str | None) -> bool:
+    """Con una expresión preguntada ha de ser esa, ni más ni menos. Sin ella (una descripción),
+    basta con que la pregunta traiga todas las palabras del término."""
+    for parte in _titulo(fila).split("/"):
+        for termino in (_nucleo(parte), _nucleo(re.sub(r"\(.*?\)", " ", parte))):
+            if not termino:
+                continue
+            if preguntada is None:
+                if termino <= _nucleo(texto):
+                    return True
+                continue
+            sin_contexto = _CONTEXTO.sub("", preguntada)
+            if termino in (_nucleo(preguntada), _nucleo(sin_contexto),
+                           _nucleo(_SUJETO_DEL_OLOR.sub("", sin_contexto))):
+                return True
+    return False
+
+
+def _marcar(filas: list[dict], texto: str) -> tuple[list[dict], str]:
+    """(filas con su nombre y si son lo preguntado, nota para el modelo). La nota es una
+    instrucción: no repite nada de lo que escribió la persona."""
+    preguntada = _preguntada(texto)
+    marcadas = [{**f, "termino": _titulo(f),
+                 "coincidencia": EL_MISMO if _es_el_mismo(f, texto, preguntada) else PARECIDO} for f in filas]
+    mismos = sum(f["coincidencia"] == EL_MISMO for f in marcadas)
+    if mismos == len(marcadas):
+        return marcadas, NOTA
+    if preguntada is not None and not mismos:
+        return marcadas, NOTA_NO_ESTA
+    return marcadas, NOTA + NOTA_HAY_PARECIDOS
+
+
 def _nombrado(fila: dict, palabras: set[str], es_definicion: bool) -> bool:
     """La pregunta nombra el término aunque el parecido por significado no llegue al umbral.
     Una expresión de dos o más palabras propias («huela a huevo podrido» → «Olor a huevo
     podrido») cuenta en cualquier pregunta; una sola palabra («¿qué es un páramo?») solo en
     preguntas de definición, para que «mediciones del páramo de Guerrero» no traiga la suya."""
-    titulo = re.sub(r"^diccionario-\d+\s*", "", str(fila.get("source", "")))
-    for parte in titulo.split("/"):
+    for parte in _titulo(fila).split("/"):
         propias = {p for p in _normalizar_termino(parte).split() if len(p) >= 4 and p not in PALABRAS_GENERICAS}
         if propias and propias <= palabras and (len(propias) >= 2 or es_definicion):
             return True
@@ -37,9 +118,14 @@ class DiccionarioPrevio(PasoPrevio):
     """Si la pregunta se parece mucho a un término del diccionario de campo, su definición se le
     entrega al modelo desde el principio, como si la hubiera pedido. Dejándolo decidir, ante «¿qué
     es la turba desnuda?» respondía de memoria con una definición propia, aunque el término está
-    en el diccionario. Con un umbral alto no se cargan definiciones en preguntas de datos."""
+    en el diccionario. Con un umbral alto no se cargan definiciones en preguntas de datos.
 
-    def __init__(self, tools: ToolRegistry, parecido_minimo: float, max_terminos: int) -> None:
+    Con `marcar_parecidos`, cada término va marcado como el preguntado o solo parecido: sin eso,
+    el modelo definía uno parecido como si fuera el que le preguntaron."""
+
+    def __init__(self, tools: ToolRegistry, parecido_minimo: float, max_terminos: int,
+                 marcar_parecidos: bool = False) -> None:
+        self._marcar_parecidos = marcar_parecidos
         self._tools = tools
         self._parecido_minimo = parecido_minimo
         self._max_terminos = max_terminos
@@ -52,9 +138,10 @@ class DiccionarioPrevio(PasoPrevio):
             return
         llamada = ToolCall(name=HERRAMIENTA_DICCIONARIO, arguments={"texto": turno.texto})
         turno.mensajes.append(Message(role="assistant", text="", tool_calls=[llamada]))
-        turno.agregar_resultado(llamada, {"resultados": resultados,
-                                          "nota": "Términos del diccionario de campo muy parecidos a la pregunta. "
-                                                  "Si aplican, úsalos y cítalos."})
+        nota = NOTA
+        if self._marcar_parecidos:
+            resultados, nota = _marcar(resultados, turno.texto)
+        turno.agregar_resultado(llamada, {"resultados": resultados, "nota": nota})
         turno.herramientas_usadas.append(HERRAMIENTA_DICCIONARIO)
         turno.fuentes.extend(fuentes)
 

@@ -446,6 +446,8 @@ class _Validador:
                                                opciones=parametro.opciones or None)
             elif parametro.tipo == cat.INSTRUCCION:
                 valores[nombre] = self._texto(crudos, nombre, lugar)
+            elif parametro.tipo == cat.SI_O_NO:
+                valores[nombre] = self._si_o_no(crudos, nombre, lugar)
         return valores
 
     # ── agentes ────────────────────────────────────────────────────────────

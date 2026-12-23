@@ -81,7 +81,8 @@ agentes:
           campo: [buscar_diccionario]
           carga: [registrar_medicion, consultar_mediciones_chat, listar_sitios]
     antes:
-      - diccionario_previo: { parecido_minimo: 0.86, max_terminos: 2 }
+      # Marca cada término como el preguntado o solo parecido: definía el parecido como si fuera el otro.
+      - diccionario_previo: { parecido_minimo: 0.86, max_terminos: 2, marcar_parecidos: true }
       - seguimiento_de_registro
       # Busca en los documentos antes de preguntarle al modelo, que contestaba sin consultarlos. Va después de
       # seguimiento_de_registro: «fue de día» sigue un registro y no se busca.

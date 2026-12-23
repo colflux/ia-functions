@@ -27,6 +27,8 @@ from app.domain.models import Message
 from app.domain.ports.clasificador_intencion import TEMAS, Clasificacion
 from app.domain.services.agent_orchestrator import AgentOrchestrator
 from app.domain.services.piezas.cierre import INDICACION_CIERRE, NOTA_SIN_MAS_BUSQUEDAS
+from app.domain.services.piezas.diccionario_previo import EL_MISMO, NOTA_NO_ESTA, PARECIDO
+from app.domain.services.piezas.diccionario_previo import NOTA as NOTA_DICCIONARIO
 from app.domain.services.piezas.documentos_previos import BUSCAR_COMPLETA, ES_DEL_PROYECTO, NOTA, SIN_RESULTADOS
 from app.domain.services.piezas.respuestas_fijas_cortas import BIENVENIDA_CORTA, RespuestasFijasCortas
 from app.domain.services.piezas.turno import Turno
@@ -373,3 +375,19 @@ def test_un_si_con_numero_tras_el_rechazo_sigue_su_camino(texto):
 def test_un_si_solo_tras_el_rechazo_recibe_la_bienvenida_corta():
     turno = Turno("Sí.", historial=[Message("assistant", RECHAZO)], texto_fuera=RECHAZO)
     assert RespuestasFijasCortas().decidir(turno).texto == BIENVENIDA_CORTA
+
+
+# ── el término preguntado o solo uno parecido ──────────────────────────────
+
+@pytest.mark.parametrize("pregunta,coincidencia,nota", [
+    ("¿Qué significa que huela a vinagre?", EL_MISMO, NOTA_DICCIONARIO),
+    ("¿Qué significa olor a vinagre dulce?", PARECIDO, NOTA_NO_ESTA),
+])
+def test_el_modelo_sabe_si_el_termino_es_el_que_preguntaron(chat, pregunta, coincidencia, nota):
+    chat.clasificacion = jev("campo")
+    chat.herramientas.resultados["buscar_diccionario"] = car.diccionario(("diccionario-90 Olor a vinagre", 0.9))
+    chat.guion(general=[dice("Listo.")])
+    chat.preguntar(pregunta)
+    [recibido] = [m.tool_result for m in chat.envios[0]["mensajes"] if m.tool_name == "buscar_diccionario"]
+    assert [(f["termino"], f["coincidencia"]) for f in recibido["resultados"]] == [("Olor a vinagre", coincidencia)]
+    assert recibido["nota"] == nota
