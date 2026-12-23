@@ -534,11 +534,15 @@ f. Comprobar la lista y la corrida anterior (no gasta). El comando debe imprimir
 
 Corrida (GASTA; con aprobación). Son las 38 preguntas, en una sola lista, y nunca el banco completo.
 El id de la corrida es nuevo: no reutilices ninguno de las corridas anteriores.
+El comando se detiene solo si la lista no existe, no trae 38 ids o no se corre desde la raíz del
+repositorio (sin filtro, ejecutar.py correría el banco completo):
+  LISTA="$(tr -d ' \r\n' < evaluacion/resultados/preguntas-a-repetir.txt)" && \
+  [ "$(printf %s "$LISTA" | tr ',' '\n' | grep -c .)" = 38 ] && \
   docker compose --env-file .env -f evaluacion/compose.eval.yml run --rm --no-deps \
     -e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= api python -m evaluacion.ejecutar \
     --banco evaluacion/banco/ --copia-api evaluacion/datos/copia_api.json --sesion simulada \
     --pausa 3 --arquitectura un-agente --corrida un-agente-lista-<AAAA-MM>-r1 \
-    --solo "$(cat evaluacion/resultados/preguntas-a-repetir.txt)"
+    --solo "$LISTA"
 
 Los códigos de salida y las reglas de SATURADO, fallas técnicas y --reanudar son los del paso 10 de
 arriba, con estas diferencias:
