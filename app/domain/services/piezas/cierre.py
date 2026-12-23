@@ -8,6 +8,7 @@ bucle lo lleva el orquestador.
 import json
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from typing import Any
 
 from app.domain.arquitectura.catalogo import HERRAMIENTAS, HERRAMIENTAS_OCULTAS
@@ -55,11 +56,60 @@ def llamada_escrita(texto: str, disponibles: Iterable[ToolSpec]) -> bool:
                 ) or _solo_argumentos(plano, disponibles)
 
 
+def sin_restos(reply: ModelReply | None, disponibles: Iterable[ToolSpec]) -> ModelReply | None:
+    """La respuesta sin los argumentos de llamadas que escribió antes, después o en medio del texto. Lo que
+    sigue sin ser de un agente de mixta (su formato de hallazgos no se toca)."""
+    if reply is None or reply.saturado or not reply.text or "texto_sin_formato" not in leer_hallazgos(reply.text):
+        return reply
+    limpio = quitar_argumentos(reply.text, disponibles)
+    return reply if limpio is reply.text else replace(reply, text=limpio)
+
+
 def _solo_argumentos(texto: str, disponibles: Iterable[ToolSpec]) -> bool:
     """Los argumentos de una llamada sin el nombre: un JSON cuyas claves son todas de una herramienta."""
     try:
         datos: Any = json.loads(_CERCO.sub("", texto))
     except (ValueError, RecursionError):
         return False
-    return isinstance(datos, Mapping) and any(set(datos) <= set(t.parameters.get("properties") or {})
-                                              for t in disponibles)
+    return _es_argumentos(datos, disponibles)
+
+
+def _es_argumentos(datos: Any, disponibles: Iterable[ToolSpec]) -> bool:
+    """Un objeto no vacío cuyas claves son todas parámetros de alguna herramienta disponible."""
+    return (isinstance(datos, Mapping) and bool(datos)
+            and any(set(datos) <= set(t.parameters.get("properties") or {}) for t in disponibles))
+
+
+# Una línea que empieza con el cerco de un bloque de código (```json), o nada: el JSON va en su propia línea.
+_ABRE = re.compile(r"(?:^|\n)[ \t]*(?P<cerco>```[\w-]*[ \t]*\n[ \t]*)?\Z")
+_CIERRA = re.compile(r"[ \t]*(?P<cerco>\n[ \t]*```)?[ \t]*(?=\n|\Z)")
+
+
+def quitar_argumentos(texto: str, disponibles: Iterable[ToolSpec]) -> str:
+    """El texto sin los JSON de argumentos que van solos en una línea (con o sin su cerco de código). Un JSON
+    metido en una frase, o cuyas claves no son de ninguna herramienta, se queda: puede ser un ejemplo. Si no
+    quitó nada, devuelve el texto tal cual."""
+    disponibles = list(disponibles)
+    decodificador = json.JSONDecoder()
+    partes: list[str] = []
+    cortado = 0  # hasta dónde ya se copió el texto
+    for inicio in (m.start() for m in re.finditer(r"\{", texto)):
+        if inicio < cortado:
+            continue
+        abre = _ABRE.search(texto, 0, inicio)
+        try:
+            datos, fin = decodificador.raw_decode(texto, inicio)
+        except (ValueError, RecursionError):
+            continue
+        cierra = _CIERRA.match(texto, fin)
+        if not cierra or not _es_argumentos(datos, disponibles):
+            continue
+        if bool(abre and abre.group("cerco")) != bool(cierra.group("cerco")):
+            continue  # un cerco sin el otro no es un bloque de código: se deja
+        ini = abre.start() if abre and abre.group("cerco") else inicio
+        partes.append(texto[cortado:ini])
+        cortado = cierra.end()
+    if not partes:
+        return texto
+    partes.append(texto[cortado:])
+    return re.sub(r"\n{3,}", "\n\n", "".join(partes)).strip()

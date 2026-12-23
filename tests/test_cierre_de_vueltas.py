@@ -23,7 +23,7 @@ from app.config import settings
 from app.domain.models import Message, ModelReply, ToolCall, ToolSpec
 from app.domain.ports.llm_provider import LLMProvider, ProveedorNoDisponible
 from app.domain.services.piezas.cierre import (
-    INDICACION_CIERRE, NOTA_REPETIDA, NOTA_SIN_MAS_BUSQUEDAS, es_respuesta,
+    INDICACION_CIERRE, NOTA_REPETIDA, NOTA_SIN_MAS_BUSQUEDAS, es_respuesta, quitar_argumentos,
 )
 from evaluacion.medicion import LLMDeParte, LLMMedido, observar_rechazos
 
@@ -438,3 +438,64 @@ def test_la_opcion_atraviesa_el_registro_la_evaluacion_y_el_respaldo(enviado, op
         assert llm.converse(MENSAJES, SITIOS, "s", **opciones).text == "listo"
     assert [c["tool_choice"] for c in enviado] == [esperado, esperado]
     assert len(repo.filas) == 1 and len(medido.tomar()) == 2
+
+
+# ── un JSON de argumentos suelto no llega a la persona: el resto de la respuesta sí ────
+
+ARGS = '{"gas": "CH4"}'
+RESTO = "El sitio 105 tiene 12 mediciones de CH4."
+CONSULTAR = [ToolSpec("consultar_mediciones", "", {"type": "object", "properties": {"gas": {"type": "string"}}})]
+
+
+@pytest.fixture
+def con_argumentos(monkeypatch):
+    """Las herramientas del doble, pero con sus parámetros: sin ellos no se reconoce un JSON de argumentos."""
+    def list_tools(self):
+        return [ToolSpec(n, f"Herramienta {n}", {"type": "object", "properties": (
+            {"gas": {"type": "string"}} if n == "consultar_mediciones" else {})}) for n in car.CATALOGO]
+    monkeypatch.setattr(car._Herramientas, "list_tools", list_tools)
+
+
+@pytest.mark.parametrize("texto,esperado", [
+    (f"{ARGS}\n{RESTO}", RESTO),
+    (f"{RESTO}\n{ARGS}", RESTO),
+    (f"El sitio 105\n{ARGS}\ntiene 12 mediciones de CH4.", "El sitio 105\n\ntiene 12 mediciones de CH4."),
+    (f"El sitio 105\n```json\n{ARGS}\n```\ntiene 12 mediciones de CH4.",
+     "El sitio 105\ntiene 12 mediciones de CH4."),
+    (f"```json\n{ARGS}\n```\n{RESTO}", RESTO),
+    (f"{RESTO}\n\n```json\n{ARGS}\n```", RESTO),
+])
+def test_un_json_de_argumentos_no_llega_y_el_resto_se_conserva(texto, esperado):
+    assert quitar_argumentos(texto, CONSULTAR) == esperado
+
+
+def test_en_la_respuesta_entregada_el_json_sale_y_el_resto_queda(con_argumentos):
+    respuesta, _, _ = preguntar(Modelo(dice(f"{ARGS}\n{RESTO}")), con())
+    assert respuesta["answer"] == RESTO
+
+
+@pytest.mark.parametrize("texto", [
+    'Tu dato va como {"gas": "CH4"} en la consulta.',              # en medio de una frase: un ejemplo
+    '```json\n{"dato": 1, "unidad": "nmol"}\n```',                 # claves que no son de ninguna herramienta
+    '{"gas": "CH4", "otro": 2}\nlo demás',                         # una clave que no es de la herramienta
+    'Ojo con las llaves {} y las comillas "CH4".',
+    '{}\nRespuesta normal.',
+    'Nombre: "Guasca", municipio: {nivel: 2}.',
+])
+def test_una_respuesta_normal_con_llaves_o_comillas_no_cambia(texto, con_argumentos):
+    assert quitar_argumentos(texto, CONSULTAR) is texto
+    respuesta, _, _ = preguntar(Modelo(dice(texto)), con())
+    assert respuesta["answer"] == texto
+
+
+def test_si_solo_habia_json_sale_el_aviso_de_hoy(con_argumentos):
+    respuesta, _, conversaciones = preguntar(Modelo(dice(f"```json\n{ARGS}\n```")), con(cierre_obligado=True))
+    assert respuesta["answer"].startswith(SIN_FUENTES)
+    assert ARGS not in respuesta["answer"]
+    assert conversaciones.turnos[0]["respuesta"] == respuesta["answer"]
+
+
+def test_si_solo_habia_json_y_no_es_cierre_sale_el_aviso_de_hoy(con_argumentos):
+    respuesta, _, _ = preguntar(Modelo(dice(ARGS)), con(), {})
+    assert respuesta["answer"].startswith(SIN_FUENTES)
+    assert ARGS not in respuesta["answer"]

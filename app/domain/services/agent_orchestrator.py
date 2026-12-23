@@ -42,7 +42,7 @@ from app.domain.services.consumo import es_anonimo
 from app.domain.services.contexto import autorizacion_actual
 from app.domain.services.piezas import Servicios, construir
 from app.domain.services.piezas.cierre import (
-    INDICACION_CIERRE, NOTA_REPETIDA, NOTA_SIN_MAS_BUSQUEDAS, es_respuesta,
+    INDICACION_CIERRE, NOTA_REPETIDA, NOTA_SIN_MAS_BUSQUEDAS, es_respuesta, sin_restos,
 )
 from app.domain.services.piezas.declaraciones import declarar
 from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
@@ -432,6 +432,7 @@ class AgentOrchestrator:
         if sin_registro and HERRAMIENTA_DE_CARGA not in turno.herramientas_usadas \
                 and (reply.saturado or not es_respuesta(reply, turno.disponibles)):
             reply = sin_registro  # el reintento no sirvió de nada: queda lo que ya había contestado
+        reply = sin_restos(reply, turno.disponibles)  # lo que quede sin JSON de argumentos es lo que sale
         if (cierre or agente.cierre_obligado) and not es_respuesta(reply, turno.disponibles):
             # Sin el texto: puede traer lo que escribió la persona.
             logger.warning("AGENTE %s no terminó con una respuesta: se descarta lo que escribió", agente.nombre)
