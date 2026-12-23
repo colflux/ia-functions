@@ -15,10 +15,12 @@ para el diagrama de componentes y el detalle de cada funcionalidad.
   puerto (LLM, embeddings, vector store, tools, persistencia). El
   `app/bootstrap/container.py` decide cuál usar según `.env`.
 - **Vector store**: Postgres + [pgvector](https://github.com/pgvector/pgvector).
-- **Embeddings**: `sentence-transformers` con `intfloat/multilingual-e5-base` (768 dimensiones, gratis).
-  Corre en el propio servicio, sin llamar a ningún servicio externo; la primera vez descarga más de
-  1 GB, así que no es offline hasta que el modelo está en caché. Al cambiar el modelo, recalcula los
-  vectores al arrancar (ver `specs/embeddings-espanol.md`).
+- **Embeddings**: `sentence-transformers`, corre en el propio servicio y es gratis. El modelo sale de
+  `EMBEDDING_MODEL` y su dimensión de `EMBEDDING_DIM`. Por defecto son `sentence-transformers/all-MiniLM-L6-v2`
+  (384), que es el valor de `.env.example`. Para español, el que fija la evaluación es
+  `intfloat/multilingual-e5-base` (768): hay que ponerlo en el `.env` con las dos variables. Su primera
+  descarga pesa más de 1 GB. Al cambiar el modelo, los vectores se recalculan al arrancar (ver
+  `specs/embeddings-espanol.md`).
 - **LLM**: intercambiable vía la variable `LLM_PROVIDER`, con tool-calling
   para los 4 proveedores en `app/adapters/llm/`:
   - `groq` (default, free tier, recomendado para empezar sin costo)

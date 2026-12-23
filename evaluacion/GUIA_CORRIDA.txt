@@ -574,10 +574,15 @@ Cómo leerla
 - Tokens y llamadas por pregunta: compara la misma pregunta en las dos corridas, con la misma regla.
   En `corrida.json`, cada pregunta trae `consumo_por_componente`, con una entrada por parte del bot:
   `clasificador` es JEV, y las demás son el modelo que responde. Suma `tokens_entrada` y `llamadas`
-  de todas las partes MENOS `clasificador`, en las dos corridas. Las llamadas de los turnos previos
-  (`tokens_entrada_previos`, `llamadas_llm_previas`) van aparte, y se comparan con la misma regla.
-  NO uses las columnas `tokens_entrada` y `llamadas_llm` de `preguntas.csv` para esto: incluyen las
-  de JEV.
+  de todas las partes MENOS `clasificador`, en las dos corridas. NO uses las columnas `tokens_entrada`
+  y `llamadas_llm` de `preguntas.csv` para esto: incluyen las de JEV.
+  Los turnos previos (preguntas con seguimiento) no están
+  en `consumo_por_componente`. Para ellos, con la misma regla:
+  · Tokens de entrada: en `corrida.json`, `por_modelo_previos` (modelo → [entrada, salida]). Suma la
+    entrada de los modelos cuyo nombre NO empieza por `jev-`.
+  · Llamadas: en `consumo_bot.jsonl`, cuenta las líneas de esa pregunta (campo `pregunta`) con
+    `medido` falso, `parte` distinta de `clasificador` y el último `intento`.
+  `tokens_entrada_previos` y `llamadas_llm_previas` no sirven: incluyen las llamadas de JEV.
 - NO compares el porcentaje global de esta corrida con el de la corrida completa, ni la «Regla de
   decisión» del informe. Esta corrida son 38 preguntas, elegidas por haber fallado, y la completa
   tiene el banco entero: son medidas distintas. El cambio global que muestra el informe tampoco se

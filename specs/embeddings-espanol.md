@@ -76,11 +76,12 @@ mezclados.
   límite se encuentre desde ambos lados.
 
 En los dos casos el corte va por párrafos, luego por líneas, luego por frases y, si una
-frase sola no cabe, entre palabras. Nunca se corta dentro de una palabra. Una tabla no se
-parte ni se arrastra, y un título no queda al final de un fragmento, separado de lo que
+frase sola no cabe, entre palabras. Nunca se corta dentro de una palabra. Las filas de una
+tabla no se parten ni se arrastran, aunque una tabla larga sí se corta entre filas, y un título no queda al final de un fragmento, separado de lo que
 le sigue. Un Excel o un CSV se parte por filas: un bloque de números va entero, porque
 partirlo llenaría la búsqueda de fragmentos casi iguales. El título de la sección va en
-el campo `section`, y el texto de cada fragmento empieza con el encabezado de su fuente.
+el campo `section`. Solo la wiki y sus PDF llevan un encabezado al comienzo de cada fragmento
+(el título de la página); un archivo subido no lo lleva.
 
 **Guardar** (`document_chunks`, `app/adapters/vectorstore/pgvector_store.py`). Una fila por
 fragmento, con `source` (la fuente: la URL de la wiki o el nombre del archivo),

@@ -82,8 +82,9 @@ no cambian.
   guardan respuestas 2xx con GeoJSON válido, y si varias personas piden lo mismo a la vez,
   una descarga y las demás esperan su resultado. Cada llamada recibe su propia copia, así que
   nadie modifica lo de otra. No se guardan series, proyectos ni datos.
-- **Verificación.** Esta rama no tiene una prueba automática del servidor con hilos ni de la
-  caché. Queda como deuda en el backlog.
+- **Verificación.** `tests/test_mcp_a_la_vez.py` levanta el servidor real por HTTP con un backend
+  falso: comprueba el tope de 16 y la espera de turno. `tests/test_backend_client_cache.py` cubre la
+  caché, los hilos, el reintento de conexiones cerradas y las cookies.
 
 ## Fuera de alcance
 
