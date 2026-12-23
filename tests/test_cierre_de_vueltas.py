@@ -481,6 +481,10 @@ def test_en_la_respuesta_entregada_el_json_sale_y_el_resto_queda(con_argumentos)
     'Ojo con las llaves {} y las comillas "CH4".',
     '{}\nRespuesta normal.',
     'Nombre: "Guasca", municipio: {nivel: 2}.',
+    'El sitio 105 tiene datos. Pide {"gas": "CH4"}',          # al final de una frase, sin nada después
+    'Pide {"gas": "CH4"}\nlo demás',                          # al final de una frase, con líneas después
+    'Mira la consulta:\nUsa {"gas": "CH4"}\nlisto',           # al final de una línea con texto antes
+    'Respuesta: {"gas": "CH4"}',
 ])
 def test_una_respuesta_normal_con_llaves_o_comillas_no_cambia(texto, con_argumentos):
     assert quitar_argumentos(texto, CONSULTAR) is texto

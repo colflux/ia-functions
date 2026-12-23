@@ -102,11 +102,11 @@ def quitar_argumentos(texto: str, disponibles: Iterable[ToolSpec]) -> str:
         except (ValueError, RecursionError):
             continue
         cierra = _CIERRA.match(texto, fin)
-        if not cierra or not _es_argumentos(datos, disponibles):
-            continue
-        if bool(abre and abre.group("cerco")) != bool(cierra.group("cerco")):
+        if not abre or not cierra or not _es_argumentos(datos, disponibles):
+            continue  # en una frase, con texto antes en la línea: se deja
+        if bool(abre.group("cerco")) != bool(cierra.group("cerco")):
             continue  # un cerco sin el otro no es un bloque de código: se deja
-        ini = abre.start() if abre and abre.group("cerco") else inicio
+        ini = abre.start() if abre.group("cerco") else inicio
         partes.append(texto[cortado:ini])
         cortado = cierra.end()
     if not partes:
