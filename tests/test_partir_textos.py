@@ -8,7 +8,7 @@ import pytest
 
 from app.domain.services import wiki
 from app.domain.services.chunking import (
-    MAX_SIZE, MUY_CORTO, OVERLAP, TARGET_SIZE, Apartado, partir_apartados, partir_texto,
+    MAX_SIZE, MAX_TABLA_APLANADA, OVERLAP, Apartado, partir_apartados, partir_texto,
 )
 
 FRASE = "El páramo guarda carbono en su suelo durante siglos. "
@@ -155,45 +155,91 @@ def test_la_descripcion_y_una_tabla_pequena_van_juntas():
 
 # --- apartados -----------------------------------------------------------------------
 
-def test_un_fragmento_por_apartado_con_su_titulo():
-    apartados = [Apartado(t, (FRASE * 8).strip()) for t in ("Uno", "Dos", "Tres")]
+def test_junta_apartados_vecinos_completos_con_su_titulo_y_sus_nombres():
+    apartados = [Apartado(t, (FRASE * 11).strip()) for t in ("Uno", "Dos", "Tres")]
     fragmentos = partir_apartados(apartados, "Wiki — Página\nurl")
-    assert [f.apartado for f in fragmentos] == ["Uno", "Dos", "Tres"]
-    assert all(f.texto == f"Wiki — Página\nurl\n\n{a.titulo}\n{a.texto}" for f, a in zip(fragmentos, apartados))
+    bloques = [f"{a.titulo}\n{a.texto}" for a in apartados]
+    assert [(f.texto, f.apartado) for f in fragmentos] == [
+        (f"Wiki — Página\nurl\n{bloques[0]}\n\n{bloques[1]}", "Uno · Dos"), (f"Wiki — Página\nurl\n{bloques[2]}", "Tres")]
 
 
-def test_un_apartado_largo_se_parte_repitiendo_su_titulo():
+def test_solo_se_parte_el_apartado_que_no_cabe():
+    """Sin repetir su título ni arrastrar el final del fragmento anterior."""
     cuerpo = "\n".join(FRASE * 5 + f"Parte {i}." for i in range(12))
-    fragmentos = partir_apartados([Apartado("Antes", FRASE * 6), Apartado("Largo", cuerpo), Apartado("Después", FRASE * 6)],
-                                  "Wiki — Página")
-    largos = [f for f in fragmentos if f.apartado == "Largo"]
-    assert len(largos) > 3 and [f.apartado for f in fragmentos] == ["Antes", *["Largo"] * len(largos), "Después"]
-    assert all(f.texto.startswith("Wiki — Página\n\nLargo\n") for f in largos)
-    assert all(len(f.texto) <= TARGET_SIZE + OVERLAP + 40 for f in largos)
-    assert palabras_partidas(largos, "Wiki " + cuerpo) == []
+    apartados = [Apartado("Antes", FRASE * 6), Apartado("Largo", cuerpo), Apartado("Después", FRASE * 6)]
+    fragmentos = partir_apartados(apartados, "Wiki — Página")
+    assert len(fragmentos) == 4 and all(f.texto.startswith("Wiki — Página\n") for f in fragmentos)
+    assert all(len(f.texto) <= MAX_SIZE + len("Wiki — Página\n") for f in fragmentos)
+    assert fragmentos[0].apartado == "Antes" and fragmentos[-1].apartado == "Largo · Después"
+    partes = [f.texto.removeprefix("Wiki — Página\n") for f in fragmentos]
+    assert " ".join(partes).split() == " ".join(f"{a.titulo} {a.texto}" for a in apartados).split()
+    assert palabras_partidas(fragmentos, "Wiki " + cuerpo + " Antes") == []
 
 
-def test_los_muy_cortos_se_juntan_y_los_demas_no():
-    cortos = [Apartado(f"Dato {i}", f"Municipio de prueba con su dato número {i}, en una sola línea.") for i in range(20)]
-    normal = Apartado("Contexto", "x" * (MUY_CORTO + 1))
-    fragmentos = partir_apartados([*cortos[:10], normal, *cortos[10:]])
-    assert [f.apartado for f in fragmentos if "Contexto" in f.apartado] == ["Contexto"]
-    assert len(fragmentos) < 8 and all(len(f.texto) <= TARGET_SIZE + 100 for f in fragmentos)
-    assert fragmentos[0].apartado.startswith("Dato 0 · Dato 1 · ")
+def test_los_muy_cortos_se_juntan_sin_perder_ni_repetir():
+    cortos = [Apartado(f"Dato {i}", f"Municipio de prueba con su dato número {i}, en una sola línea.") for i in range(40)]
+    fragmentos = partir_apartados(cortos)
+    assert 1 < len(fragmentos) < 5 and all(len(f.texto) <= MAX_SIZE for f in fragmentos)
+    assert " · ".join(f.apartado for f in fragmentos) == " · ".join(a.titulo for a in cortos)
     texto = "\n".join(f.texto for f in fragmentos)
     assert all(texto.count(f"{a.titulo}\n{a.texto}") == 1 for a in cortos)
 
 
-@pytest.mark.parametrize("cuerpo", [FRASE * 8, FRASE * 60])
+def test_el_titulo_que_ya_dice_el_encabezado_solo_se_guarda():
+    pagina = [Apartado("Noticias", FRASE.strip(), titulo_en_texto=False)]
+    fragmento, = partir_apartados(pagina, "Wiki — Noticias")
+    assert (fragmento.texto, fragmento.apartado) == (f"Wiki — Noticias\n{FRASE.strip()}", "Noticias")
+
+
+@pytest.mark.parametrize("cuerpo", [FRASE * 12, FRASE * 60])
 def test_un_titulo_sin_texto_va_con_el_que_le_sigue(cuerpo):
-    fragmentos = partir_apartados([Apartado("Inicio", FRASE * 8), Apartado("Biomasa", ""), Apartado("¿Qué es?", cuerpo.strip())])
+    fragmentos = partir_apartados([Apartado("Inicio", FRASE * 24), Apartado("Biomasa", ""), Apartado("¿Qué es?", cuerpo.strip())])
     assert not fragmentos[0].texto.endswith("Biomasa")
     assert fragmentos[1].texto.startswith("Biomasa\n\n¿Qué es?\nEl páramo")
-    assert all("¿Qué es?" in f.apartado for f in fragmentos[1:])
+    assert fragmentos[1].apartado == "Biomasa · ¿Qué es?" and all("¿Qué es?" in f.apartado for f in fragmentos[1:])
+
+
+@pytest.mark.parametrize("relleno", range(900, 1400, 45))
+def test_ni_titulo_ni_presentacion_quedan_al_final_de_una_parte(relleno):
+    antes = (FRASE * 30)[:relleno].rsplit(" ", 1)[0].rstrip(".") + "."
+    presenta = "La salida trae estas columnas, agrupadas según lo que mide cada una:"
+    for titulo, linea in (("Suelo y raíces", "Suelo y raíces"), (presenta, f"{FRASE}{presenta}")):
+        fragmentos = [f.texto for f in partir_apartados([Apartado("Largo", f"{antes}\n{linea}\n{FRASE * 14}")])]
+        assert not any(f.endswith(titulo) for f in fragmentos)
+        assert any(f"{titulo}\nEl páramo" in f for f in fragmentos)
+
+
+def test_las_filas_de_una_tabla_de_la_wiki_no_se_parten():
+    filas = [f"| S{i} | Suelo rojo. Olor fuerte a podrido. ¿Hay agua? | {i}.5" for i in range(80)]
+    fragmentos = partir_apartados([Apartado("Tabla", "Estos son los sitios:\n" + "\n".join(filas))], "Wiki")
+    assert len(fragmentos) > 2 and filas_partidas(fragmentos, filas) == []
+
+
+def test_una_tabla_aplanada_va_entera_con_lo_que_la_presenta():
+    """La wiki entrega sus tablas en una sola frase: no hay cómo saber dónde termina cada fila."""
+    tabla = " ".join(numeradas(140))
+    assert MAX_SIZE < len(tabla) <= MAX_TABLA_APLANADA
+    presenta = "Las columnas son estas:"
+    partes = [f.texto for f in partir_apartados([Apartado("Salida", f"{FRASE * 10}{presenta}\n{tabla}\n- Fin de la tabla.")])]
+    assert partes[0].endswith("siglos.") and partes[1].startswith(f"{presenta}\n{tabla}")
+    enorme = " ".join(numeradas(2000))
+    trozos = partir_apartados([Apartado("Salida", enorme)])
+    assert len(trozos) > 5 and palabras_partidas(trozos, "Salida " + enorme) == []
+
+
+def test_apartados_al_azar_no_parten_palabras_ni_pierden_texto():
+    azar = random.Random(11)
+    for _ in range(100):
+        apartados = [Apartado(f"Título{n}", "".join(
+            f"p{n}x{i}{azar.choice(['', '', '', '.', ':', '?', ','])}{azar.choice([' ', ' ', ' ', chr(10), chr(10) * 2, chr(10) + '- '])}"
+            for i in range(azar.choice([0, 3, 40, 400]))).strip()) for n in range(azar.randint(1, 9))]
+        fragmentos = partir_apartados(apartados)
+        todo = " ".join(f"{a.titulo} {a.texto}" for a in apartados).split()
+        assert " ".join(f.texto for f in fragmentos).split() == todo and all(f.apartado for f in fragmentos)
 
 
 def test_titulos_al_final_o_sin_ningun_texto_no_se_pierden():
-    assert partir_apartados([Apartado("Uno", FRASE * 8), Apartado("Anexos", "")])[-1].texto.endswith("\n\nAnexos")
+    assert partir_apartados([Apartado("Uno", FRASE * 26), Apartado("Anexos", "")])[-1].texto.endswith("\n\nAnexos")
     assert [f.texto for f in partir_apartados([Apartado("Solo título", "")])] == ["Solo título"]
     assert partir_apartados([]) == []
 
@@ -207,4 +253,4 @@ def test_el_indice_de_la_wiki_se_lee_por_apartados():
         {"location": "vacia/", "title": "Vacía", "text": ""},
     ]}, base)
     assert paginas == {base + "faq/": wiki.Documento(f"Wiki de COLFLUX — FAQ\n{base}faq/", [
-        Apartado("FAQ", "Preguntas."), Apartado("Biomasa", ""), Apartado("El vocabulario DOM_DIST", "Es una lista.")])}
+        Apartado("FAQ", "Preguntas.", titulo_en_texto=False), Apartado("Biomasa", ""), Apartado("El vocabulario DOM_DIST", "Es una lista.")])}

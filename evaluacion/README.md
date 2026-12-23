@@ -975,6 +975,13 @@ traer el fragmento correcto. Son propias (no salen del banco) y no se ajustan pa
 frase ya no está en la wiki, el comando avisa (`AVISO …`) y esa pregunta no se cuenta: actualízala. Son pocas:
 **una o dos de diferencia no prueban nada**.
 
+[`busqueda/control.yaml`](busqueda/control.yaml) trae otras 36, de control: se miden al final, con lo ya
+elegido, para saber si el resultado se sostiene. No las uses para elegir, o dejan de servir para eso:
+
+```bash
+.venv/bin/python -m evaluacion.medir_busqueda --preguntas evaluacion/busqueda/control.yaml --comparar-con a6a1d37
+```
+
 ## Pruebas de humo (llaman al modelo real: gastan unos pocos tokens)
 
 Con la API de evaluación arriba (puerto 18001) y la wiki ya sincronizada:

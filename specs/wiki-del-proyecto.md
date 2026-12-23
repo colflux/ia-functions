@@ -43,10 +43,10 @@ todas sus páginas por secciones. `domain/services/wiki.py` (`SincronizadorWiki`
 2. El índice no trae enlaces, así que descarga el HTML de cada página, busca los
    enlaces a PDF y los lee con el mismo extractor de la subida de archivos
    (`extraer_texto`).
-3. Parte cada página por apartados (`partir_apartados` en `chunking.py`): un fragmento por
-   apartado, con el título de la página al comienzo y el del apartado en su campo
-   `section`. Los apartados muy cortos se juntan con sus vecinos y uno largo se parte
-   repitiendo su título. Los PDF se parten como texto corrido (`partir_texto`).
+3. Parte cada página por apartados (`partir_apartados` en `chunking.py`): junta apartados
+   vecinos completos, cada uno con su título, hasta 1.400 caracteres, y solo parte el que no
+   cabe. Cada fragmento lleva al comienzo el título de la página, y en su campo `section` los
+   nombres de todos sus apartados. Los PDF se parten como texto corrido (`partir_texto`).
 4. Guarda cada fragmento en la colección `documents` con su **URL como fuente**. Cada
    vector se guarda con el modelo que lo calculó. `buscar_documentos` los encuentra junto
    a los archivos subidos, y el chat muestra la URL en «fuentes».
@@ -59,8 +59,10 @@ todas sus páginas por secciones. `domain/services/wiki.py` (`SincronizadorWiki`
   medias.
 - Las páginas que ya no están en la wiki, o que dejaron de estar en `WIKI_SECCIONES`, se
   retiran del índice. Así sale la documentación interna que se indexaba antes de esa lista.
-- Con la partición nueva (un tema por fragmento), las páginas cuyos fragmentos cambian se
-  recalculan una vez, en la primera sincronización. Después vuelve a ser solo lo que cambia.
+- Con la partición nueva, todas las páginas se recalculan una vez, en la primera
+  sincronización, aunque su contenido no haya cambiado. Después vuelve a ser solo lo que
+  cambia. Lo que se compara es el texto de los fragmentos, no su apartado: por eso el
+  encabezado va ahora seguido de un salto de línea y no de dos, que al vector le da igual.
 - Si la wiki no responde o el índice llega vacío, no se borra nada. Si un PDF o una
   página no se pudo leer, lo que ya estaba indexado se conserva.
 

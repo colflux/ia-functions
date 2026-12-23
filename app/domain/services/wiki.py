@@ -12,10 +12,10 @@ documentación interna. "/" es la portada (solo esa página) y "faq/" es todo lo
 que hay bajo faq/. Un PDF entra únicamente si lo enlaza una página permitida,
 esté donde esté.
 
-El índice trae cada página por apartados, con su ancla: cada fragmento es de un
-apartado (los muy cortos se juntan) y lleva el título de su página y el suyo. Los de requisitos/ y
-roadmap/ llevan además la marca de planeado, para que no se presenten como
-funciones que ya existen.
+El índice trae cada página por apartados, con su ancla: cada fragmento junta
+apartados vecinos completos (uno largo se parte) y lleva el título de su página.
+Los de requisitos/ y roadmap/ llevan además la marca de planeado, para que no se
+presenten como funciones que ya existen.
 
 Se sincroniza como mucho una vez cada `intervalo` segundos, en segundo plano:
 solo se recalculan las páginas cuyo texto cambió, y las que desaparecieron de
@@ -136,8 +136,8 @@ def paginas_del_indice(indice: dict, url_base: str) -> tuple[dict[str, str], dic
         titulo = " ".join(_plano(doc.get("title", ""))[0].split())  # puede traer <code>
         if not ancla:
             titulos[url] = titulo
-            if texto:  # lo que va antes del primer apartado lleva el título de la página
-                secciones.setdefault(url, []).insert(0, Apartado(titulo or url, texto))
+            if texto:  # lo que va antes del primer apartado se llama como la página, y eso ya va en el encabezado
+                secciones.setdefault(url, []).insert(0, Apartado(titulo or url, texto, titulo_en_texto=False))
         elif titulo or texto:
             secciones.setdefault(url, []).append(Apartado(titulo, texto))
     paginas = {}

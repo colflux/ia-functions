@@ -67,9 +67,9 @@ mezclados.
 
 **Partir** (`app/domain/services/chunking.py`). Hay dos entradas:
 
-- Lo que ya viene por apartados, como la wiki: `partir_apartados`. Un fragmento por
-  apartado, con su título; los apartados muy cortos se juntan con sus vecinos y uno
-  largo se parte repitiendo su título.
+- Lo que ya viene por apartados, como la wiki: `partir_apartados`. Junta apartados
+  vecinos completos, cada uno con su título, hasta 1.400 caracteres, y solo parte el que
+  no cabe. No repite el título en cada parte ni arrastra el final del fragmento anterior.
 - Lo demás, como un documento subido: `partir_texto`. Agrupa párrafos completos hasta
   un tamaño objetivo de 900 caracteres, sin pasar de 1.400, y arrastra al fragmento
   siguiente el final del anterior (hasta 150 caracteres) para que una idea partida en el
@@ -78,15 +78,25 @@ mezclados.
 En los dos casos el corte va por párrafos, luego por líneas, luego por frases y, si una
 frase sola no cabe, entre palabras. Nunca se corta dentro de una palabra. Las filas de una
 tabla no se parten ni se arrastran, aunque una tabla larga sí se corta entre filas, y un título no queda al final de un fragmento, separado de lo que
-le sigue. Un Excel o un CSV se parte por filas: un bloque de números va entero, porque
+le sigue. En la wiki tampoco queda al final la frase que presenta una lista o una tabla
+(«…las columnas son estas:»). La wiki entrega sus tablas aplanadas en una sola frase, sin
+marcas de fila: hasta 2.000 caracteres van enteras. El modelo lee 512 tokens, así que las
+últimas líneas de una tabla así se entregan, pero no cuentan para encontrarla. Un Excel o un CSV se parte por filas: un bloque de números va entero, porque
 partirlo llenaría la búsqueda de fragmentos casi iguales. El título de la sección va en
 el campo `section`. Solo la wiki y sus PDF llevan un encabezado al comienzo de cada fragmento
 (el título de la página); un archivo subido no lo lleva.
 
+**Por qué así la wiki.** Se midió con `python -m evaluacion.medir_busqueda` (52 preguntas).
+Un fragmento por apartado encontraba menos que el partido de `a6a1d37`: 45 preguntas con el
+correcto entre los 4 primeros, contra 49. Los apartados largos quedaban en trozos de 900
+caracteres que perdían su contexto y competían entre sí. Juntando apartados hasta 1.400
+quedan 49 entre los 4 y 42 de primero (antes, 41). Repetir el título en cada parte o arrastrar
+el final del fragmento anterior bajó los aciertos de primero.
+
 **Guardar** (`document_chunks`, `app/adapters/vectorstore/pgvector_store.py`). Una fila por
 fragmento, con `source` (la fuente: la URL de la wiki o el nombre del archivo),
 `content`, `collection` (`documents` o `dictionary`), `embedding` (el vector),
-`section` (el título del apartado) y `embedding_model`. Reemplazar una fuente
+`section` (el título del apartado, o de todos los que junta) y `embedding_model`. Reemplazar una fuente
 (`actualizar_fuente`) cambia todas sus filas en una sola transacción, así que nunca
 queda a medias.
 

@@ -2,9 +2,10 @@
 
 Hay dos entradas:
 
-- `partir_apartados`, para lo que ya viene dividido en apartados (la wiki): cada
-  apartado es un fragmento con su título; los muy cortos se juntan y uno largo se
-  parte repitiendo su título.
+- `partir_apartados`, para lo que ya viene dividido en apartados (la wiki): junta
+  apartados vecinos completos, cada uno con su título, hasta el tamaño máximo, y solo
+  parte el que no cabe. No repite el título en cada parte ni arrastra el final del
+  fragmento anterior: medido, las dos cosas hacen que gane un fragmento equivocado.
 - `partir_texto`, para lo demás: agrupa párrafos completos hasta un tamaño
   objetivo y arrastra al fragmento siguiente el final del anterior, para que una
   idea partida en el límite se encuentre desde ambos lados.
@@ -17,13 +18,15 @@ separado de lo que le sigue.
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 TARGET_SIZE = 900
 MAX_SIZE = 1400
 OVERLAP = 150
 MIN_USEFUL = 60
-MUY_CORTO = 200  # un apartado de una línea: se junta con sus vecinos también cortos
+# La wiki entrega cada tabla aplanada en una sola frase, sin marcas de fila: cortarla parte una
+# fila. Hasta aquí va entera, aunque el modelo de embeddings (512 tokens) no lea sus últimas líneas.
+MAX_TABLA_APLANADA = 2000
 MAX_TITULO = 100
 MAX_TITULOS_SEGUIDOS = 3  # en un texto sin puntuación cualquier línea parece un título
 SEPARADOR_APARTADOS = " · "
@@ -42,6 +45,7 @@ _ANTES_DE_TITULO_MARCADO = re.compile(r"\n(?=#{1,6}\s)")
 class Apartado:
     titulo: str
     texto: str
+    titulo_en_texto: bool = True  # False: el encabezado ya lo dice, solo se guarda como nombre
 
 
 @dataclass(frozen=True)
@@ -56,6 +60,8 @@ class _Unidad:
     texto: str
     separador: str = "\n\n"  # lo que la separa de la anterior
     fila: bool = False
+    encabeza: bool = False  # un título, o lo que presenta una lista o tabla: va con lo que sigue
+    apartado: str = ""
 
 
 def partir_texto(texto: str, encabezado: str = "", datos: bool = False) -> list[Fragmento]:
@@ -74,69 +80,68 @@ def partir_texto(texto: str, encabezado: str = "", datos: bool = False) -> list[
 
 
 def partir_apartados(apartados: Sequence[Apartado], encabezado: str = "") -> list[Fragmento]:
-    """Un fragmento por apartado; solo se juntan los muy cortos. Un título sin texto
+    """Cada fragmento guarda los nombres de todos sus apartados. Un título sin texto
     encabeza a los que le siguen, así que va con el siguiente."""
-    fragmentos = []
-    for grupo in _agrupar_apartados(apartados):
-        bloques = [f"{a.titulo}\n{a.texto}".strip() for a in grupo]
-        if sum(map(len, bloques)) > MAX_SIZE:
-            bloques = _partir_grupo(grupo, bloques)
-            apartado = max(grupo, key=lambda a: len(a.texto)).titulo
-        else:
-            bloques = ["\n\n".join(bloques)]
-            apartado = _nombrar([a.titulo for a in grupo])
-        fragmentos += [Fragmento(_con_encabezado(encabezado, b), apartado) for b in bloques]
-    return fragmentos
+    unidades = [u for a in apartados for u in _unidades_de_apartado(a)]
+    # Un solo salto tras el encabezado. Para el vector es igual que dos, pero el texto deja de coincidir con el
+    # que guardaban los partidos anteriores: así la sincronización también rehace las páginas que quedan igual,
+    # que no tenían guardado su apartado.
+    return [Fragmento(f"{encabezado}\n{_unir(g)}" if encabezado else _unir(g), _nombrar([u.apartado for u in g]))
+            for g in _juntar(unidades)]
 
 
 # --- apartados -----------------------------------------------------------------
 
-def _agrupar_apartados(apartados: Sequence[Apartado]) -> list[list[Apartado]]:
-    grupos: list[list[Apartado]] = []
-    cortos: list[Apartado] = []
+def _unidades_de_apartado(apartado: Apartado) -> list[_Unidad]:
+    """El apartado entero, con su título, o sus partes si no cabe."""
+    titulo = apartado.titulo if apartado.titulo_en_texto else ""
+    entero = f"{titulo}\n{apartado.texto}".strip()
+    lineas = _lineas_de_apartado(apartado.texto)
+    if len(entero) <= MAX_SIZE or not lineas:
+        return [_Unidad(entero, encabeza=not apartado.texto, apartado=apartado.titulo)] if entero else []
+    if titulo:
+        lineas = [_Unidad(titulo, encabeza=True), replace(lineas[0], separador="\n"), *lineas[1:]]
+    return [_Unidad(_unir(g), apartado=apartado.titulo) for g in _juntar(lineas)]
 
-    def cerrar() -> list[Apartado]:
-        """Cierra el grupo de cortos y devuelve lo que debe ir con el siguiente: los
-        títulos sin texto del final o, si casi no hay texto, todo el grupo."""
-        nonlocal cortos
-        fin = len(cortos)
-        while fin and not cortos[fin - 1].texto:
-            fin -= 1
-        if _largo(cortos[:fin]) < MIN_USEFUL:
-            fin = 0
-        cerrados, siguen, cortos = cortos[:fin], cortos[fin:], []
-        if cerrados:
-            grupos.append(cerrados)
-        return siguen
 
-    for apartado in apartados:
-        if len(apartado.texto) > MUY_CORTO:
-            grupos.append([*cerrar(), apartado])
-            continue
-        if _largo(cortos) + _largo([apartado]) > TARGET_SIZE:
-            cortos = cerrar()
-        cortos.append(apartado)
-    resto = cerrar()
-    if resto and grupos:
-        grupos[-1] = [*grupos[-1], *resto]
-    elif resto:
-        grupos.append(resto)
+def _lineas_de_apartado(texto: str) -> list[_Unidad]:
+    lineas: list[_Unidad] = []
+    for parrafo in _PARRAFO.split(texto):
+        for n, linea in enumerate(_lineas(parrafo)):
+            lineas.append(linea if n else replace(linea, separador="\n\n"))
+    unidades: list[_Unidad] = []
+    for n, linea in enumerate(lineas):
+        partes = [replace(u, encabeza=_es_titulo(u)) for u in _partir_linea(linea, MAX_TABLA_APLANADA)]
+        if n + 1 < len(lineas) and not linea.fila and linea.texto.endswith(":"):
+            # «…según el tipo. Las columnas son estas:»: la última frase es de lo que sigue.
+            *antes, presenta = _trozos(partes[-1].texto, _FRASE)
+            if antes:
+                resto = partes[-1].texto[:partes[-1].texto.rindex(presenta[0])].rstrip()
+                partes[-1:] = [replace(partes[-1], texto=resto, encabeza=False), _Unidad(presenta[0], antes[-1][1])]
+            partes[-1] = replace(partes[-1], encabeza=True)
+        unidades += partes
+    return unidades
+
+
+def _juntar(unidades: Sequence[_Unidad]) -> list[list[_Unidad]]:
+    """Grupos de unidades vecinas hasta MAX_SIZE. Lo que encabeza no se queda al final."""
+    grupos: list[list[_Unidad]] = []
+    actual: list[_Unidad] = []
+    for unidad in unidades:
+        if actual and len(_unir([*actual, unidad])) > MAX_SIZE:
+            fin = len(actual)
+            # Con tope: en una lista de líneas que parecen títulos no puede irse todo hacia adelante.
+            while fin and actual[fin - 1].encabeza and len(_unir(actual[fin - 1:])) <= TARGET_SIZE:
+                fin -= 1
+            if len(_unir(actual[:fin])) >= MIN_USEFUL:
+                grupos.append(actual[:fin])
+                actual = actual[fin:]
+        actual.append(unidad)
+    if grupos and len(_unir(actual)) < MIN_USEFUL:
+        grupos[-1] += actual
+    elif actual:
+        grupos.append(actual)
     return grupos
-
-
-def _largo(apartados: Sequence[Apartado]) -> int:
-    return sum(len(a.titulo) + len(a.texto) for a in apartados)
-
-
-def _partir_grupo(grupo: list[Apartado], bloques: list[str]) -> list[str]:
-    """El grupo tiene un apartado largo y, a lo sumo, unos títulos o líneas sueltas
-    alrededor: el largo se parte repitiendo su título y lo demás va en las puntas."""
-    i = max(range(len(grupo)), key=lambda n: len(grupo[n].texto))
-    largo = grupo[i]
-    partes = [f"{largo.titulo}\n{_unir(g)}".strip() for g in _agrupar(_unidades(largo.texto))]
-    partes[0] = "\n\n".join([*bloques[:i], partes[0]])
-    partes[-1] = "\n\n".join([partes[-1], *bloques[i + 1:]])
-    return partes
 
 
 def _nombrar(titulos: Sequence[str]) -> str:
@@ -203,12 +208,13 @@ def _lineas(parrafo: str) -> list[_Unidad]:
     return [_Unidad("\n".join(g), "\n", _es_fila(g[0])) for g in grupos]
 
 
-def _partir_linea(linea: _Unidad) -> list[_Unidad]:
+def _partir_linea(linea: _Unidad, frase_entera: int = MAX_SIZE) -> list[_Unidad]:
+    """Las frases de una línea que no cabe. Una de hasta `frase_entera` no se corta."""
     if linea.fila or len(linea.texto) <= MAX_SIZE:
         return [linea]
     unidades, separador = [], linea.separador
     for frase, siguiente in _trozos(linea.texto, _FRASE):
-        for parte in _por_palabras(frase):
+        for parte in [frase] if len(frase) <= frase_entera else _por_palabras(frase):
             unidades.append(_Unidad(parte, separador))
             separador = " "
         separador = siguiente

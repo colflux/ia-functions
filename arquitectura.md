@@ -188,12 +188,13 @@ lugar que conoce todas las implementaciones concretas y las conecta según
 1. **RAG documental** (reubicación de lo existente en `app/rag/*` →
    `domain/services/rag_service.py` + `adapters/embeddings` +
    `adapters/vectorstore`), con un cambio: ya no hay corte por conteo fijo de
-   palabras. `domain/services/chunking.py` parte lo que viene por apartados
-   (la wiki, `partir_apartados`) o agrupa párrafos completos hasta un tamaño
-   objetivo (`partir_texto`); solo parte por frases, y entre palabras si una
-   frase no cabe, nunca dentro de una palabra. El solapamiento arrastra la
-   cola de frases completas del fragmento anterior. Cada fragmento guarda su
-   apartado y el modelo que calculó su vector. Detalle y cifras de tamaño en
+   palabras. `domain/services/chunking.py` junta apartados completos (la
+   wiki, `partir_apartados`) o párrafos completos (`partir_texto`) hasta un
+   tamaño; solo parte por frases, y entre palabras si una
+   frase no cabe, nunca dentro de una palabra. En `partir_texto`, el
+   solapamiento arrastra la cola de frases completas del fragmento anterior;
+   entre apartados no hay. Cada fragmento guarda sus apartados y el modelo
+   que calculó su vector. Detalle y cifras de tamaño en
    `specs/embeddings-espanol.md`. Se mantienen los embeddings locales
    (sentence-transformers), solo cambia cómo se arman los fragmentos.
 2. **Colección "diccionario de campo"**: en vez de una tabla nueva por tipo de

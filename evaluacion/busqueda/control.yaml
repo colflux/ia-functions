@@ -1,0 +1,49 @@
+# Preguntas de control de la búsqueda (python -m evaluacion.medir_busqueda --preguntas evaluacion/busqueda/control.yaml).
+# Mismo formato que preguntas.yaml. Se escribieron leyendo la wiki pública, antes de cambiar el partido y sin
+# mirar qué encuentra ninguno. No sirven para elegir: se miden al final, con lo ya elegido, para saber si el
+# resultado se sostiene con preguntas que no se usaron. Si alguna vez se usan para elegir, dejan de ser de control.
+
+con_respuesta:
+  # --- siglas
+  - {id: k01, tipo: sigla, pregunta: "¿Qué significan la L y la F en la columna Tipo de los árboles?", pagina: faq/, frase: "L es Latizal"}
+  - {id: k02, tipo: sigla, pregunta: "¿Qué es NEE?", pagina: conocimiento/datos-torres-eddypro-reddyproc/, frase: "flujo neto de CO₂ (NEE)"}
+  - {id: k03, tipo: sigla, pregunta: "¿Qué es IGBP?", pagina: conocimiento/que-es-la-cobertura/, frase: "clasificación global de 17 clases"}
+  - {id: k04, tipo: sigla, pregunta: "¿Qué es AmeriFlux?", pagina: conocimiento/estandar-badm-ameriflux/, frase: "AmeriFlux es la red de torres"}
+  # --- cifras
+  - {id: k05, tipo: cifra, pregunta: "¿A qué distancia del centro de la parcela se toma la muestra de suelo?", pagina: conocimiento/como-se-mide-el-carbono/, frase: "7 metros del centro de la parcela"}
+  - {id: k06, tipo: cifra, pregunta: "¿Cuánto mide de largo un barreno?", pagina: conocimiento/como-se-mide-el-carbono/, frase: "longitud de 50 cm"}
+  - {id: k07, tipo: cifra, pregunta: "¿Cuántas horas de clase tiene el curso de alto nivel?", pagina: conocimiento/diplomado/alto-nivel/, frase: "40 horas de trabajo"}
+  - {id: k08, tipo: cifra, pregunta: "¿Cuántos días dura el curso que certifica la Javeriana?", pagina: conocimiento/diplomado/, frase: "8-15 días"}
+  - {id: k09, tipo: cifra, pregunta: "¿Cuántas solicitudes de cambio de nivel puedo tener abiertas?", pagina: guias/reportar-datos/, frase: "una solicitud pendiente a la vez"}
+  - {id: k10, tipo: cifra, pregunta: "¿En qué fechas fue la salida de campo al Guatiquía?", pagina: social/encuentros/salida-campo-guatiquia/, frase: "21 al 24 de agosto de 2026", tambien: [{pagina: social/encuentros/, frase: "21 al 24 de agosto de 2026"}]}
+  # --- municipios
+  - {id: k11, tipo: municipio, pregunta: "¿Cómo es el clima en Choachí?", pagina: social/territorios/choachi/, frase: "condiciones templadas y frías en zonas altas"}
+  - {id: k12, tipo: municipio, pregunta: "¿A cuántos metros sobre el nivel del mar está Leticia?", pagina: social/territorios/leticia/, frase: "cercana a 96 msnm"}
+  - {id: k13, tipo: municipio, pregunta: "¿Hasta qué altura llega el territorio de El Cocuy?", pagina: social/territorios/el-cocuy/, frase: "5.330 msnm"}
+  - {id: k14, tipo: municipio, pregunta: "¿Se puede ir por carretera a Leticia?", pagina: social/territorios/leticia/, frase: "no tiene conexión terrestre"}
+  - {id: k15, tipo: municipio, pregunta: "¿Qué animales se ven en Villavicencio?", pagina: social/territorios/villavicencio/, frase: "aves, mamíferos y fauna migratoria"}
+  - {id: k16, tipo: municipio, pregunta: "¿De qué trabaja la gente en Calamar?", pagina: social/territorios/calamar/, frase: "actividades forestales"}
+  - {id: k17, tipo: municipio, pregunta: "¿Qué parque nacional queda junto a Fómeque?", pagina: social/territorios/fomeque/, frase: "Parque Nacional Natural Chingaza"}
+  - {id: k18, tipo: municipio, pregunta: "¿Qué se puede visitar en Choachí?", pagina: social/territorios/choachi/, frase: "cascadas, senderos, termales"}
+  - {id: k19, tipo: municipio, pregunta: "¿Qué tan grande es La Chorrera?", pagina: social/territorios/la-chorrera/, frase: "12.600 km²"}
+  # --- dichas con otras palabras
+  - {id: k20, tipo: parafraseo, pregunta: "¿Las hojas y ramas muertas que están en el piso también se recogen?", pagina: conocimiento/como-se-mide-el-carbono/, frase: "se recoge todo el detrito"}
+  - {id: k21, tipo: parafraseo, pregunta: "¿Qué pasa con lo que mide la torre por la noche, cuando casi no hay viento?", pagina: conocimiento/datos-torres-eddypro-reddyproc/, frase: "turbulencia insuficiente"}
+  - {id: k22, tipo: parafraseo, pregunta: "Si se daña un sensor de la torre, ¿cómo completan lo que faltó?", pagina: conocimiento/datos-torres-eddypro-reddyproc/, frase: "rellena los huecos (sensor caído"}
+  - {id: k23, tipo: parafraseo, pregunta: "¿Por qué sacan la tierra por pedazos según lo hondo y no toda junta?", pagina: faq/, frase: "minimiza el error"}
+  - {id: k24, tipo: parafraseo, pregunta: "Ya mandé mi reporte y quedó mal, ¿lo puedo corregir?", pagina: guias/reportar-datos/, frase: "editar un reporte después de enviarlo"}
+  - {id: k25, tipo: parafraseo, pregunta: "¿Cómo explico en el reporte el lugar donde vi el problema?", pagina: guias/reportar-datos/, frase: "vereda, sitio conocido"}
+  - {id: k26, tipo: parafraseo, pregunta: "¿De qué sirve saber si un terreno se quemó antes de mirar sus datos?", pagina: conocimiento/que-es-un-disturbio/, frase: "falla de medición"}
+  - {id: k27, tipo: parafraseo, pregunta: "¿Cómo se llama la zona más alta, pegada a los nevados, donde casi no crece nada?", pagina: conocimiento/que-es-un-ecosistema/, frase: "Periglaciar — la franja más alta"}
+  - {id: k28, tipo: parafraseo, pregunta: "¿Cómo se le dice al peso de las matas y los árboles sin contar lo enterrado?", pagina: faq/, frase: "peso de las cosas vivas"}
+  # --- directas
+  - {id: k29, tipo: directa, pregunta: "¿Qué diferencia hay entre unidad de muestreo y unidad experimental?", pagina: conocimiento/que-es-una-unidad-de-muestreo/, frase: "concepto distinto de unidad experimental"}
+  - {id: k30, tipo: directa, pregunta: "¿Qué es un conglomerado en el muestreo?", pagina: conocimiento/que-es-una-unidad-de-muestreo/, frase: "Conglomerado (cluster)"}
+  - {id: k31, tipo: directa, pregunta: "¿Qué es el muestreo estratificado?", pagina: conocimiento/que-es-una-unidad-de-muestreo/, frase: "se divide el área en estratos"}
+  - {id: k32, tipo: directa, pregunta: "¿Qué es la huella de una torre?", pagina: conocimiento/datos-torres-eddypro-reddyproc/, frase: "Huella de la torre: distancia"}
+  - {id: k33, tipo: directa, pregunta: "¿Qué disturbios causan las personas?", pagina: conocimiento/que-es-un-disturbio/, frase: "Antrópicos (de origen humano)"}
+  - {id: k34, tipo: directa, pregunta: "¿Qué es un hummock?", pagina: conocimiento/que-es-la-cobertura/, frase: "Hummock — montículo"}
+  - {id: k35, tipo: directa, pregunta: "¿Qué puede hacer un usuario con nivel Investigador?", pagina: roles/, frase: "descargar datos"}
+  - {id: k36, tipo: directa, pregunta: "¿De qué fecha es la noticia de Pesquisa Javeriana?", pagina: social/noticias/, frase: "26 de marzo de 2026"}
+
+sin_respuesta: []

@@ -18,7 +18,7 @@ from app.domain.ports.embedding_provider import EmbeddingProvider
 from evaluacion import medir_busqueda as m
 
 URL = "https://wiki.invalid/context/"
-LARGO = " Este apartado sigue con más detalle para no juntarse con los demás." * 4
+LARGO = " Este apartado sigue con más detalle para no juntarse con los demás." * 11
 PAGINAS = {
     "faq/": [("Páramo", "El frailejón crece en el páramo." + LARGO),
              ("Sabana", "La sabana se inunda cada invierno." + LARGO)],
@@ -97,9 +97,9 @@ def test_la_busqueda_previa_es_la_pieza_y_su_tope_se_mide():
     assert len(previa.entregar(uno, PREGUNTA["pregunta"], sin_tema, 8, 0.0)["resultados"]) == 2
     # Con un tope en el que solo cabe el primero, el correcto que va de segundo queda fuera.
     segundo = {"id": "c", "pregunta": PREGUNTA["pregunta"], "pagina": "faq/", "frase": "se inunda"}
-    previa.previos["max_caracteres"] = 700
+    previa.previos["max_caracteres"] = 1500
     fila, = m.medir_previa(previa, uno, [segundo], URL, claro, 8, 0.0)
-    assert fila["fuera_por_tope"] and not fila["correcto"] and 0 < fila["caracteres"] <= 700
+    assert fila["fuera_por_tope"] and not fila["correcto"] and 0 < fila["caracteres"] <= 1500
 
 
 def test_la_segunda_vez_no_descarga_ni_calcula(tmp_path):
@@ -145,5 +145,7 @@ def test_el_comando_entero_compara_con_otro_partido(tmp_path, monkeypatch, capsy
 
 def test_las_preguntas_del_repositorio():
     con, sin = m.cargar_preguntas(m.CARPETA / "preguntas.yaml")
-    assert len(con) >= 40 and len(sin) >= 15
-    assert all(p["pregunta"] and p["frase"] and "pagina" in p and p["tipo"] for p in con)
+    control, _ = m.cargar_preguntas(m.CARPETA / "control.yaml")
+    assert len(con) >= 40 and len(sin) >= 15 and len(control) >= 20
+    assert all(p["pregunta"] and p["frase"] and "pagina" in p and p["tipo"] for p in (*con, *control))
+    assert not {p["pregunta"] for p in con} & {p["pregunta"] for p in control}

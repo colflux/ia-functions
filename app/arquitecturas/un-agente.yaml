@@ -89,16 +89,16 @@ agentes:
       - documentos_previos:
           # Los cuatro valores salen de python -m evaluacion.medir_busqueda (22 de diciembre de 2026, 52 preguntas
           # con respuesta y 18 sin ella, multilingual-e5-base). Con pocas preguntas, una o dos no prueban nada.
-          # Por debajo, «no se encontró». No hay un corte perfecto: con 0,80 el fragmento correcto llega en 42 y
-          # reciben algo 10 sin respuesta; con 0,79, 44 y 15; con 0,81, 37 y 8.
+          # Por debajo, «no se encontró». No hay un corte perfecto: con 0,80 el fragmento correcto llega en 47 y
+          # reciben algo 10 sin respuesta; con 0,79, 47 y 15; con 0,81, 41 y 9.
           parecido_minimo: 0.80
           max_fragmentos: 4            # si la pregunta es de documentos
           # Un tema es claro desde aquí. Es el umbral de intención medido con las 304 preguntas propias, el
           # mismo de umbral_carga. Se busca si «documentos» es claro o si ninguno lo es. Con otro tema claro no:
           # a 0,20, 42 de las 52 preguntas solo de datos marcan también «documentos»; así buscan 8.
           tema_claro: 0.35
-          max_fragmentos_sin_tema: 2   # sin tema claro ni «documentos»: entrega el correcto en 39 (con 4, 40; con 1, 32)
-          max_caracteres: 3500         # todo lo que entrega, unos 1.000 tokens; deja fuera el correcto en 2 de 52
+          max_fragmentos_sin_tema: 2   # sin tema claro ni «documentos»: entrega el correcto en 46 (con 4, 46; con 1, 40)
+          max_caracteres: 3500         # todo lo que entrega, unos 1.000 tokens; mediana, 2.500. Deja fuera el correcto en 1 de 52; con 6000, igual
           busquedas_despues: 1         # las que puede pedir después el modelo; las demás no se ejecutan
     ajustes:
       - unidad_completa

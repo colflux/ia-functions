@@ -90,21 +90,22 @@ def test_todos_los_fragmentos_traen_el_titulo(entorno):
     _, almacen, embeddings, sincronizador = entorno
     sincronizador.sincronizar()
     fragmentos = almacen.datos[BASE + "conocimiento/carbono/"]
-    assert len(fragmentos) > 3
-    encabezado = f"Wiki de COLFLUX — Cómo se mide el carbono\n{BASE}conocimiento/carbono/\n\n"
+    assert len(fragmentos) > 2
+    encabezado = f"Wiki de COLFLUX — Cómo se mide el carbono\n{BASE}conocimiento/carbono/\n"
     assert all(f.startswith(encabezado) for f in fragmentos)
     assert all(f in embeddings.textos for f in fragmentos)  # el título entra en el vector
 
 
-def test_cada_fragmento_es_de_un_apartado_y_lleva_su_titulo(entorno):
+def test_cada_fragmento_guarda_sus_apartados_y_no_repite_el_titulo_de_la_pagina(entorno):
     _, almacen, _, sincronizador = entorno
     sincronizador.sincronizar()
     pagina = BASE + "conocimiento/carbono/"
-    cuerpos = [f.split("\n\n", 1)[1] for f in almacen.datos[pagina]]
-    assert all(c.startswith("Cómo se mide el carbono\n") for c in cuerpos)
+    cuerpos = [f.split("\n", 2)[2] for f in almacen.datos[pagina]]
+    assert all(c.startswith("Párrafo ") for c in cuerpos)
     # «Detalle» es una línea suelta: va con el último, no en un fragmento de dos palabras.
     assert cuerpos[-1].endswith("\n\nDetalle\nMás datos.")
-    assert almacen.apartados[pagina] == ["Cómo se mide el carbono"] * len(cuerpos)
+    *primeros, ultimo = almacen.apartados[pagina]
+    assert set(primeros) == {"Cómo se mide el carbono"} and ultimo == "Cómo se mide el carbono · Detalle"
 
 
 def test_solo_requisitos_y_roadmap_van_marcados(entorno):
@@ -142,6 +143,24 @@ def test_sin_cambios_no_recalcula_y_un_cambio_solo_esa_pagina(entorno):
     sitio.paginas["faq/roadmap/"] = ("Preguntas sobre el roadmap", "<p>Otra respuesta.</p>")
     assert sincronizador.sincronizar().actualizadas == [BASE + "faq/roadmap/"]
     assert almacen.reemplazadas == [BASE + "faq/roadmap/"]
+
+
+def test_la_siguiente_sincronizacion_rehace_las_paginas_ya_guardadas(entorno):
+    """Los partidos anteriores dejaban dos saltos tras el encabezado. Aunque el contenido y el corte sean los
+    mismos, como en una página corta, hay que guardarla de nuevo: no tenía su apartado."""
+    _, almacen, embeddings, sincronizador = entorno
+    sincronizador.sincronizar()
+    esperado, apartados = dict(almacen.datos), dict(almacen.apartados)
+    assert any(len(fragmentos) == 1 for fragmentos in esperado.values())
+    for url, fragmentos in esperado.items():
+        almacen.datos[url] = [f.replace(f"{url}\n", f"{url}\n\n", 1) for f in fragmentos]
+        almacen.apartados[url] = [None] * len(fragmentos)
+    embeddings.textos.clear()
+
+    assert set(sincronizador.sincronizar().actualizadas) == set(esperado)
+    assert almacen.datos == esperado and almacen.apartados == apartados
+    assert set(embeddings.textos) == {f for fragmentos in esperado.values() for f in fragmentos}
+    assert sincronizador.sincronizar().actualizadas == []  # y solo una vez
 
 
 @pytest.mark.parametrize("caida", [
