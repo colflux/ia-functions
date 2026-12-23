@@ -11,6 +11,7 @@ import test_orquestador_caracterizacion as car
 from test_avisos_de_lugar import sitio
 
 from app.adapters.arquitectura.cargador import cargar_arquitectura
+from app.domain.services.piezas.lugar_consultado import _ARGUMENTO as _ARGUMENTOS_DE_SITIO
 from app.domain.services.piezas.lugar_consultado import LugarConsultado
 from app.domain.services.piezas.resultados_compactos import compactar
 
@@ -105,18 +106,37 @@ def test_con_el_municipio_queda_un_sitio_y_no_se_vuelve_a_preguntar(backend, her
     backend[0].extend(por_municipio())
     _, visto = consultar(herramienta, sitio="Laguna", **argumentos, **nivel)
     assert (visto["sitio_encontrado"], visto["total_coincidencias"]) == ("Laguna 3", 1)
+    assert not {"preguntar_cual", "repetir_con_numero", "en_otro_lugar"} & set(visto)
+
+
+def sin_filtro_de_lugar(**argumentos):
+    """consultar_ultima_medicion no filtra por lugar: resuelve el nombre sin él, aunque el modelo lo mande."""
+    nivel = {n: argumentos.pop(n) for n in ("vereda", "municipio", "departamento") if n in argumentos}
+    resultado = _herramientas()["consultar_ultima_medicion"](**argumentos)
+    return pieza.ajustar("consultar_ultima_medicion", resultado, {**argumentos, **nivel})
+
+
+@pytest.mark.parametrize("nivel", [{"municipio": "Muni 3"}, {"vereda": "V3"}])
+def test_si_la_herramienta_no_filtra_y_el_lugar_deja_uno_se_repite_con_el_numero(backend, nivel):
+    backend[0].extend(por_municipio())
+    visto = sin_filtro_de_lugar(sitio="Laguna", variable="CO2", **nivel)
+    assert (visto["sitio_encontrado"], visto["total_coincidencias"]) == ("Laguna 3", 1)
     assert "preguntar_cual" not in visto and "sitio=3" in visto["repetir_con_numero"]
-    _, repetida = consultar(herramienta, sitio="3", **argumentos)
-    assert repetida["total_coincidencias"] == 1 and "repetir_con_numero" not in repetida
 
 
-@pytest.mark.parametrize("herramienta, argumentos", [("consultar_mediciones", {"gas": "CO2"}),
-                                                     ("consultar_promedio", {"variable": "CO2"})])
-def test_con_el_municipio_quedan_varios_y_solo_se_ofrecen_esos(backend, herramienta, argumentos):
+def test_con_el_municipio_quedan_varios_y_solo_se_ofrecen_esos(backend):
     backend[0].extend(lagunas(12))
-    _, visto = consultar(herramienta, sitio="Laguna", municipio="Muni 1", **argumentos)
+    _, visto = consultar("consultar_promedio", sitio="Laguna", municipio="Muni 1", variable="CO2")
     assert visto["total_coincidencias"] == 4 and "repetir_con_numero" not in visto
     assert [o["numero"] for o in visto["preguntar_cual"]["opciones"]] == [1, 4, 7, 10]
+
+
+def test_con_el_municipio_quedan_pocos_y_se_consultan_todos(backend):
+    backend[0].extend(lagunas(12))
+    _, visto = consultar("consultar_mediciones", sitio="Laguna", municipio="Muni 1", gas="CO2")
+    assert visto["total_coincidencias"] == 4 and "preguntar_cual" not in visto
+    assert visto["sitio_encontrado"] == "Laguna 1, Laguna 10, Laguna 4, Laguna 7"
+    assert "ninguno de los 4 sitios" in visto["sin_datos_en_ninguno"]
 
 
 def test_un_municipio_sin_ese_sitio_ofrece_los_demas_y_lo_dice(backend):
@@ -127,11 +147,51 @@ def test_un_municipio_sin_ese_sitio_ofrece_los_demas_y_lo_dice(backend):
 
 
 def test_con_datos_se_cuentan_los_sitios_que_se_sumaron(backend):
-    backend[0].extend(lagunas(3))
-    backend[1].extend(medicion(n) for n in (1, 2, 3))
+    backend[0].extend(lagunas(6))  # «Muni 1» son la 1 y la 4
+    backend[1].extend(medicion(n) for n in range(1, 7))
     _, visto = consultar("consultar_mediciones", sitio="Laguna", municipio="Muni 1")
-    assert visto["total_coincidencias"] == 3 and visto["sitio_encontrado"] == "Laguna 1, Laguna 2, Laguna 3"
+    assert visto["total_coincidencias"] == 2 and visto["sitio_encontrado"] == "Laguna 1, Laguna 4"
     assert not {"preguntar_cual", "repetir_con_numero"} & set(visto)
+
+
+def test_homonimos_en_dos_municipios_solo_cuentan_los_del_pedido(backend):
+    backend[0].extend([sitio(1, "Pozo", "Villa", "Depto A", "Alta"), sitio(2, "Pozo", "Puerto", "Depto A", "Baja"),
+                       sitio(3, "Pozo", "Villa", "Depto A", "Media")])
+    backend[1].extend(medicion(n) for n in (1, 2, 3))
+    resultado, visto = consultar("consultar_mediciones", sitio="Pozo", municipio="Villa")
+    assert sorted(s["id"] for s in resultado["sitios"]) == [1, 3]
+    assert (visto["sitio_encontrado"], visto["total_coincidencias"]) == ("Pozo", 2)
+
+
+def test_con_datos_y_sin_filtro_de_lugar_no_se_acota(backend):
+    backend[0].extend(lagunas(6))
+    visto = pieza.ajustar("consultar_datos_campo", {"total": 6}, {"sitio": "Laguna", "municipio": "Muni 1"})
+    assert visto["total_coincidencias"] == 6
+
+
+@pytest.mark.parametrize("herramienta", list(_ARGUMENTOS_DE_SITIO))
+def test_si_el_servidor_no_respondio_no_se_le_vuelve_a_preguntar(herramienta):
+    class Prohibidas:
+        def call_tool(self, *_):
+            raise AssertionError("no se debía llamar")
+
+    resultado = {"error": "x", "sin_respuesta": True}
+    argumentos = {_ARGUMENTOS_DE_SITIO[herramienta]: "Laguna", "municipio": "Villa"}
+    assert LugarConsultado(Prohibidas(), 5).ajustar(herramienta, resultado, argumentos) == resultado
+
+
+def test_si_la_busqueda_no_respondio_no_se_repite():
+    hechas = []
+
+    class Mudas:
+        def call_tool(self, nombre, argumentos):
+            hechas.append(nombre)
+            return {"error": "x", "sin_respuesta": True}
+
+    resultado = {"sin_datos": True}
+    pedidos = {"sitio": "Laguna", "municipio": "Villa"}
+    assert LugarConsultado(Mudas(), 5).ajustar("consultar_mediciones", resultado, pedidos) == resultado
+    assert hechas == ["listar_sitios"]
 
 
 @pytest.mark.parametrize("herramienta", ["consultar_mediciones", "consultar_datos_campo"])
@@ -221,7 +281,7 @@ GAS = [("consultar_mediciones", {"gas": "CO2"}), ("consultar_promedio", {"variab
 
 
 @pytest.mark.parametrize("herramienta, argumentos", GAS)
-@pytest.mark.parametrize("buscado", ["3", "Sitio 3"])
+@pytest.mark.parametrize("buscado", ["3", "Sitio 3", "número 3", "sitio número 3"])
 def test_un_numero_con_su_municipio_no_pide_repetir(backend, herramienta, argumentos, buscado):
     backend[0].extend(por_municipio())
     _, visto = consultar(herramienta, sitio=buscado, municipio="Muni 3", **argumentos)
@@ -295,7 +355,7 @@ def test_un_lugar_que_no_coincide_no_se_copia(backend, nivel, cuantas):
 @pytest.mark.parametrize("nivel", [{"municipio": "Muni\n\n 3"}, {"vereda": "V" + "." * 200 + "3"}])
 def test_al_repetir_se_nombra_el_lugar_de_los_datos(backend, nivel):
     backend[0].extend(por_municipio())
-    _, visto = consultar("consultar_mediciones", sitio="Laguna", **nivel)
+    visto = sin_filtro_de_lugar(sitio="Laguna", variable="CO2", **nivel)
     nota = visto["repetir_con_numero"]
     assert "municipio Muni 3" in nota and "\n" not in nota and "...." not in nota
 

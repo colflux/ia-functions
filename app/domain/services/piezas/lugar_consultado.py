@@ -2,8 +2,9 @@
 
 Cuando se buscó un sitio, agrega al resultado `sitio_encontrado` (None si la herramienta no eligió entre
 varios) y `total_coincidencias`. Los sitios se buscan con listar_sitios, que compara los nombres como las
-demás herramientas. Sin datos, la búsqueda se acota por la vereda, el municipio o el departamento que traiga
-la consulta. Según lo que quede, agrega una nota: `preguntar_cual` (la herramienta no eligió entre varios),
+demás herramientas. La búsqueda se acota por la vereda, el municipio o el departamento que traiga la consulta
+cuando no hubo datos y, con datos, solo en las herramientas que filtran por ellos (consultar_mediciones y
+consultar_promedio). Si el servidor de datos no respondió, no busca nada. Según lo que quede, agrega una nota: `preguntar_cual` (la herramienta no eligió entre varios),
 `sin_datos_en_ninguno` (los consultó todos), `repetir_con_numero` (el lugar deja uno solo) o `en_otro_lugar`
 (el único sitio con ese nombre no está donde se pidió).
 
@@ -22,8 +23,10 @@ _ARGUMENTO = {"listar_sitios": "filtro", "consultar_mediciones": "sitio", "consu
               "consultar_ultima_medicion": "sitio", "consultar_datos_campo": "sitio"}
 # Las que resuelven el nombre a un solo sitio: el que traen en `sitio` es el que consultaron.
 _DE_UN_SITIO = ("consultar_promedio", "consultar_ultima_medicion")
-# «105», «sitio 105» y «Sitio 105 (vereda, municipio)», el nombre que se le pone al que no tiene: el mismo.
-_POR_NUMERO = re.compile(r"(?:sitio\s*)?(\d{1,9})(?:\s*\(.*\))?", re.IGNORECASE)
+# Las que consultan solo los sitios del lugar que se les pide.
+_FILTRAN_POR_LUGAR = ("consultar_mediciones", "consultar_promedio")
+# «105», «sitio número 105» y «Sitio 105 (vereda, municipio)», el nombre que se le pone al que no tiene: el mismo.
+_POR_NUMERO = re.compile(r"(?:sitio\s*)?(?:n[uú]mero\s*)?(\d{1,9})(?:\s*\(.*\))?", re.IGNORECASE)
 _NIVELES = {"vereda": "una vereda", "municipio": "un municipio", "departamento": "un departamento"}
 _INDICADOS = {"vereda": ("la vereda", "indicada"), "municipio": ("el municipio", "indicado"),
               "departamento": ("el departamento", "indicado")}
@@ -41,19 +44,26 @@ class LugarConsultado(Ajuste):
         argumentos = argumentos or {}
         buscado = str(argumentos.get(_ARGUMENTO.get(herramienta)) or "").strip()
         # Con coordenadas se consulta el punto, no el nombre. `por_proyecto` no miró ningún sitio.
-        if not buscado or argumentos.get("latitud") is not None or "por_proyecto" in resultado:
+        # Sin respuesta del servidor, preguntarle otra vez solo haría esperar el plazo de nuevo.
+        if (not buscado or argumentos.get("latitud") is not None or "por_proyecto" in resultado
+                or resultado.get("sin_respuesta")):
             return resultado
         numero = _POR_NUMERO.fullmatch(buscado)
         nombre = numero.group(1) if numero else buscado
         pedidos = {n: str(argumentos[n]).strip() for n in _NIVELES if str(argumentos.get(n) or "").strip()}
         sin_datos, ambiguo = _sin_datos(resultado), _ambiguo(resultado)
-        # Con datos, los sitios son los que la herramienta sumó, aunque no haya mirado el lugar. Y por número,
-        # listar_sitios no acota: el lugar se compara aquí.
-        niveles = pedidos if sin_datos and not numero else {}
+        # Con datos, los sitios son los que la herramienta consultó: acotados por el lugar solo si ella filtra
+        # por él. Y por número, listar_sitios no acota: el lugar se compara aquí.
+        acota = sin_datos or herramienta in _FILTRAN_POR_LUGAR
+        niveles = pedidos if acota and not numero else {}
         sitios, total = self._buscar(herramienta, resultado, nombre, niveles)
+        if sitios is None:  # la búsqueda se quedó sin respuesta
+            return resultado
         fuera = bool(niveles) and not sitios  # allí no está ninguno
         if fuera:
             sitios, total = self._buscar(herramienta, resultado, nombre, {})
+        if sitios is None:
+            return resultado
         if numero:
             sitios = [s for s in sitios if str(s.get("id")) == str(int(numero.group(1)))]
             total = len(sitios)
@@ -98,10 +108,13 @@ class LugarConsultado(Ajuste):
         return texto
 
     def _buscar(self, herramienta: str, resultado: dict[str, Any], nombre: str,
-                niveles: dict[str, str]) -> tuple[list[dict], int]:
+                niveles: dict[str, str]) -> tuple[list[dict] | None, int]:
+        """Los sitios y cuántos son; None si el servidor de datos no respondió."""
         if herramienta != "listar_sitios":  # su propio resultado ya viene acotado
             resultado = self._tools.call_tool("listar_sitios",
                                               {"filtro": nombre, "limite": _MAX_BUSQUEDA, **niveles})
+        if resultado.get("sin_respuesta"):
+            return None, 0
         sitios = resultado.get("sitios") or []
         return sitios, resultado.get("total_sitios", len(sitios))
 

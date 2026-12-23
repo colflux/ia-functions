@@ -156,22 +156,55 @@ def get_sitios(filtro: str | None = None) -> list[dict]:
     return sitios
 
 
-def resolve_sitio(nombre: str) -> tuple[dict | None, dict | None]:
-    """Busca un sitio por nombre parcial. Devuelve (sitio, error)."""
+# «105», «sitio 105», «sitio número 105» y «Sitio 254 (vereda, municipio)», el nombre que se le arma
+# al sitio que no tiene. Un número dentro de otro nombre («Parcela 2») no es un id.
+_SOLO_NUMERO = re.compile(r"(?:sitio\s*)?(?:n[uú]mero\s*)?([0-9]+)|sitio\s*([0-9]+)\s*\(.*\)", re.IGNORECASE)
+_EL_NIVEL = {"vereda": "la vereda", "municipio": "el municipio", "departamento": "el departamento"}
+
+
+def numero_de_sitio(texto) -> int | None:
+    """El id, solo si todo lo buscado es el número de un sitio."""
+    m = _SOLO_NUMERO.fullmatch(str(texto or "").strip())
+    return int(m.group(1) or m.group(2)) if m else None
+
+
+def filtrar_por_lugar(sitios: list[dict], nombre, lugar: dict[str, str]) -> tuple[list[dict], dict | None]:
+    """De los sitios encontrados, los que están en la vereda, el municipio y el departamento que
+    lleguen. Devuelve (sitios, error): si no queda ninguno, no se responde con los de otro lugar."""
+    pedidos = {nivel: str(valor).strip() for nivel, valor in lugar.items() if normalizar(valor)}
+    alli = [s for s in sitios
+            if all(normalizar(valor) in normalizar(s.get(nivel)) for nivel, valor in pedidos.items())]
+    if alli:
+        return alli, None
+    donde = " y ".join(f"{_EL_NIVEL[nivel]} {valor}" for nivel, valor in pedidos.items())
+    return [], {
+        "error": f"No hay un sitio con el nombre o número «{nombre}» en {donde}.",
+        # lugar_consultado lo lee como «no se eligió ningún sitio» y busca dónde sí lo hay.
+        "coincidencias": 0,
+        "sugerencia": ("Dilo así y no respondas con datos de un sitio de otro lugar. Usa listar_sitios "
+                       "para ver dónde está."),
+    }
+
+
+def resolve_sitio(nombre: str, lugar: dict[str, str] | None = None) -> tuple[dict | None, dict | None]:
+    """Busca un sitio por nombre parcial o por número, dentro del lugar si se indica.
+    Devuelve (sitio, error)."""
     if not nombre:
         return None, None
     nombre = en_cifras(nombre)
-    m = re.search(r"(?<![0-9.])([0-9]+)(?![0-9.])", str(nombre))
-    if m:
-        por_id = [s for s in get_sitios() if s["id"] == int(m.group(1))]
-        if por_id:
-            return por_id[0], None
-    matches = get_sitios(filtro=nombre)
+    numero = numero_de_sitio(nombre)
+    if numero is None:
+        matches = get_sitios(filtro=nombre)
+        no_existe = f"No hay ningún sitio cuyo nombre contenga '{nombre}'."
+    else:
+        matches = [s for s in get_sitios() if s["id"] == numero]
+        no_existe = f"No hay ningún sitio con el número {numero}."
     if not matches:
-        return None, {
-            "error": f"No hay ningún sitio cuyo nombre contenga '{nombre}'.",
-            "sugerencia": "Usa listar_sitios para ver los nombres disponibles.",
-        }
+        return None, {"error": no_existe,
+                      "sugerencia": "Usa listar_sitios para ver los nombres disponibles."}
+    matches, error = filtrar_por_lugar(matches, nombre, lugar or {})
+    if error:
+        return None, error
     if len(matches) > 1:
         return None, {
             "error": f"'{nombre}' coincide con varios sitios.",

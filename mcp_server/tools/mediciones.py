@@ -88,7 +88,8 @@ def consultar_promedio(variable: str = "", sitio: str | int | None = None,
 
     sitio_obj = None
     if sitio:
-        sitio_obj, error_sitio = backend_client.resolve_sitio(sitio)
+        sitio_obj, error_sitio = backend_client.resolve_sitio(
+            sitio, {"vereda": vereda, "municipio": municipio, "departamento": departamento})
         if error_sitio:
             return error_sitio
 

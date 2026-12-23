@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings
 
 
@@ -56,6 +57,10 @@ class Settings(BaseSettings):
     # Servidores MCP registrados: "nombre=url,nombre2=url2". Vacío = el
     # agente corre solo con las tools locales de RAG.
     mcp_servers: str = ""
+    # Segundos que se espera a un servidor MCP: al pedirle la lista de herramientas y en cada
+    # consulta. El de las consultas va por encima de los 30 s que mcp_server le da al backend.
+    mcp_plazo_lista_s: float = Field(10, gt=0)
+    mcp_plazo_consulta_s: float = Field(45, gt=0)
 
     # Backend de COLFLUX: lo usa la subida de archivos para verificar la sesión.
     backend_api_base_url: str = "http://host.docker.internal:8000"

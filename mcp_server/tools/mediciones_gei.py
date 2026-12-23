@@ -132,14 +132,18 @@ def consultar_mediciones(gas: str = "CO2", sitio: str | int = "", vereda: str = 
                               for v in vecinos[:15]]
     elif sitio:
         # «254» o «sitio 254» es un número de sitio, no parte de un nombre.
-        numero = re.fullmatch(r"(?:sitio\s*)?(\d+)", str(sitio).strip().lower())
-        if numero:
-            encontrados = [s for s in backend_client.get_sitios() if s["id"] == int(numero.group(1))]
+        numero = backend_client.numero_de_sitio(sitio)
+        if numero is not None:
+            encontrados = [s for s in backend_client.get_sitios() if s["id"] == numero]
         else:
             encontrados = backend_client.get_sitios(sitio)
         if not encontrados:
             return {"error": "Ningún sitio coincide con " + str(sitio),
                     "sugerencia": "Usa listar_sitios para ver los nombres."}
+        encontrados, error = backend_client.filtrar_por_lugar(
+            encontrados, sitio, {"vereda": vereda, "municipio": municipio, "departamento": departamento})
+        if error:
+            return error
         if len(encontrados) > 6:
             return {"error": "Demasiados sitios coinciden con " + str(sitio),
                     "coincidencias": len(encontrados),

@@ -22,7 +22,8 @@ pytest.importorskip("mcp")
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 
-from app.adapters.tools.mcp_tool_provider import McpToolProvider
+from app.adapters.tools.mcp_tool_provider import McpToolProvider, SIN_RESPUESTA
+from app.config import settings
 from mcp_server.__main__ import MAX_HERRAMIENTAS_A_LA_VEZ, ServidorEnHilos, app as servidor_mcp
 from mcp_server.tools.datos import consultar_datos_campo
 from mcp_server.tools.mediciones import consultar_promedio, consultar_ultima_medicion
@@ -158,6 +159,18 @@ def test_las_que_no_caben_esperan_su_turno(cliente, backend):
         resultados, _ = todas.result(ESPERA_MAXIMA)
     assert len(resultados) == cuantas and not any("result" in r for r in resultados), resultados
     assert backend.maximo == MAX_HERRAMIENTAS_A_LA_VEZ
+
+
+def test_una_consulta_que_no_termina_vence_y_la_siguiente_funciona(cliente, backend, monkeypatch):
+    backend.reiniciar(cerrada=True)
+    monkeypatch.setattr(settings, "mcp_plazo_consulta_s", DEMORA * 2)
+    inicio = time.monotonic()
+    vencida = cliente.call_tool("consultar_mediciones", {"gas": "CH4"})
+    assert vencida == {"error": SIN_RESPUESTA, "sin_respuesta": True}
+    assert time.monotonic() - inicio < ESPERA_MAXIMA / 2
+    backend.compuerta.set()
+    monkeypatch.undo()
+    assert "result" not in cliente.call_tool("consultar_mediciones", {"gas": "CH4"})
 
 
 def antes() -> FastMCP:

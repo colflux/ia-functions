@@ -83,7 +83,7 @@ def _rutas(s: Servidor) -> list[str]:
 
 def test_dos_consultas_seguidas_descargan_una_vez(servidor):
     assert bc.get_sitios() == bc.get_sitios()
-    bc.resolve_sitio("Calostros 105")
+    bc.resolve_sitio("sitio 105")
     bc.sitios_cerca(4.6, -73.5)
     assert _rutas(servidor) == [SITIOS]
 
