@@ -21,7 +21,7 @@ def _normalizar_termino(texto: str) -> str:
 
 
 # ── el mismo término o solo parecido (opción `marcar_parecidos`) ──
-EL_MISMO, PARECIDO = "el mismo", "parecido"
+EL_MISMO, PARECIDO, DUDOSO = "el mismo", "parecido", "puede ser el mismo"
 NOTA = "Términos del diccionario de campo muy parecidos a la pregunta. Si aplican, úsalos y cítalos."
 NOTA_NO_ESTA = ("La expresión que preguntan NO está en el diccionario de campo. Lo que sigue son otros términos, "
                 "solo parecidos: di primero que esa expresión exacta no está en el diccionario y, si sirve, presenta "
@@ -30,19 +30,29 @@ NOTA_HAY_PARECIDOS = (" Los marcados «el mismo» son lo que se nombró y los ma
                       "si preguntan por una expresión que no es «el mismo» de ninguno, di que esa exacta no está en "
                       "el diccionario y presenta el parecido con su nombre («termino»), sin darle su definición a "
                       "la preguntada.")
+NOTA_DUDOSA = (" Los marcados «puede ser el mismo» aparecen en la pregunta junto con otras palabras. Si esas palabras "
+               "no cambian de qué se habla, es el mismo término: respóndelo. Si nombran otra expresión, di que esa "
+               "exacta no está en el diccionario y presenta el término con su nombre («termino»).")
 # Lo que va antes de la expresión en una pregunta de definición.
 _PIDE_DEFINICION = re.compile(r"\b(?:que (?:es|son|significan?|quieren? decir|se entiende por)|a que se refieren?|"
                               r"(?:definicion|significado) de|define(?:me)?)\b")
 _ENVOLTURA = re.compile(r"^(?:(?:eso de|lo que llaman|lo que|cuando|si|que|"
                         r"(?:(?:la|el) )?(?:expresion|termino|frase|palabra))\b ?)+")
+# Donde empieza otra cosa: otra pregunta, una cortesía o para quién. No hace parte de la expresión.
+_COLA = re.compile(r" (?:(?:y|e|o|pero|ademas) (?:que|para|por|como|donde|cuando|cual|quien|a que|en que|de que|si)|"
+                   r"para que|por que|por favor|porfa(?:vor)?|gracias|en colflux|como (?:se|le|lo|dicen)|"
+                   r"para (?:el|la|los|las|un|una|mi))\b.*$")
+# Palabras al final que no cambian de qué se habla.
+_RELLENO = re.compile(r"(?: (?:y|o|pues|entonces|ahora|hoy|aqui|ahi|alli|alla|profe|colflux|\w+mente))+$")
 # Dónde o según quién: no hace parte de la expresión. «en llamas» sí.
 _CONTEXTO = re.compile(r" (?:en (?:el|la|un|una|este|esta) (?:diccionario|paramo|humedal|turbera|sabana|campo|sitio|"
                        r"lugar)|en campo|segun)\b.*$")
 # De qué se dice que huele: «que el agua huela a X» pregunta por «Olor a X».
 _SUJETO_DEL_OLOR = re.compile(r"^(?:(?:el|la|este|esta) )?(?:agua|suelo|zona|sitio|lugar|humedal|paramo) "
-                              r"(?=(?:huele|huela|olor)\b)")
+                              r"(?:(?:tiene|tenga|da|de|despide|suelta|presenta) (?:un )?(?=olor\b)|"
+                              r"(?:este |esta )?(?=(?:huele|huela|oliendo|olor)\b))")
 _VACIAS = {"el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "a", "al", "como", "que", "se",
-           "es", "esta", "estan", "este", "esten", "hay", "cuando"}
+           "es", "esta", "estan", "este", "esten", "esto", "eso", "hay", "cuando"}
 _OLER = {"huele", "huelen", "huela", "huelan", "oler", "olia", "oliendo", "olor", "olores"}
 
 
@@ -56,48 +66,65 @@ def _nucleo(texto: str) -> frozenset[str]:
     return frozenset("olor" if p in _OLER else p[:-1] if len(p) > 3 and p.endswith("s") else p for p in palabras)
 
 
-def _preguntada(texto: str) -> str | None:
-    """La expresión cuya definición se pide, o None si no se pide ninguna o no se puede separar
+def _preguntadas(texto: str) -> list[str]:
+    """Las expresiones cuya definición se pide; vacía si no se pide ninguna o no se puede separar
     (en «turba roja, ¿qué significa?» queda antes)."""
+    expresiones = []
     for frase in re.split(r"[?¿!¡.;:,]", texto):
         frase = _normalizar_termino(frase)
-        hallada = _PIDE_DEFINICION.search(frase)
-        if not hallada:
-            continue
-        expresion = _ENVOLTURA.sub("", frase[hallada.end():].strip())
-        if _nucleo(expresion):
-            return expresion
-    return None
+        pedidas = list(_PIDE_DEFINICION.finditer(frase))
+        for pedida, siguiente in zip(pedidas, [*pedidas[1:], None]):
+            hasta = siguiente.start() if siguiente else len(frase)
+            expresion = _ENVOLTURA.sub("", frase[pedida.end():hasta].strip())
+            if _nucleo(expresion):
+                expresiones.append(expresion)
+    return expresiones
 
 
-def _es_el_mismo(fila: dict, texto: str, preguntada: str | None) -> bool:
-    """Con una expresión preguntada ha de ser esa, ni más ni menos. Sin ella (una descripción),
-    basta con que la pregunta traiga todas las palabras del término."""
-    for parte in _titulo(fila).split("/"):
-        for termino in (_nucleo(parte), _nucleo(re.sub(r"\(.*?\)", " ", parte))):
-            if not termino:
-                continue
-            if preguntada is None:
-                if termino <= _nucleo(texto):
-                    return True
-                continue
-            sin_contexto = _CONTEXTO.sub("", preguntada)
-            if termino in (_nucleo(preguntada), _nucleo(sin_contexto),
-                           _nucleo(_SUJETO_DEL_OLOR.sub("", sin_contexto))):
-                return True
-    return False
+def _recortes(expresion: str) -> list[str]:
+    """La expresión tal cual y, después, quitándole cada vez más de lo que no es el término. Se
+    prueban todas, porque lo que se quita puede ser parte de un término."""
+    recortes = [expresion]
+    for patron in (_COLA, _CONTEXTO, _RELLENO, _SUJETO_DEL_OLOR):
+        recortes.append(patron.sub("", recortes[-1]))
+    return recortes
+
+
+def _mas_un_adjetivo(termino: frozenset[str], expresion: str) -> bool:
+    """La expresión es el término seguido de una sola palabra más («barro morado»)."""
+    palabras = expresion.split()
+    return (len(palabras) > 1 and palabras[-2] not in _VACIAS and len(_nucleo(expresion) - termino) == 1
+            and _nucleo(" ".join(palabras[:-1])) == termino)
+
+
+def _coincidencia(fila: dict, texto: str, preguntadas: list[str]) -> str:
+    """Sin expresión preguntada (una descripción) basta con que la pregunta traiga todas las palabras
+    del término. Con ella, es «el mismo» si es esa, y «parecido» solo si está claro que es otra: si el
+    término viene entero con palabras que no se sabe qué son, queda en duda."""
+    terminos = {_nucleo(forma) for parte in _titulo(fila).split("/")
+                for forma in (parte, re.sub(r"\(.*?\)", " ", parte))} - {frozenset()}
+    if not preguntadas:
+        return EL_MISMO if any(t <= _nucleo(texto) for t in terminos) else PARECIDO
+    recortes = [_recortes(expresion) for expresion in preguntadas]
+    if any(_nucleo(recorte) in terminos for varios in recortes for recorte in varios):
+        return EL_MISMO
+    dudoso = any(t <= _nucleo(varios[-1]) and not _mas_un_adjetivo(t, varios[-1])
+                 for t in terminos for varios in recortes)
+    return DUDOSO if dudoso else PARECIDO
 
 
 def _marcar(filas: list[dict], texto: str) -> tuple[list[dict], str]:
     """(filas con su nombre y si son lo preguntado, nota para el modelo). La nota es una
     instrucción: no repite nada de lo que escribió la persona."""
-    preguntada = _preguntada(texto)
-    marcadas = [{**f, "termino": _titulo(f),
-                 "coincidencia": EL_MISMO if _es_el_mismo(f, texto, preguntada) else PARECIDO} for f in filas]
-    mismos = sum(f["coincidencia"] == EL_MISMO for f in marcadas)
-    if mismos == len(marcadas):
+    preguntadas = _preguntadas(texto)
+    marcadas = [{**f, "termino": _titulo(f), "coincidencia": _coincidencia(f, texto, preguntadas)} for f in filas]
+    marcas = {f["coincidencia"] for f in marcadas}
+    if marcas == {EL_MISMO}:
         return marcadas, NOTA
-    if preguntada is not None and not mismos:
+    if DUDOSO in marcas:
+        return marcadas, NOTA + NOTA_DUDOSA
+    # Con varias preguntadas no se sabe a cuál se parece cada término: no se niega ninguna.
+    if len(preguntadas) == 1 and EL_MISMO not in marcas:
         return marcadas, NOTA_NO_ESTA
     return marcadas, NOTA + NOTA_HAY_PARECIDOS
 

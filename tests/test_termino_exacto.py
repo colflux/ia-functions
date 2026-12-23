@@ -11,7 +11,7 @@ from test_motor_arquitectura import specs
 from app.adapters.arquitectura.cargador import CARPETA, cargar_arquitectura
 from app.domain.services.piezas import Servicios, construir
 from app.domain.services.piezas.diccionario_previo import (
-    EL_MISMO, NOTA, NOTA_NO_ESTA, PARECIDO, DiccionarioPrevio,
+    DUDOSO, EL_MISMO, NOTA, NOTA_DUDOSA, NOTA_NO_ESTA, PARECIDO, DiccionarioPrevio,
 )
 from app.domain.services.piezas.turno import Turno
 from app.domain.services.tool_registry import ToolRegistry
@@ -42,13 +42,43 @@ def test_huele_a_y_olor_a_son_el_mismo_termino(pregunta):
 @pytest.mark.parametrize("pregunta,titulo", [
     ("¿Qué es el barro morado?", BARRO),
     ("¿qué significa olor a vinagre dulce?", VINAGRE),
-    ("¿Qué es el barro en llamas?", BARRO),
 ])
 def test_con_un_adjetivo_que_no_esta_es_parecido_y_el_modelo_lo_sabe(pregunta, titulo):
     recibido, _ = entregado(pregunta, titulo, marcar_parecidos=True)
     [fila] = recibido["resultados"]
     assert fila["coincidencia"] == PARECIDO and fila["termino"] == titulo.split(" ", 1)[1]
     assert recibido["nota"] == NOTA_NO_ESTA
+
+
+@pytest.mark.parametrize("pregunta,titulo", [
+    ("¿Qué es el olor a vinagre y por qué aparece?", VINAGRE),
+    ("¿Qué es el barro y para qué sirve?", BARRO),
+    ("¿Qué significa olor a vinagre en COLFLUX?", VINAGRE),
+    ("¿Qué es COLFLUX y qué es el barro?", BARRO),
+    ("que es el barro por favor", BARRO),
+    ("¿Qué es el barro para la gente del campo?", BARRO),
+    ("¿Qué significa el barro exactamente?", BARRO),
+    ("¿Qué significa cuando el suelo tiene olor a vinagre?", VINAGRE),
+    ("¿qué es esto? huele a vinagre", VINAGRE),
+])
+def test_lo_que_viene_despues_del_termino_no_lo_vuelve_otro(pregunta, titulo):
+    recibido, _ = entregado(pregunta, titulo, marcar_parecidos=True)
+    assert [f["coincidencia"] for f in recibido["resultados"]] == [EL_MISMO]
+    assert recibido["nota"] == NOTA
+
+
+@pytest.mark.parametrize("pregunta", [
+    "¿Qué es el barro en llamas?", "¿Qué es el barro que sale cuando llueve?", "¿Qué es el barro o el lodo?",
+])
+def test_si_no_esta_claro_que_sea_otro_no_se_niega(pregunta):
+    recibido, _ = entregado(pregunta, BARRO, marcar_parecidos=True)
+    assert [f["coincidencia"] for f in recibido["resultados"]] == [DUDOSO]
+    assert recibido["nota"] == NOTA + NOTA_DUDOSA
+
+
+def test_con_dos_preguntadas_no_se_niega_ninguna_en_bloque():
+    recibido, _ = entregado("¿Qué es COLFLUX y qué es el humo azul?", BARRO, marcar_parecidos=True)
+    assert recibido["nota"] != NOTA_NO_ESTA and recibido["nota"].startswith(NOTA)
 
 
 def test_con_varios_cada_uno_lleva_su_marca():
