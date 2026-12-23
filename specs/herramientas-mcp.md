@@ -63,8 +63,7 @@ peticiones GET sobre endpoints públicos ya existentes.
 
 ## Consultas a la vez, caché y conexiones
 
-Con las consultas de datos más precisas (plan «Subir la precisión de un-agente», fase 2), el
-servidor cambió cómo atiende las llamadas. Los nombres de las herramientas y sus respuestas
+El servidor cambió cómo atiende las llamadas. Los nombres de las herramientas y sus respuestas
 no cambian.
 
 - **Herramientas en hilos** (`ServidorEnHilos`, en `mcp_server/__main__.py`). FastMCP corría
@@ -73,8 +72,8 @@ no cambian.
   aparte, con un límite de 16 a la vez (`MAX_HERRAMIENTAS_A_LA_VEZ`); las que no caben esperan
   su turno. Por eso lo que usen las herramientas, como la caché y el cliente HTTP, debe
   aguantar hilos.
-- **Cliente HTTP compartido** (`mcp_server/backend_client.py`). Una sola conexión para todas
-  las personas, sin cookies. Las conexiones ociosas se cierran a los 60 s, por debajo de los
+- **Cliente HTTP compartido** (`mcp_server/backend_client.py`). Un solo cliente para todas
+  las personas, sin cookies, que reutiliza sus conexiones. Las conexiones ociosas se cierran a los 60 s, por debajo de los
   75 s a los que nginx cierra las suyas. Un GET que falla porque la conexión guardada ya estaba
   cerrada se repite con un cliente nuevo; solo hay GET, así que repetirlo es seguro.
 - **Caché de dos respuestas**: la lista de sitios y los resúmenes por nivel. Dura

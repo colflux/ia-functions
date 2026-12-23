@@ -548,8 +548,8 @@ fija el código.
 | `prompt_por_pregunta.activo` | true o false | Se rechaza. Con false, el prompt va completo |
 | `bloques.*.al_pedir_excel` | solo true | Se rechaza. Con false el bloque nunca iría en la primera vuelta |
 | `diccionario_previo.marcar_parecidos` | sí o no | Se rechaza. Sin ella, cada término va sin marca |
-| `documentos_previos.tema_claro` | 0,05–0,95 | Se rechaza. Va junto con `max_fragmentos_sin_tema` o no hace nada |
-| `documentos_previos.max_fragmentos_sin_tema` | 1–10 | Se rechaza. Va junto con `tema_claro` |
+| `documentos_previos.tema_claro` | 0,05–0,95 | Se rechaza. Va junto con `max_fragmentos_sin_tema`. Necesita `detectar_temas` o `clasificar_intencion` en `texto.pasos`, y no puede ser menor que el `umbral` de ese paso: un tema claro es uno que se detectó |
+| `documentos_previos.max_fragmentos_sin_tema` | 1–10 | Se rechaza. Va junto con `tema_claro`, y no puede pasar de `max_fragmentos` |
 | `documentos_previos.max_caracteres` | 1.500–20.000 | Se rechaza. Es el tope de todo lo que entrega la búsqueda previa |
 | `documentos_previos.busquedas_despues` | 0–5 | Se rechaza. Cuántas búsquedas más puede pedir el modelo en la misma pregunta |
 | `exigir_registro` | true o false | Se rechaza si el agente no tiene `registrar_medicion` o `max_vueltas` es menor que 3 |

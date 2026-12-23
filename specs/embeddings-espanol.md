@@ -117,9 +117,9 @@ recorre la tabla de la colección.
   volumen actual, no se midió que tarde lo suficiente para justificarlo. Un índice pide
   elegir parámetros y reconstruirse cada vez que cambia el modelo, así que se deja para
   cuando una medición lo pida.
-- **Otro modelo de embeddings.** Este plan solo midió el anterior contra
-  `multilingual-e5-base`, con el diccionario de campo en español. No se midió ningún otro
-  modelo. Cambiar de modelo recalcula todos los vectores, así que no se hace sin una
+- **Otro modelo de embeddings.** La única medida de modelos es la de «La medición», arriba:
+  `all-MiniLM-L6-v2` contra `multilingual-e5-base`, con el diccionario de campo en español. No
+  se midió ningún otro modelo. Cambiar de modelo recalcula todos los vectores, así que no se hace sin una
   medición que lo justifique.
 
 ## Consecuencias que conviene conocer
