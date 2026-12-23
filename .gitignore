@@ -20,3 +20,5 @@ evaluacion/datos/
 
 # Planes de trabajo locales (no se publican)
 .workflow/
+# Prueba de búsqueda: copia de la wiki y vectores (evaluacion/medir_busqueda.py)
+evaluacion/busqueda/cache/

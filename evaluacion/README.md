@@ -948,6 +948,33 @@ BACKEND_API_BASE_URL=<el mismo valor de EVAL_API_PUBLICA_URL> \
     --corrida A0-<AAAA-MM>-r1
 ```
 
+## Prueba de búsqueda (sin gasto)
+
+Dice si la búsqueda encuentra el fragmento correcto. Úsala antes y después de cambiar cómo se parten los
+textos, el modelo de embeddings o los valores de `documentos_previos`. No llama a modelos de lenguaje, a JEV
+ni al backend, y no necesita llaves ni base de datos. Con el entorno completo de la sección anterior:
+
+```bash
+.venv/bin/python -m evaluacion.medir_busqueda                          # el código actual
+.venv/bin/python -m evaluacion.medir_busqueda --comparar-con a6a1d37   # y el partido de ese commit
+```
+
+La primera vez descarga la wiki pública y el modelo (`intfloat/multilingual-e5-base`, 1,1 GB, en la caché de
+Hugging Face) y calcula los vectores; en 2 procesadores, unos 7 minutos con la comparación. La copia de la
+wiki y los vectores quedan en `evaluacion/busqueda/cache/` (ignorada por git). `--actualizar` vuelve a
+descargar la wiki. `--help` trae las demás opciones.
+
+Parte con el sincronizador de la wiki, busca con `RagService` y arma la búsqueda previa con la pieza
+`documentos_previos` y los valores de `un-agente.yaml`. Solo el almacén es un doble en memoria, que ordena por
+coseno como pgvector. Dos diferencias con producción: el índice solo tiene la wiki y sus PDF (no los archivos
+subidos) y no se clasifica la pregunta, así que informa los dos casos, tema «documentos» claro y ningún tema
+claro.
+
+Las preguntas están en [`busqueda/preguntas.yaml`](busqueda/preguntas.yaml), con la página y la frase que debe
+traer el fragmento correcto. Son propias (no salen del banco) y no se ajustan para que gane un método. Si una
+frase ya no está en la wiki, el comando avisa (`AVISO …`) y esa pregunta no se cuenta: actualízala. Son pocas:
+**una o dos de diferencia no prueban nada**.
+
 ## Pruebas de humo (llaman al modelo real: gastan unos pocos tokens)
 
 Con la API de evaluación arriba (puerto 18001) y la wiki ya sincronizada:

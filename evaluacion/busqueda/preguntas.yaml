@@ -1,0 +1,87 @@
+# Preguntas para medir la búsqueda (python -m evaluacion.medir_busqueda). Son propias: no salen del banco de
+# evaluacion/banco/, y se escribieron leyendo la wiki pública, antes de correr ninguna búsqueda. No se
+# cambian para que un partido o un modelo salga mejor.
+#
+# con_respuesta: `pagina` es la dirección dentro de WIKI_URL ("" es la portada) y `frase`, un texto literal
+# que debe estar en el fragmento correcto. Si la misma respuesta está en otra página, va en `tambien`.
+# `tipo`: sigla, cifra, municipio, parafraseo (dicha con otras palabras que la wiki) o directa.
+# sin_respuesta: la wiki no lo responde. Algunas se parecen mucho a lo que sí está.
+
+con_respuesta:
+  # --- siglas
+  - {id: s01, tipo: sigla, pregunta: "¿Qué significa COS?", pagina: conocimiento/como-se-mide-el-carbono/, frase: "Carbono Orgánico en el Suelo (COS)", tambien: [{pagina: faq/, frase: "El carbono orgánico en el suelo (COS)"}]}
+  - {id: s02, tipo: sigla, pregunta: "¿Qué es BADM?", pagina: conocimiento/estandar-badm-ameriflux/, frase: "Biological, Ancillary, Disturbance, and Management data"}
+  - {id: s03, tipo: sigla, pregunta: "¿Qué es el DAP de un árbol?", pagina: faq/, frase: "DAP (Diámetro a la Altura del Pecho)", tambien: [{pagina: conocimiento/como-se-mide-el-carbono/, frase: "DAP (Diametro a la altura del pecho)"}]}
+  - {id: s04, tipo: sigla, pregunta: "¿Para qué se usa la clasificación CLC?", pagina: conocimiento/que-es-la-cobertura/, frase: "sistema europeo adaptado por IDEAM"}
+  - {id: s05, tipo: sigla, pregunta: "¿Qué es GPP?", pagina: conocimiento/datos-torres-eddypro-reddyproc/, frase: "productividad primaria bruta (GPP)"}
+  - {id: s06, tipo: sigla, pregunta: "¿Qué quiere decir FG en los datos de biomasa?", pagina: faq/, frase: "FG es Fustal grande"}
+  - {id: s07, tipo: sigla, pregunta: "¿Qué son las banderas qc en los archivos de flujo?", pagina: conocimiento/datos-torres-eddypro-reddyproc/, frase: "0=bueno, 1=aceptable, 2=descartar"}
+  - {id: s08, tipo: sigla, pregunta: "¿Qué es la MOM?", pagina: conocimiento/como-se-mide-el-carbono/, frase: "Materia Orgánica Muerta (MOM)"}
+  # --- cifras
+  - {id: c01, tipo: cifra, pregunta: "¿Qué radio tienen las parcelas circulares del inventario forestal?", pagina: conocimiento/como-se-mide-el-carbono/, frase: "parcelas circulares con 15 metros de radio"}
+  - {id: c02, tipo: cifra, pregunta: "¿Cuánto dura cada medición con la cámara de gases?", pagina: conocimiento/como-se-mide-el-carbono/, frase: "2 minutos de duración"}
+  - {id: c03, tipo: cifra, pregunta: "¿Cada cuánto calcula Eddypro un flujo promedio?", pagina: conocimiento/datos-torres-eddypro-reddyproc/, frase: "cada ventana de 30 minutos"}
+  - {id: c04, tipo: cifra, pregunta: "¿Cuántas veces por segundo mide el viento la torre?", pagina: conocimiento/datos-torres-eddypro-reddyproc/, frase: "10-20 Hz"}
+  - {id: c05, tipo: cifra, pregunta: "¿Cuántas horas tiene el diplomado?", pagina: conocimiento/diplomado/, frase: "Diplomado 100 horas"}
+  - {id: c06, tipo: cifra, pregunta: "¿Cuántos valores tiene el vocabulario DOM_DIST_MGMT?", pagina: conocimiento/estandar-badm-ameriflux/, frase: "11 valores cerrados"}
+  - {id: c07, tipo: cifra, pregunta: "¿Cuántos caracteres puede tener la descripción de un reporte?", pagina: guias/reportar-datos/, frase: "máximo 500 caracteres"}
+  - {id: c08, tipo: cifra, pregunta: "¿Cuántas personas participaron en el taller de enfoques diferenciales?", pagina: assets/pdf/enfoques-diferenciales.pdf, frase: "46 personas"}
+  # --- municipios
+  - {id: m01, tipo: municipio, pregunta: "¿A qué altura está Güicán?", pagina: social/territorios/guican-de-la-sierra/, frase: "2.880 msnm"}
+  - {id: m02, tipo: municipio, pregunta: "¿Cómo se llega a La Chorrera?", pagina: social/territorios/la-chorrera/, frase: "vía fluvial o aérea desde Leticia"}
+  - {id: m03, tipo: municipio, pregunta: "¿Con qué países limita Leticia en la frontera?", pagina: social/territorios/leticia/, frase: "Triple Frontera con Brasil y Perú"}
+  - {id: m04, tipo: municipio, pregunta: "¿De qué vive la gente en Choachí?", pagina: social/territorios/choachi/, frase: "Agricultura, ganadería, turismo rural y de naturaleza"}
+  - {id: m05, tipo: municipio, pregunta: "¿En qué valle queda Santiago, Putumayo?", pagina: social/territorios/santiago/, frase: "Valle de Sibundoy"}
+  - {id: m06, tipo: municipio, pregunta: "¿Qué temperatura promedio tiene San José del Guaviare?", pagina: social/territorios/san-jose-del-guaviare/, frase: "cercana a los 24"}
+  - {id: m07, tipo: municipio, pregunta: "¿Entre qué altitudes está Fómeque?", pagina: social/territorios/fomeque/, frase: "1.600 y 4.020 msnm"}
+  - {id: m08, tipo: municipio, pregunta: "¿De qué departamento es capital Inírida?", pagina: social/territorios/inirida/, frase: "capital del departamento de Guainía"}
+  - {id: m09, tipo: municipio, pregunta: "¿Qué actividades económicas hay en San Luis de Palenque?", pagina: social/territorios/san-luis-de-palenque/, frase: "porcicultura"}
+  - {id: m10, tipo: municipio, pregunta: "¿Hay minería en La Calera?", pagina: social/territorios/la-calera/, frase: "turismo, minería"}
+  - {id: m11, tipo: municipio, pregunta: "¿Cuáles son los municipios donde está COLFLUX?", pagina: assets/pdf/que-es-colflux-pag2-6.pdf, frase: "Puerto Lleras", tambien: [{pagina: social/territorios/, frase: "Puerto Lleras"}]}
+  # --- dichas con otras palabras
+  - {id: p01, tipo: parafraseo, pregunta: "Si el número del gas sale en negativo, ¿está mal tomado?", pagina: faq/, frase: "valor de flujo negativo"}
+  - {id: p02, tipo: parafraseo, pregunta: "¿Por qué el aro se deja enterrado y no se pone uno nuevo cada vez?", pagina: conocimiento/como-se-mide-el-carbono/, frase: "evita alterar el suelo"}
+  - {id: p03, tipo: parafraseo, pregunta: "¿Con qué aparato se saca la muestra de tierra?", pagina: conocimiento/como-se-mide-el-carbono/, frase: "barreno (belga o ruso)"}
+  - {id: p04, tipo: parafraseo, pregunta: "¿Los montoncitos y los charcos cambian cuánto metano sale?", pagina: conocimiento/que-es-la-cobertura/, frase: "más húmedo, más CH"}
+  - {id: p05, tipo: parafraseo, pregunta: "¿Una quema de la sabana cuenta como daño al ecosistema aunque sea normal allí?", pagina: conocimiento/que-es-un-disturbio/, frase: "fuego en sabanas"}
+  - {id: p06, tipo: parafraseo, pregunta: "Quiero contar desde mi vereda que el humedal se está secando, ¿ya queda guardado lo que envíe?", pagina: guias/reportar-datos/, frase: "es una demo"}
+  - {id: p07, tipo: parafraseo, pregunta: "¿Qué permiso necesito para poder subir información tomada en campo?", pagina: roles/, frase: "subir datos de campo", tambien: [{pagina: guias/reportar-datos/, frase: "Reportador o superior"}]}
+  - {id: p08, tipo: parafraseo, pregunta: "¿Quién paga este proyecto?", pagina: assets/pdf/que-es-colflux-pag2-6.pdf, frase: "Sistema General de", tambien: [{pagina: assets/pdf/enfoques-diferenciales.pdf, frase: "financiado con recursos del Sistema General de Regalías"}]}
+  - {id: p09, tipo: parafraseo, pregunta: "¿Van a vender bonos de carbono con nuestra tierra?", pagina: assets/pdf/que-es-colflux-pag2-6.pdf, frase: "venta"}
+  - {id: p10, tipo: parafraseo, pregunta: "¿Qué universidad dirige el proyecto?", pagina: institucional/, frase: "Pontificia Universidad Javeriana (líder)"}
+  - {id: p11, tipo: parafraseo, pregunta: "¿Cuánto del peso de un árbol es carbono?", pagina: faq/, frase: "aproximadamente la mitad es carbono"}
+  - {id: p12, tipo: parafraseo, pregunta: "¿Dónde se juntan los pantanos de montaña que guardan más carbono bajo tierra?", pagina: conocimiento/que-es-un-ecosistema/, frase: "histosol"}
+  - {id: p13, tipo: parafraseo, pregunta: "¿Puedo elegir los puntos de medición donde me quede más fácil llegar?", pagina: conocimiento/que-es-una-unidad-de-muestreo/, frase: "más fácil llegar/acceder"}
+  # --- directas
+  - {id: d01, tipo: directa, pregunta: "¿En qué se diferencian cobertura y ecosistema?", pagina: conocimiento/que-es-la-cobertura/, frase: "unidad funcional"}
+  - {id: d02, tipo: directa, pregunta: "¿Qué es un transecto?", pagina: conocimiento/que-es-una-unidad-de-muestreo/, frase: "Transecto — línea"}
+  - {id: d03, tipo: directa, pregunta: "¿Qué sensores tiene una torre de covarianza de remolinos?", pagina: conocimiento/datos-torres-eddypro-reddyproc/, frase: "anemómetro sónico"}
+  - {id: d04, tipo: directa, pregunta: "¿Por qué Colflux pide primero la salida de Eddypro y no la de ReddyProc?", pagina: conocimiento/datos-torres-eddypro-reddyproc/, frase: "dato primario y obligatorio"}
+  - {id: d05, tipo: directa, pregunta: "¿Qué ecuaciones se usan para calcular la biomasa de la palma moriche?", pagina: conocimiento/como-se-mide-el-carbono/, frase: "fórmula de Goodman"}
+  - {id: d06, tipo: directa, pregunta: "¿Cuándo y dónde es el curso de alto nivel sobre carbono?", pagina: conocimiento/diplomado/alto-nivel/, frase: "Septiembre de 2026 · Leticia", tambien: [{pagina: conocimiento/diplomado/, frase: "Septiembre 2026"}]}
+  - {id: d07, tipo: directa, pregunta: "¿Cuál es el objetivo de la salida de campo al río Guatiquía?", pagina: social/encuentros/salida-campo-guatiquia/, frase: "modelo hidrológico", tambien: [{pagina: social/encuentros/, frase: "modelo hidrológico"}]}
+  - {id: d08, tipo: directa, pregunta: "¿Qué se hizo en la visita con los aliados de La Chorrera y Nariño?", pagina: social/encuentros/visita-chorrera-narino/, frase: "Sesión de co-diseño", tambien: [{pagina: social/encuentros/, frase: "co-diseño de la plataforma"}]}
+  - {id: d09, tipo: directa, pregunta: "¿Qué puede hacer un usuario con nivel Ciudadano?", pagina: roles/, frase: "Consultar mapas y datos públicos"}
+  - {id: d10, tipo: directa, pregunta: "¿Qué es la interseccionalidad?", pagina: assets/pdf/enfoques-diferenciales.pdf, frase: "Interseccionalidad es un concepto"}
+  - {id: d11, tipo: directa, pregunta: "¿De dónde sale el reconocimiento jurídico de los campesinos como sujetos de derechos?", pagina: assets/pdf/enfoques-diferenciales.pdf, frase: "Convenio 169"}
+  - {id: d12, tipo: directa, pregunta: "¿Qué salió en las noticias sobre COLFLUX?", pagina: social/noticias/, frase: "primera base de datos sobre carbono y humedales"}
+
+sin_respuesta:
+  - {id: n01, pregunta: "¿Cuánto cuesta inscribirse al diplomado?"}
+  - {id: n02, pregunta: "¿Cuál es el presupuesto total del proyecto en pesos?"}
+  - {id: n03, pregunta: "¿Cuál es el correo de contacto del equipo?"}
+  - {id: n04, pregunta: "¿En qué fecha termina el proyecto?"}
+  - {id: n05, pregunta: "¿Cuántos habitantes tiene Choachí?"}
+  - {id: n06, pregunta: "¿Quién es el alcalde de Leticia?"}
+  - {id: n07, pregunta: "¿Cuántas toneladas de carbono por hectárea almacena el páramo de Chingaza?"}
+  - {id: n08, pregunta: "¿Cuánto metano emitió la torre de Guatavita en 2024?"}
+  - {id: n09, pregunta: "¿Qué marca y precio tiene el analizador de la cámara de gases?"}
+  - {id: n10, pregunta: "¿Hay una aplicación móvil de Colflux para Android?"}
+  - {id: n11, pregunta: "¿Cómo se recupera la contraseña de mi cuenta?"}
+  - {id: n12, pregunta: "¿Qué municipios de Antioquia hacen parte del proyecto?"}
+  - {id: n13, pregunta: "¿Cómo se mide el carbono en los manglares del Pacífico?"}
+  - {id: n14, pregunta: "¿Cuál es la receta del ajiaco?"}
+  - {id: n15, pregunta: "¿Qué temperatura hace hoy en Villavicencio?"}
+  - {id: n16, pregunta: "¿Hay becas para estudiar una maestría con el proyecto?"}
+  - {id: n17, pregunta: "¿Cuál es la licencia de uso de los datos descargados?"}
+  - {id: n18, pregunta: "¿Qué dice la encuesta de hogares sobre los ingresos de las familias de Calamar?"}
