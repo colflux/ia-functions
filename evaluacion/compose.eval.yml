@@ -1,0 +1,90 @@
+# Compose de la evaluación del bot (línea base A0). Es un compose COMPLETO, no un override de
+# docker-compose.yml, para no chocar con el stack local: nombre de compose propio («colflux-eval»), otros
+# puertos (solo loopback) y otra base, desechable, con su propio volumen.
+#
+# Como producción, toma del .env de la raíz del repositorio solo lo que no se versiona: las llaves
+# (api, con env_file) y la URL de la API pública de la evaluación, EVAL_API_PUBLICA_URL (bloque
+# «Evaluación» de .env.example). BACKEND_API_BASE_URL del .env es del stack local y de producción:
+# aquí no se usa (la de abajo, tomada de EVAL_API_PUBLICA_URL, manda sobre el .env). La
+# configuración fija de A0 va AQUÍ, en «environment:», que manda sobre el .env: queda versionada y
+# se reproduce por commit, sin tocar el .env que comparte el stack local. Nunca pongas llaves aquí.
+# Las rutas son relativas a ESTA carpeta (evaluacion/).
+#
+# Desde la raíz del repositorio, siempre con --env-file .env (con -f, compose busca el .env de la
+# interpolación ${…} en evaluacion/, no en la raíz):
+#   docker compose --env-file .env -f evaluacion/compose.eval.yml up -d db api mcp-backend
+# Guía completa: evaluacion/GUIA_CORRIDA.txt.
+
+name: colflux-eval
+
+services:
+  api:
+    build:
+      context: ..                       # el repositorio (usa su Dockerfile)
+    env_file:
+      - ../.env
+    environment:
+      # Manda sobre el .env: la base desechable de este compose, nunca la del stack local.
+      DATABASE_URL: postgresql://colflux:colflux-eval@db:5432/colflux_ia
+      EVAL_BASE_DESECHABLE: "1"
+      # La API pública con datos reales (nunca la del stack local ni seed_ghg_data).
+      BACKEND_API_BASE_URL: ${EVAL_API_PUBLICA_URL:?falta EVAL_API_PUBLICA_URL en el .env de la raíz (la API pública, sin /api ni barra final); usa docker compose --env-file .env -f evaluacion/compose.eval.yml desde la raíz}
+      # ── Configuración A0 (no cambiar entre repeticiones; el informe no junta corridas distintas)
+      # Modelo del bot: Cerebras solo, sin respaldo (la llave, CEREBRAS_API_KEY, sale del .env).
+      LLM_PROVIDER: cerebras
+      LLM_RESPALDO: ""
+      CEREBRAS_MODEL: gpt-oss-120b
+      # RAG: 8 fragmentos por consulta y parecido mínimo 0,78.
+      RETRIEVAL_TOP_K: "8"
+      RETRIEVAL_MIN_SCORE: "0.78"
+      # Embeddings de producción (fijos ANTES de cargar nada en la base; si cambian, se recarga todo).
+      EMBEDDING_MODEL: intfloat/multilingual-e5-base
+      EMBEDDING_DIM: "768"
+      # Sin bucket: en la evaluación nada se sube.
+      BUCKET_NAME: ""
+      MCP_SERVERS: colflux-backend=http://mcp-backend:8000/mcp
+      # Para sincronizar la wiki (paso 6 de la GUIA); la corrida la vacía con «-e WIKI_URL=».
+      WIKI_URL: https://colflux.github.io/context/
+    ports:
+      - "127.0.0.1:18001:8000"          # solo loopback; producción usa 8001
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ../app:/app/app
+      - ../mcp_server:/app/mcp_server
+      # Incluye evaluacion/datos/ (copia de la API y diccionario) y evaluacion/resultados/: dentro
+      # del contenedor las rutas relativas a /app son las mismas que desde la raíz del repositorio.
+      - .:/app/evaluacion
+
+  mcp-backend:
+    build:
+      context: ..
+    command: python -m mcp_server
+    # Sin el .env, como en producción: este servicio no necesita ninguna llave.
+    environment:
+      MCP_PORT: 8000
+      BACKEND_API_BASE_URL: ${EVAL_API_PUBLICA_URL:?falta EVAL_API_PUBLICA_URL en el .env de la raíz (la API pública, sin /api ni barra final); usa docker compose --env-file .env -f evaluacion/compose.eval.yml desde la raíz}
+    ports:
+      - "127.0.0.1:18002:8000"          # solo loopback; producción usa 8002
+    volumes:
+      - ../mcp_server:/app/mcp_server
+
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: colflux
+      POSTGRES_PASSWORD: colflux-eval   # base local desechable, solo en loopback; no es un secreto real
+      POSTGRES_DB: colflux_ia
+    ports:
+      - "127.0.0.1:15433:5432"          # solo loopback; producción usa 5433
+    volumes:
+      - db_eval:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U colflux -d colflux_ia"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  db_eval:   # queda como colflux-eval_db_eval: distinto del volumen del stack local

@@ -20,10 +20,10 @@ from pydantic import BaseModel
 from functools import lru_cache
 
 from app.adapters.vision.gemini_observador import GeminiObservador
-from app.bootstrap.container import get_almacen, get_llm_provider, get_observaciones_grupo
+from app.bootstrap.container import get_almacen, get_filtro_descripciones, get_observaciones_grupo
 from app.config import settings
 from app.domain.services import preguntas_foto
-from app.domain.services.filtro_descripciones import FiltroDescripciones, sin_contenido
+from app.domain.services.filtro_descripciones import sin_contenido
 from app.domain.services.observaciones_grupo import MensajeGrupo, resumir
 
 logger = logging.getLogger("uvicorn.error")
@@ -32,11 +32,6 @@ router = APIRouter(prefix="/grupos")
 MAX_ARCHIVO_MB = 20  # lo máximo que un bot puede descargar de Telegram
 EXTENSIONES = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "audio/ogg": "ogg",
                "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/wav": "wav"}
-
-
-@lru_cache
-def _filtro() -> FiltroDescripciones:
-    return FiltroDescripciones(get_llm_provider())
 
 
 @lru_cache
@@ -333,7 +328,7 @@ def guardar_mensaje(
         elif mensaje.tipo == "texto" and mensaje.estado_respuesta not in preguntas_foto_especiales():
             if sin_contenido(mensaje.texto, respuesta=bool(pregunta)):
                 return _descartado("sin contenido (emojis, risas)", pregunta=actual)
-            mensaje.es_descripcion, mensaje.atributos = _filtro().analizar(mensaje.texto, pregunta)
+            mensaje.es_descripcion, mensaje.atributos = get_filtro_descripciones().analizar(mensaje.texto, pregunta)
             # En privado solo se guardan descripciones: «hola», saludos o temas
             # ajenos a la foto no van a la base ni al Excel. (Lo antiguo del grupo
             # se marcó con es_descripcion = false y se conserva.)
@@ -417,7 +412,7 @@ def corregir(chat_id: int, message_id: int, datos: Correccion,
     # Los atributos se recalculan con el texto corregido.
     guardado = servicio.mensaje(chat_id, message_id)
     if guardado:
-        es, atributos = _filtro().analizar(datos.texto)
+        es, atributos = get_filtro_descripciones().analizar(datos.texto)
         servicio.guardar_atributos(guardado["id"], atributos, es)
     return {"ok": True}
 
@@ -533,7 +528,7 @@ def transcripcion(datos: Transcripcion, x_grupos_token: str | None = Header(defa
             es = True  # caracterización: se guarda lo que dijo, sin filtro ni atributos
             servicio.guardar_atributos(datos.id, None, True)
         else:
-            es, atributos = _filtro().analizar(texto or "", pregunta)
+            es, atributos = get_filtro_descripciones().analizar(texto or "", pregunta)
             servicio.guardar_atributos(datos.id, atributos, es)
     elif ok and datos.estado == "vacia":
         es = False
@@ -767,7 +762,7 @@ def corregir_privado(chat_origen: int, message_id: int, datos: Correccion,
         raise HTTPException(404, "Ese mensaje no es un audio guardado.")
     guardado = servicio.mensaje_privado(chat_origen, message_id)
     if guardado and not _es_de_persona(guardado):
-        es, atributos = _filtro().analizar(datos.texto, _pregunta_de(guardado))
+        es, atributos = get_filtro_descripciones().analizar(datos.texto, _pregunta_de(guardado))
         servicio.guardar_atributos(guardado["id"], atributos, es)
     return {"ok": True}
 
@@ -793,7 +788,7 @@ def corregir_registro(id_: int, datos: Correccion, x_grupos_token: str | None = 
         raise HTTPException(404, "Ese registro no es un audio guardado.")
     guardado = servicio.mensaje_por_id(id_)
     if guardado and not _es_de_persona(guardado):
-        es, atributos = _filtro().analizar(datos.texto, _pregunta_de(guardado))
+        es, atributos = get_filtro_descripciones().analizar(datos.texto, _pregunta_de(guardado))
         servicio.guardar_atributos(id_, atributos, es)
     return {"ok": True}
 

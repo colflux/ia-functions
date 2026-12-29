@@ -203,7 +203,10 @@ class AgentOrchestrator:
         router=None,
         reglas=None,
         descargas=None,
+        system_prompt: str | None = None,
     ) -> None:
+        # None = el SYSTEM_PROMPT de producción; la evaluación inyecta otro por corrida.
+        self._system_prompt = system_prompt or SYSTEM_PROMPT
         self._llm = llm
         self._tools = tools
         self._conversations = conversations
@@ -268,7 +271,7 @@ class AgentOrchestrator:
             # probo y se descarto: con el historial lleno de llamadas el modelo
             # imitaba el protocolo en texto plano e inventaba resultados.
             declaradas = visibles if vuelta == 0 else todas
-            reply = self._llm.converse(messages, declaradas, SYSTEM_PROMPT)
+            reply = self._llm.converse(messages, declaradas, self._system_prompt)
             if not reply.tool_calls:
                 break
 

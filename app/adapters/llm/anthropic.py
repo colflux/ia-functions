@@ -1,7 +1,9 @@
 import json
+import time
 
 import anthropic
 
+from app.adapters.llm.consumo import construir_consumo
 from app.config import settings
 from app.domain.models import Message, ModelReply, ToolCall, ToolSpec
 from app.domain.ports.llm_provider import LLMProvider
@@ -42,9 +44,9 @@ def _to_anthropic_tools(tools: list[ToolSpec]) -> list[dict]:
 
 
 class AnthropicProvider(LLMProvider):
-    def __init__(self) -> None:
+    def __init__(self, modelo: str | None = None) -> None:
         self._client = anthropic.Anthropic(api_key=settings.anthropic_api_key)
-        self._model = settings.anthropic_model
+        self._model = modelo or settings.anthropic_model
 
     def converse(
         self,
@@ -56,6 +58,7 @@ class AnthropicProvider(LLMProvider):
         if tools:
             kwargs["tools"] = _to_anthropic_tools(tools)
 
+        inicio = time.monotonic()
         response = self._client.messages.create(
             model=self._model,
             max_tokens=1024,
@@ -70,4 +73,10 @@ class AnthropicProvider(LLMProvider):
             for b in response.content
             if b.type == "tool_use"
         ]
-        return ModelReply(text=text.strip(), tool_calls=tool_calls)
+        uso = getattr(response, "usage", None)
+        consumo = construir_consumo(
+            "anthropic", self._model, inicio,
+            getattr(uso, "input_tokens", None), getattr(uso, "output_tokens", None),
+            len(json.dumps(kwargs.get("tools", []))) + len(system or "")
+            + len(json.dumps(_to_anthropic_messages(messages), default=str)), len(text))
+        return ModelReply(text=text.strip(), tool_calls=tool_calls, consumo=consumo)

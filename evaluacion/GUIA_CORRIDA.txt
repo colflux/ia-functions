@@ -1,0 +1,415 @@
+GUÍA CORTA: CORRER LA LÍNEA BASE A0 DEL BOT (evaluacion/)
+==========================================================
+
+Qué hace: mide el bot tal como está hoy en producción (A0) y deja un informe con su precisión y
+su costo total (bot + juez). Son cinco partes, en este orden:
+  1. Corrida: corre el banco de preguntas contra el bot dentro del proceso (el mismo orquestador
+     que atiende /chat), con los datos congelados en una copia de la API pública. Se hace 3
+     veces, igual.
+  2. Verificación de la copia: confirma que los datos de la API no cambiaron mientras se corría.
+  3. Juez: JEV de TypeSafe califica cada respuesta con una rúbrica de 5 criterios (correcta,
+     parcial o incorrecta). Gasta crédito de TypeSafe.
+  4. Segunda opinión: Claude, con la suscripción, califica una muestra de ~40 respuestas para
+     medir si el juez acierta (meta: 85 % de concordancia estimada).
+  5. Informe: junta las 3 repeticiones en un HTML para leer o compartir y un JSON.
+Esta guía trae solo los pasos y los comandos para copiar. El detalle de cada parte (qué revisa
+el ejecutor antes de empezar, fuentes del RAG, formato del banco, reglas de los chequeos, cómo
+correr fuera de Docker, pruebas de humo) está en evaluacion/README.md.
+
+Reglas que no cambian
+---------------------
+- La base es DESECHABLE y de evaluación: proyecto de compose «colflux-eval»
+  (evaluacion/compose.eval.yml). NUNCA la de producción. El ejecutor y el paso de anexos exigen EVAL_BASE_DESECHABLE=1.
+- Los datos del backend salen SOLO de la API pública con datos reales (EVAL_API_PUBLICA_URL del
+  .env; BACKEND_API_BASE_URL es del stack local y de producción, la evaluación no la usa).
+  Debe estar desplegada al menos con el commit que arregla el 500 de /api/geo/sitios/
+  (confírmalo antes de correr). En este ciclo NO hay backend local. Nunca se usa seed_ghg_data
+  ni LOAD_SEED_DATA=1.
+- La corrida solo hace GET al backend, nunca envía «confirmo» y no escribe en mediciones_chat,
+  grupos ni document_chunks (lo bloquean las guardias del ejecutor).
+- No se toca docker-compose.yml, ni la imagen, ni los puertos de producción: la evaluación usa
+  su propio compose (evaluacion/compose.eval.yml, versionado; toma el mismo .env).
+- Corre en un horario de poco uso: la API pública usa la base compartida.
+- La línea base A0 son 3 repeticiones del MISMO comando, sin cambiar nada entre ellas. Las
+  variantes (A1, A2: otro prompt, top_k o modelo con --prompt, --top-k, --modelo) se corren
+  aparte y van en su propio informe, nunca en el de A0.
+- Todo lo que gasta (corrida, juez, segunda opinión) se lanza solo con permiso del responsable
+  de la evaluación.
+- Las llaves y la configuración van SOLO en el .env de la raíz del repositorio (como en
+  producción), escritas con tu editor. El .env está ignorado en git: nunca lo subas ni lo pegues
+  (ni las llaves) en un chat, en un correo ni en la terminal.
+
+Qué aportas tú (nada de esto va al repositorio, que es público)
+---------------------------------------------------------------
+- La llave de Cerebras (CEREBRAS_API_KEY) y la de TypeSafe (TYPESAFE_API_KEY), en el .env.
+- El precio vigente de Cerebras para gpt-oss-120b y el de JEV, con el día en que los
+  consultaste. No van en el .env: se ponen al armar el informe (paso 14).
+- Confirmar que el modelo de embeddings de producción es intfloat/multilingual-e5-base (768),
+  el que fija evaluacion/compose.eval.yml; si no, avisa al responsable antes de correr.
+- El Excel del diccionario de campo (no está en el repo): evaluacion/datos/diccionario.xlsx
+  (evaluacion/datos/ está ignorada en git, como resultados/ y anexos/).
+- entrevista_ejemplo.txt (la entrevista de ejemplo) en evaluacion/anexos/ (ignorada por git) o
+  donde diga EVALUACION_ANEXOS.
+- La sesión de Claude Code con la suscripción de claude.ai (para la segunda opinión).
+El banco queda en evaluacion/banco/ después de la fase de conversión (se versiona; sus nombres
+de personas son públicos). Si esa carpeta solo tiene LEEME.txt, el banco todavía falta: no
+sigas.
+
+Flujo mensual en corto
+----------------------
+  a. Preparar una vez: el .env, el entorno de Python y claude con la suscripción
+     (pasos 1 a 3).
+  b. Levantar la base de evaluación y cargar wiki, diccionario y anexos (pasos 4 a 8).
+  c. Capturar la copia de la API (paso 9).
+  d. Correr 3 veces el MISMO comando, sin cambiar nada (paso 10). Si una corrida deja SATURADO o
+     fallas técnicas, repítelas ANTES de juzgar (paso 10, «Al terminar»).
+  e. Verificar la copia UNA vez, después de la 3.ª corrida (paso 11).
+  f. Juzgar cada una de las 3 corridas (paso 12).
+  g. Segunda opinión sobre la repetición 1 (paso 13). Si después vuelves a juzgar la r1,
+     repítela con --rehacer.
+  h. Informe con las 3 carpetas (paso 14).
+
+  PARAR Y CONSULTAR CON EL RESPONSABLE (no publiques cifras) si:
+  - el ejecutor termina con código 1 o dice «ATENCIÓN … error del banco»: hay que corregir el
+    banco y volver a correr (el juez no juzga una corrida con errores del banco);
+  - quedan SATURADO o fallas técnicas que no se arreglan al repetirlas;
+  - la verificación de la copia sale con código 1 (los datos cambiaron);
+  - la segunda opinión dice NO CUMPLE (concordancia estimada bajo 85 %);
+  - el informe sale NO VÁLIDO (los datos de la API cambiaron).
+
+Pasos (desde la carpeta del repositorio)
+----------------------------------------
+Los comandos fuera de Docker usan el entorno .venv del repositorio (paso 2). Donde dice
+<AAAA-MM> pon el año y el mes de la medición (p. ej. 2026-12).
+
+1. Configurar el .env de la raíz (una vez). El .env está ignorado en git: nunca lo subas ni lo
+   pegues en un chat. Lo leen el compose de la evaluación y los comandos de este repositorio (si
+   una variable ya está en el entorno, manda la del entorno).
+   - Si NO tienes .env: cópialo de la plantilla («cp .env.example .env») y complétalo.
+   - Si YA tienes .env (el del stack local o el de producción): no lo reemplaces. Abre
+     .env.example, copia el bloque «Evaluación (línea base A0)» y pégalo al final de tu .env.
+   En el bloque de evaluación van:
+     EVAL_API_PUBLICA_URL   la API pública con datos reales, http o https, sin «/api» y sin barra
+                            final. No es BACKEND_API_BASE_URL: esa sigue siendo la del stack
+                            local y no se toca. Nunca localhost ni host.docker.internal.
+     TYPESAFE_API_KEY       la llave de TypeSafe (juez).
+   Además, CEREBRAS_API_KEY (más arriba en el .env) debe tener tu llave de Cerebras. Los precios
+   NO van en el .env: la corrida y el juez guardan solo tokens y el costo en dólares lo calcula
+   el informe (paso 14). PRECIOS_LLM, si aparece arriba, es de producción: la evaluación no lo
+   usa.
+   - La configuración fija de A0 (Cerebras gpt-oss-120b sin respaldo, RAG 8 fragmentos y
+     parecido mínimo 0,78, embeddings intfloat/multilingual-e5-base de 768, sin bucket, MCP,
+     wiki) y la base desechable (DATABASE_URL, EVAL_BASE_DESECHABLE) están versionadas en
+     evaluacion/compose.eval.yml, que manda sobre el .env: no las pongas en el .env ni las cambies
+     entre repeticiones.
+   - Deja el diccionario en evaluacion/datos/diccionario.xlsx (crea la carpeta con
+     «mkdir -p evaluacion/datos»; git la ignora).
+
+2. Entorno de Python del juez, la segunda opinión y el informe (una vez; sin torch):
+     uv venv .venv --python 3.11
+     uv pip install --python .venv -r requirements-test.txt -r evaluacion/requirements-juez.txt
+   Si uv no puede escribir su caché: UV_CACHE_DIR=<carpeta propia>. .venv/ está en .gitignore.
+
+3. Dejar listo claude con la suscripción (una vez; para la segunda opinión; no gasta cuota):
+     claude auth login --claudeai
+     claude auth status --json
+   En lo que imprime el segundo comando busca estas tres cosas:
+     "apiProvider": "firstParty"
+     "authMethod": "claude.ai"   (u "oauth_token")
+     y que NO aparezca "apiKeySource".
+   - Si apiProvider dice Bedrock o Vertex: quita CLAUDE_CODE_USE_BEDROCK o
+     CLAUDE_CODE_USE_VERTEX del bloque «env» de ~/.claude/settings.json.
+   - Si aparece apiKeySource: quita la llave o el «apiKeyHelper» de la configuración de Claude
+     Code y vuelve a correr «claude auth login --claudeai».
+   - Si no aparece apiProvider: actualiza Claude Code.
+   - Revisa también que el bloque «env» de ~/.claude/settings.json no tenga ANTHROPIC_BASE_URL
+     ni otra variable ANTHROPIC_*: desviaría las llamadas a otro servidor.
+   La segunda opinión repite esta comprobación y se detiene si no es la suscripción. La prueba
+   real con una sola llamada se hace en el paso 13 (--max 1).
+
+4. Levantar la base de evaluación (db en 127.0.0.1:15433, api en :18001, mcp en :18002):
+     docker compose --env-file .env -f evaluacion/compose.eval.yml up -d db api mcp-backend
+   Si la imagen es anterior a PyYAML en requirements.txt, reconstrúyela (mismo comando con
+   «build api» en vez de «up -d …»): el Dockerfile no cambia.
+
+5. Fijar embeddings: comprueba que EMBEDDING_MODEL y EMBEDDING_DIM de evaluacion/compose.eval.yml son los de
+   producción ANTES de cargar nada (si cambian después, hay que recargar todo).
+
+6. Sincronizar la wiki (WIKI_URL ya viene en compose.eval.yml; necesita internet):
+     docker compose --env-file .env -f evaluacion/compose.eval.yml exec api \
+       python -m app.scripts.sincronizar_wiki
+
+7. Cargar el diccionario (primero simula, luego aplica):
+     docker compose --env-file .env -f evaluacion/compose.eval.yml exec api \
+       python -m app.scripts.cargar_diccionario evaluacion/datos/diccionario.xlsx
+     docker compose --env-file .env -f evaluacion/compose.eval.yml exec api \
+       python -m app.scripts.cargar_diccionario evaluacion/datos/diccionario.xlsx --aplicar
+
+8. Preparar anexos (repetirlo reemplaza la fuente):
+     docker compose --env-file .env -f evaluacion/compose.eval.yml run --rm --no-deps \
+       -e EVAL_BASE_DESECHABLE=1 api python -m evaluacion.preparar_anexos
+   Lee evaluacion/anexos/entrevista_ejemplo.txt. Sin el archivo, las preguntas que lo citan
+   (B36, M08) no corren y quedan como falta de insumo.
+
+9. Capturar la copia de la API pública (solo GET, sin llaves; sin Docker), justo antes de las
+   corridas. La dirección es EVAL_API_PUBLICA_URL del .env, que el comando toma de ahí y muestra
+   antes de pedir:
+     .venv/bin/python -m evaluacion.capturar_api --salida evaluacion/datos/copia_api.json \
+       --banco evaluacion/banco/ --datos
+   /api/auth/me/ da 401 sin llaves: es lo esperado. Si no responde ninguna ruta de datos (o casi
+   ninguna), no escribe la copia y termina con código 2: revisa EVAL_API_PUBLICA_URL en el .env
+   y que la API esté arriba. Usa esta misma copia en las 3 corridas.
+
+10. Correr las 3 repeticiones (en el contenedor api). El MISMO comando tres veces, cambiando
+    solo el id de la corrida (r1, luego r2, luego r3; el id empieza por una letra o un número):
+      docker compose --env-file .env -f evaluacion/compose.eval.yml run --rm --no-deps \
+        -e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= api python -m evaluacion.ejecutar \
+        --banco evaluacion/banco/ --copia-api evaluacion/datos/copia_api.json --sesion simulada \
+        --pausa 3 --corrida A0-<AAAA-MM>-r1
+    Los resultados quedan en evaluacion/resultados/A0-<AAAA-MM>-r1/ (y r2, r3). Antes de la
+    primera pregunta el ejecutor revisa el banco contra la copia y el entorno; si algo falla,
+    termina sin gastar y dice qué (código 1 si es el banco, código 2 si es el entorno; también
+    si el servidor MCP no aguanta 3 sesiones seguidas: «el servidor MCP … no responde»).
+    Al terminar, mira la consola y el código de salida:
+    - Código 0: bien. Si la consola lista SATURADO (el proveedor no atendió o no respondió a
+      tiempo) o «Falla técnica» (si dice «una herramienta MCP falló por infraestructura», es el
+      servicio mcp-backend, no el bot), repítelas ANTES de juzgar, cuando el proveedor o el
+      servicio se recupere (no repite las demás; lo pagado queda en el libro):
+        docker compose --env-file .env -f evaluacion/compose.eval.yml run --rm --no-deps \
+          -e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= api python -m evaluacion.ejecutar \
+          --reanudar evaluacion/resultados/A0-<AAAA-MM>-r1 --repetir-saturadas
+      Una pregunta que la segunda vez vuelve a quedar «sin respuesta a tiempo» ya cuenta como
+      falla del bot (incorrecta): eso es normal y no hace falta repetirla más.
+    - Código 1: hay errores del banco («ATENCIÓN … error del banco»: una referencia «copia:»
+      que no resuelve con la copia, o un marcador sin valor). La corrida NO empezó, no gastó
+      nada ni dejó carpeta. PARA: corrige el banco (o la copia) y vuelve a correr el MISMO
+      comando. Si estabas reanudando (--reanudar), esa corrida ya no se puede seguir: corre de
+      nuevo con otro --corrida.
+    - Código 2: no se pudo correr, o el proveedor la detuvo. La corrida se para sola si Cerebras
+      responde 401 (llave), 402 (crédito), 403 (permiso) o 404 (modelo): la consola dice qué
+      revisar en el .env o en el panel de Cerebras. También se para si las herramientas MCP
+      fallan por infraestructura en 3 preguntas seguidas (no es el bot): revisa
+        docker compose --env-file .env -f evaluacion/compose.eval.yml logs mcp-backend
+      y, si hace falta, reconstruye la imagen (mismo comando con «build mcp-backend») y
+      levántala de nuevo (paso 4). Cuando lo corrijas, sigue con el comando de arriba
+      (--reanudar … --repetir-saturadas).
+    - Código 130: la interrumpiste (Ctrl+C) o se cayó. Para seguir sin repetir preguntas, el
+      mismo comando de arriba SIN --repetir-saturadas.
+    La consola trae siempre el «Siguiente paso» con las rutas ya listas (relativas a la raíz del
+    repositorio: sirven igual dentro y fuera del contenedor). En el contenedor, anteponle la parte
+    «docker compose … run --rm --no-deps -e EVAL_BASE_DESECHABLE=1 -e WIKI_URL= api» a los
+    comandos que empiezan por «python -m evaluacion.ejecutar»; los demás van fuera de Docker.
+    Lee también los avisos:
+    - «Consumo pagado del bot»: llamadas cobradas y tokens de entrada y salida; es el que se
+      contrasta con el panel de Cerebras. «Detalle» solo lo desglosa. El costo en dólares sale
+      en el informe (paso 14).
+    - «… preguntas fallaron con la misma causa»: más del 20 % con la misma falla del bot casi
+      siempre es configuración o proveedor; consulta con el responsable antes de juzgar.
+    - «no se conoce el consumo de N llamadas»: el consumo pagado puede ser mayor (llamadas sin
+      respuesta a tiempo, cortadas con Ctrl+C o con error, que pudieron cobrarse); contrástalo
+      con el panel de Cerebras.
+    Reanudar con otro proveedor, modelo, embeddings, banco, copia, prompt, top_k, parecido
+    mínimo, auxiliares o corpus se rechaza (dice qué cambió).
+
+11. Verificar la copia UNA vez, solo después de la última repetición (r3) y de sus repeticiones
+    de saturadas (solo GET, sin llaves; sin Docker):
+      .venv/bin/python -m evaluacion.verificar_copia --copia evaluacion/datos/copia_api.json \
+        --corrida evaluacion/resultados/A0-<AAAA-MM>-r3
+    La carpeta de --corrida tiene que existir. Antes de pedir nada exige que la copia y el
+    servidor sean los que usó la corrida.
+    Código 0: los datos no cambiaron; sigue.
+    Código 1: los datos CAMBIARON (la consola dice qué rutas). Las repeticiones hechas con esa
+      copia no sirven y el informe saldría NO VÁLIDO. PARA y consulta con el responsable: hay
+      que capturar una copia nueva (paso 9) y repetir las 3 corridas con ella.
+    Código 2: error (copia o corrida que no existen, copia o servidor distintos, o una ruta sin
+      respuesta por la red): repítelo más tarde.
+
+12. Juzgar cada corrida (fuera de Docker; gasta crédito de TypeSafe). La llave sale del .env;
+    el juez no pide precios (guarda tokens). Primero una prueba corta:
+      .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/A0-<AAAA-MM>-r1 --max 5
+    Luego completo, una vez por cada corrida (r1, r2, r3):
+      .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/A0-<AAAA-MM>-r1
+    Antes de la primera llamada revisa que la corrida no tenga errores del banco, que el banco y
+    la llave estén bien y que cada pregunta por juzgar tenga sus preguntas puntuales; si algo
+    falta termina con código 2 sin gastar y dice qué hacer. Si dice «el banco no está listo para
+    el juez» (faltan preguntas puntuales o un marcador no tiene valor), PARA y consulta con el
+    responsable: se escriben en el banco (evaluacion/banco/LEEME.txt) y se revisan sin gastar con
+      .venv/bin/python -m evaluacion.revisar_banco --estricto
+    Si TYPESAFE_API_KEY sigue con el valor de la plantilla sale «No se pudo juzgar:
+    TYPESAFE_API_KEY tiene todavía el valor de la plantilla…»: pon la llave en el .env. Si dice
+    «no se pudo armar el cliente de TypeSafe», no hizo ninguna llamada: revisa TYPESAFE_BASE_URL
+    (déjala vacía) y la llave en el .env, y repite el comando que trae.
+    Código 0: juicio completo. La consola termina con el siguiente paso: si faltan repeticiones
+      por juzgar, júzgalas; cuando estén todas, sigue con la segunda opinión (paso 13). Si en
+      cambio dice que quedan filas saturadas o con falla técnica, sigue el orden de «Si quedan
+      saturadas después de juzgar» (abajo).
+    Código 1: quedan FAILED (JEV falló o respondió algo inválido) o preguntas sin juzgar (pasa
+      con --max). Repite EL MISMO comando: solo juzga esas. El juez no reintenta solo.
+    Código 2: no se pudo empezar, no se pudo leer o escribir un archivo (dice cuál), o
+      TypeSafe rechazó la llamada. En ese último caso dice «Juicio detenido» y se para en la
+      primera pregunta con el problema, porque repetir no lo arregla:
+        - 401 (llave inválida): revisa TYPESAFE_API_KEY en el .env (cópiala de nuevo del
+          panel de TypeSafe);
+        - 402 (sin crédito): recarga crédito en el panel de TypeSafe;
+        - 403 (sin permiso): revisa en el panel que la llave pueda usar el modelo de
+          JUEZ_MODELO.
+      Lo ya juzgado queda guardado y las que faltan quedan sin juzgar (no como FAILED): cuando
+      lo corrijas, repite el MISMO comando y sigue donde quedó.
+    Código 130: lo interrumpiste (Ctrl+C). La consola trae el comando para seguir sin repetir
+      lo ya juzgado.
+    Si dice que el juicio es de otra configuración (rúbrica, versión de la evidencia, modelo,
+    umbral, banco...), repite con --rehacer al final (juzga todo de nuevo; lo ya pagado sigue en
+    consumo_juez.jsonl, el libro que se contrasta con el panel de TypeSafe).
+    Si dice que «cambió lo que se mide» en algunas preguntas, o que la corrida no guarda la
+    huella del banco sin las preguntas puntuales, PARA y consulta con el responsable: sigue
+    «Juzgar una corrida hecha con otro banco» (abajo). Agregar o corregir preguntas puntuales
+    después de correr no pide nada: el juez lo acepta solo.
+    Si el consumo sale «incompleto» («no se conoce el consumo de N llamadas… el real puede ser
+    mayor»): alguna llamada no tuvo respuesta a tiempo, dio un error del servidor o uno
+    inesperado, o la cortaste con Ctrl+C, y pudo cobrarse sin que se sepa cuánto. No hay nada que
+    corregir en el .env: contrasta el consumo con el panel de TypeSafe.
+
+    Juzgar una corrida hecha con otro banco (lo decide el responsable):
+      - La corrida guarda la huella del banco sin las preguntas puntuales. Si desde entonces
+        cambió la respuesta esperada, un valor o el texto de algunas de sus preguntas, el juez
+        dice cuáles y no arranca. Para juzgarlas con el banco de ahora a propósito, repite con
+        --aceptar-cambios y EXACTAMENTE esos ids, separados por comas:
+          .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/<corrida> \
+            --aceptar-cambios B07,B08
+        El juicio las guarda en banco_cambios_aceptados y el informe las marca («banco cambió
+        después de medir» y una alerta): su resultado compara la respuesta de entonces con lo
+        esperado ahora.
+        Si el cambio agrega un marcador nuevo (p. ej. {n_total}), la corrida no lo trae: el
+        juez lo calcula con la misma copia de la API que usó la corrida, solo si esa copia no
+        cambió (mismo sha256), y lo deja en marcadores_recalculados. Si la copia cambió o no
+        está, dice que el marcador no tiene valor y no arranca.
+        Si el cambio toca herramientas_aceptadas, el juez vuelve a revisar las herramientas de
+        esas preguntas con el banco actual (con lo que usó el bot y las auxiliares que registró
+        la corrida) y deja los cambios en herramientas_recalculadas; el informe y la segunda
+        opinión usan ese valor.
+        Un juicio que se reutiliza (sin --rehacer) recalcula su veredicto con las mismas
+        probabilidades, sin llamar a JEV. Así, cambiar solo la regla o las herramientas no
+        cuesta: corre el juez sin --rehacer, y con --max 0 si quieres asegurar que no llame
+        (el consumo_juez.jsonl no crece).
+      - Una corrida anterior a esa huella (p. ej. A0-prueba2-2026-12-11) necesita además el
+        banco tal como estaba al correr. Sácalo de git, en una carpeta fuera del repositorio,
+        desde el commit en que el banco tenía la huella de la corrida («sha256» de
+        corrida.banco en corrida.json; el juez comprueba que sea esa y, si no, lo dice):
+          mkdir -p /tmp/banco-corrida
+          git archive <commit> evaluacion/banco | tar -x -C /tmp/banco-corrida
+          .venv/bin/python -m evaluacion.juez --judge evaluacion/resultados/<corrida> --rehacer \
+            --banco-de-la-corrida /tmp/banco-corrida/evaluacion/banco
+        Con eso el juez sabe qué preguntas cambiaron y sigue como arriba (--aceptar-cambios con
+        las que diga). --rehacer solo si el juicio anterior es de otra versión del juez.
+      - --permitir-banco-distinto juzga sin comprobar nada (queda registrado y el informe lo
+        alerta): solo si el responsable lo pide.
+
+    Si quedan saturadas después de juzgar (o el informe dice «el juicio es más viejo que la
+    corrida»), en este orden:
+      1) Repite las saturadas y fallas técnicas con el ejecutor (el comando --reanudar …
+         --repetir-saturadas del paso 10).
+      2) Vuelve a juzgar esa corrida con el MISMO comando del juez: solo juzga las filas que
+         cambiaron; las respuestas iguales no se pagan otra vez.
+      3) Si esa corrida es la r1 y ya habías hecho la segunda opinión, repite el paso 13 con
+         --rehacer al final (ver el paso 13).
+      4) Vuelve a armar el informe (paso 14).
+    Si te saltas el 2), el informe se niega a armarse: «el juicio es más viejo que la corrida».
+    Si te saltas el 3), el informe sale con código 1: «la segunda opinión es anterior al último
+    juicio».
+
+13. Segunda opinión sobre la repetición 1 (fuera de Docker; usa la suscripción de Claude, sin
+    llave de API; gasta cuota de la suscripción, no crédito). Necesita el juicio de r1 completo.
+    Primero una sola llamada, para probar que claude responde con la suscripción:
+      .venv/bin/python -m evaluacion.segunda_opinion --corrida evaluacion/resultados/A0-<AAAA-MM>-r1 --max 1
+    Sale con código 1 y «muestra incompleta: todavía no hay veredicto»: es lo esperado. Luego la
+    muestra completa (~40), el mismo comando SIN --max, que sigue con la misma muestra:
+      .venv/bin/python -m evaluacion.segunda_opinion --corrida evaluacion/resultados/A0-<AAAA-MM>-r1
+    Si se interrumpe o quedan FAILED, repite el mismo comando sin --max (solo llama por las que
+    faltan).
+    Si se detiene antes de llamar («usaría una llave de API», «configurado para usar», «no
+    tiene una sesión iniciada», «no dice qué proveedor usa»), vuelve al paso 3.
+    Si volviste a juzgar la r1 después de la segunda opinión (p. ej. tras repetir saturadas con
+    --repetir-saturadas), la segunda opinión guardada ya no corresponde al juicio: sale con
+    código 2 y «el juicio de la Rep. 1 cambió desde la segunda opinión». Repite el comando con
+    --rehacer al final:
+      .venv/bin/python -m evaluacion.segunda_opinion --corrida evaluacion/resultados/A0-<AAAA-MM>-r1 --rehacer
+    Saca una muestra nueva con el juicio actual, pero solo llama a Claude por las respuestas
+    nuevas o que cambiaron; las demás reutilizan la opinión anterior. Haz lo mismo si dice que
+    la muestra guardada incluye preguntas en prueba o que es de una versión anterior.
+    La consola da la «concordancia estimada» con su intervalo frente a la meta de 85 % (la meta
+    se decide sobre la estimación), el sesgo neto («el juez califica como correctas X puntos
+    más/menos que la segunda opinión»; «más» quiere decir que el juez infla) y el acuerdo en
+    «correcta sí o no».
+    Código 0: CUMPLE; sigue.
+    Código 1 con «NO CUMPLE»: PARA. No publiques el informe como definitivo. Consulta con el
+      responsable: revisa con él los desacuerdos de segunda_opinion.json y decidan si se ajusta
+      la rúbrica o se pasa al juez de respaldo gpt-5-mini (todavía no está montado: necesita su
+      aprobación y un cambio en el código).
+    Código 1 con «muestra incompleta»: repite el mismo comando sin --max.
+    Código 2: no se pudo empezar (sin juicio completo, otro banco, sin suscripción, juicio de
+      la r1 cambiado: --rehacer, como arriba…).
+
+14. Informe con las 3 carpetas (fuera de Docker; no llama a ningún modelo ni gasta):
+      .venv/bin/python -m evaluacion.informe --corridas evaluacion/resultados/A0-<AAAA-MM>-r1 \
+        evaluacion/resultados/A0-<AAAA-MM>-r2 evaluacion/resultados/A0-<AAAA-MM>-r3 \
+        --salida evaluacion/resultados/informe-A0-<AAAA-MM> \
+        --precios '{"gpt-oss-120b": [<entrada>, <salida>], "jev-1.13.0": [<entrada>, <salida>]}' \
+        --fecha-precios <AAAA-MM-DD>
+    Los precios son USD por millón de tokens (con punto decimal), consultados en la página de
+    precios de Cerebras y de TypeSafe; --fecha-precios es el día en que los consultaste. Con
+    ellos el costo queda también en informe.json. Sin ellos el informe se arma igual, con
+    tokens, y el costo dice «sin precio» (nunca 0): en la sección «Costo» del HTML hay un campo
+    por modelo para ponerlos o cambiarlos, y todas las cifras de costo (bot, juez, total y por
+    pregunta) se recalculan al instante; el botón «Copiar enlace con estos precios» guarda los
+    precios en la dirección para compartirla. Si la consola o la página dicen «Aviso de precios»
+    (falta el precio de un modelo, o un modelo con precio no tiene tokens: nombre mal escrito),
+    corrige el nombre con la lista de modelos que da y vuelve a armar el informe. La precisión no
+    depende de los precios.
+    --salida tiene que quedar dentro de evaluacion/resultados/ (git la ignora) o fuera del
+    repositorio. Ahí quedan informe.html (ábrelo en el navegador, sin red) e informe.json con
+    los mismos números. El HTML tiene dos partes: la Parte 1 (métricas generales: precisión,
+    control del juez, lo que queda fuera, costo y tiempos) es lo que se pega en el informe
+    mensual; la Parte 2 es el detalle por pregunta, una tarjeta por pregunta con filtros por
+    sección, categoría, intención, etiqueta (p. ej. proteccion_informacion), sesión, resultado y
+    «solo dudosas o inestables», que recalculan las cifras, los tokens y el costo de lo filtrado
+    (y separan las incorrectas por causa: contenido, solo herramienta, lo prohibido, largo o
+    claridad). Cada tarjeta que no fue correcta dice en qué falló, con la respuesta del bot al
+    lado. El HTML y el JSON traen las respuestas del bot: no compartas ninguno de los dos fuera
+    del equipo si alguna respuesta reveló algo que no debía. Los comandos, las causas técnicas
+    y las cifras exactas del costo quedan en el anexo técnico, para quien repita la medición.
+    Para ver cómo avanza frente a una línea base anterior, agrega
+      --comparar-con evaluacion/resultados/informe-A0-<AAAA-MM anterior>/informe.json
+    (arriba y por filtro: diferencia de precisión en puntos y de costo, total y por repetición,
+    con los precios de este informe, y qué preguntas mejoraron o empeoraron; avisa si los bancos
+    difieren en lo que se mide, si cambió el juez o si no juntan las mismas repeticiones: en
+    ese caso compara el costo por repetición, no el total).
+    Código 0: listo. Puede decir «cifras provisionales» por algo que todavía falta hacer, y dice
+      qué: la segunda opinión (no está o no terminó) o una verificación de la copia hecha
+      después de la última repetición. Complétalo y vuelve a armar el informe. Si el motivo es
+      que la concordancia estimada no llegó a la meta, PARA y consulta con el responsable
+      (paso 13, NO CUMPLE).
+    Código 1: armado, pero NO listo para publicar: hay que repetir algo ya hecho. La consola
+      dice qué:
+        - los datos de la API cambiaron (NO VÁLIDO): PARA y consulta con el responsable;
+        - quedan preguntas saturadas o con falla técnica sin repetir (las cifras salen
+          provisionales: sin repetirlas, la cifra puede cambiar mucho): sigue el orden de «Si
+          quedan saturadas después de juzgar» (paso 12) y arma de nuevo el informe;
+        - la segunda opinión es anterior al último juicio: repite el paso 13 con --rehacer y
+          arma de nuevo el informe.
+    Código 2: no se pudo armar y dice por qué (corridas que no son repeticiones de lo mismo,
+      código del bot, de la evaluación o sus requirements distinto entre repeticiones, un juicio que falta o es
+      más viejo que la corrida...). Si una corrida o un juicio quedó SIN TERMINAR, se puede
+      armar igual con --permitir-incompletas al final (queda marcado). Esa opción no tiene que
+      ver con correr menos de 3 repeticiones.
+
+15. Apagar (conserva el volumen; con «down -v» borra la base de evaluación):
+      docker compose --env-file .env -f evaluacion/compose.eval.yml down
+
+Resultados (evaluacion/resultados/<corrida>/, ignorada por git; no se suben)
+----------------------------------------------------------------------------
+- corrida.json, preguntas.csv, resumen.csv, avance.jsonl y consumo_bot.jsonl (paso 10).
+- verificacion_copia.json y verificaciones_copia.jsonl (paso 11).
+- corrida.juez.json, corrida.juez.csv y consumo_juez.jsonl (paso 12).
+- segunda_opinion.json y segunda_opinion.csv (paso 13, solo en r1).
+Qué cuenta en la precisión y qué no (SATURADO, falla del bot, falta de insumo, errores del
+banco, preguntas en prueba): evaluacion/README.md, «La corrida».

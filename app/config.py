@@ -7,6 +7,23 @@ class Settings(BaseSettings):
     # "groq,gemini"): si el principal no puede atender una llamada, se pasa al
     # siguiente. Los planes gratuitos limitan las peticiones por minuto.
     llm_respaldo: str = ""
+    # Precios en USD por millón de tokens, por nombre de modelo:
+    # {"modelo": [entrada, salida]}. Sin precio, el costo queda en None.
+    precios_llm: dict[str, list[float]] = {}
+
+    # Registro de consumo por llamada al modelo (tabla consumo_llm). Nunca hace
+    # fallar una respuesta; false lo apaga sin tocar código.
+    consumo_registro: bool = True
+    # Origen de las filas: la alerta diaria solo suma «produccion».
+    consumo_origen: str = "produccion"
+    # Minutos sin mensajes tras los que la siguiente pregunta de un usuario abre
+    # otra conversación (conversacion_id).
+    consumo_ventana_min: int = 30
+    # Umbrales de la alerta diaria (app/scripts/alerta_consumo.py); 0 = sin umbral.
+    consumo_umbral_diario_usd: float = 0.0
+    consumo_umbral_diario_tokens: int = 0
+    # Zona horaria en la que se corta el día de la alerta.
+    consumo_zona_horaria: str = "America/Bogota"
 
     groq_api_key: str = ""
     groq_model: str = "openai/gpt-oss-120b"
@@ -64,6 +81,11 @@ class Settings(BaseSettings):
 
     class Config:
         env_file = ".env"
+        # El .env es compartido: también trae variables de docker-compose (puertos, Postgres,
+        # Telegram) y de la evaluación (EVAL_API_PUBLICA_URL, TYPESAFE_API_KEY). Fuera de Docker,
+        # pydantic-settings rechazaría esas líneas del archivo; se ignoran, como ya pasa con el
+        # entorno (una errata en un nombre tampoco avisa: entorno.verificar revisa la llave del bot).
+        extra = "ignore"
 
 
 settings = Settings()

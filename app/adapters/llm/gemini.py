@@ -20,8 +20,8 @@ MAX_FIRMAS = 500
 
 
 class GeminiProvider(OpenAICompatibleProvider):
-    def __init__(self) -> None:
-        super().__init__(settings.gemini_api_key, BASE_URL, settings.gemini_model, "gemini")
+    def __init__(self, modelo: str | None = None) -> None:
+        super().__init__(settings.gemini_api_key, BASE_URL, modelo or settings.gemini_model, "gemini")
         self._firmas: OrderedDict[str, str] = OrderedDict()
 
     def _recibido(self, message) -> None:

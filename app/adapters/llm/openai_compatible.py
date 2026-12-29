@@ -13,9 +13,11 @@ proveedor o avisar."""
 
 import json
 import logging
+import time
 
 from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI
 
+from app.adapters.llm.consumo import construir_consumo
 from app.adapters.llm._openai_compat import (
     parse_openai_tool_calls,
     to_openai_messages,
@@ -53,6 +55,7 @@ class OpenAICompatibleProvider(LLMProvider):
         n_tls = len(json.dumps(tls, ensure_ascii=False)) if tls else 0
         logger.info("LLM %s | sistema ~%d | historial ~%d | herramientas ~%d | TOTAL ~%d tokens", self.nombre,
                     n_sys // 4, (n_msgs - n_sys) // 4, n_tls // 4, (n_msgs + n_tls) // 4)
+        inicio = time.monotonic()
         try:
             response = self._client.chat.completions.create(
                 model=self._model,
@@ -84,7 +87,13 @@ class OpenAICompatibleProvider(LLMProvider):
             for tc in (message.tool_calls or [])
         ]
         self._recibido(message)
-        return to_reply(message.content, parse_openai_tool_calls(raw_tool_calls))
+        reply = to_reply(message.content, parse_openai_tool_calls(raw_tool_calls))
+        uso = getattr(response, "usage", None)
+        reply.consumo = construir_consumo(
+            self.nombre, self._model, inicio,
+            getattr(uso, "prompt_tokens", None), getattr(uso, "completion_tokens", None),
+            n_msgs + n_tls, len(reply.text) + sum(len(json.dumps(c.arguments)) for c in reply.tool_calls))
+        return reply
 
     def _preparar(self, msgs: list[dict]) -> list[dict]:
         """Ajustes propios de un proveedor sobre los mensajes antes de enviarlos."""
