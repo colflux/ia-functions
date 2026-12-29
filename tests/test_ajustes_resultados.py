@@ -53,6 +53,7 @@ def mediciones(monkeypatch):
 
 def test_mediciones_de_mas_de_100_sitios_bajan_al_menos_80_por_ciento(mediciones):
     completo = mediciones()
+    completo.pop("por_dia")  # lo quita el orquestador: no llega al modelo
     completo["aviso"], completo["registros_sin_valor"] = "Un aviso.", 4
     intacto = copy.deepcopy(completo)
     corto = compactar("consultar_mediciones", completo, 8, 5)
@@ -234,7 +235,8 @@ def test_excel_fuentes_frase_y_oferta_salen_iguales(mediciones, exportar):
 def test_sin_la_clave_el_modelo_recibe_lo_de_siempre(mediciones):
     resultado = mediciones()
     *_, dato = _responder(None, resultado, {"gas": "CH4"})
-    assert {c: v for c, v in dato["consultar_mediciones"].items() if c != "diccionario_de_campo"} == resultado
+    assert {c: v for c, v in dato["consultar_mediciones"].items() if c != "diccionario_de_campo"} == \
+        {c: v for c, v in resultado.items() if c != "por_dia"}  # detalle para las piezas: el modelo no lo recibe
 
 
 def test_en_una_consulta_encadenada():

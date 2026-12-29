@@ -1,7 +1,6 @@
 # Un solo agente consulta y responde. JEV no le reparte la pregunta a nadie: sus temas eligen qué
-# herramientas y qué bloques del prompt recibe ese agente en la primera vuelta. Desde la segunda, o si
-# JEV falla, van todas las herramientas y el prompt completo. Solo el registro de una medición va a otro
-# agente, «carga», que es el de agentes.yaml con exigir_registro.
+# herramientas y qué bloques del prompt recibe ese agente; si JEV falla, van todas y el prompt completo.
+# Solo el registro de una medición va a otro agente, «carga», que es el de agentes.yaml con exigir_registro.
 # Las mejoras del chat son las de actual-mejorada.yaml; las demás entradas, las de actual.yaml. El formato
 # y las reglas de cada prompt están en specs/arquitectura-modular.md. Aquí nunca van llaves de proveedores.
 nombre: un-agente
@@ -34,9 +33,30 @@ entradas:
     salida:
       - texto_plano
       - sin_tablas_ni_citas
-      - frase_diccionario
+      # Escribía de memoria: «en general, los morichales, con su vegetación de manglar…». De una corrida real, lo inventado
+      # tenía entre 0 y 0,44 de respaldo y lo que sí venía de las fuentes, 0,57 o más. Va antes de las que agregan frases.
+      - solo_de_las_fuentes: { respaldo_minimo: 0.45 }
+      - primero_el_dato        # a «promedio de CO2 en…» empezaba por qué es el CO2
+      - nombrar_departamentos  # a «¿en qué departamentos…?» contestaba solo con el total de sitios
+      - decir_vereda           # «hay 76 sitios», sin decir que todos están en Monquetiva
+      # Solo si se consultó un sitio: el máximo de un municipio no dice nada de «ese lugar».
+      - frase_diccionario: { solo_de_un_sitio: true, unidad_legible: true, explicada: true }
       - confirmo_con_propuesta
+      - solo_con_fuente        # inventaba un formulario, o una cifra para un lugar sin datos
+      - sin_confirmar_de_mas   # «sí, los datos confirman que hierve», por el valor más alto de una vereda
+      - decir_que_es_del_proyecto  # daba el clima de todo un proyecto como el del municipio preguntado
+      - sin_suponer_metodo     # daba como de torre mediciones que no dicen con qué se tomaron
+      # Decía «no encontré datos» o «voy a consultarlos» sin haberlos consultado. Con 0,50, de las preguntas propias
+      # (evaluacion/intencion/) cubre 73 de las 76 que piden datos y sobran 4 de 167; con 0,20, sobraban 34.
+      - mirar_los_datos: { umbral: 0.50 }
+      - lo_consultado          # «no hay datos de otros gases», sin haberlos consultado
+      - registro_claro         # preguntaba «¿de día o de noche?» sin decir para qué
       - excel_con_sesion: { canales_sin_sesion: [telegram] }   # mientras Telegram no tenga inicio de sesión
+      - sin_nombres_internos   # citaba «consultar_mediciones» o «diccionario-24» como fuente
+      - unidades_aparte        # «8,99 µmol (≈ 0,62 g)»: eran dos mediciones distintas
+      - cuantas_muestra        # decía «las 10 más recientes» y escribía 4
+      - palabras_sencillas     # «condiciones reductoras»: muy poco oxígeno
+      - sin_repetir            # de última: cuenta también lo que agregan las demás
   descripcion_de_archivo:      # «qué vas a subir», antes del archivo
     agente: revisor_descripcion
   imagen:                      # foto subida en la web
@@ -62,17 +82,23 @@ entradas:
 agentes:
   general:
     modelo: env_texto
-    prompt: [general_base, lenguaje_sencillo, conocimiento_general]
-    prompt_por_pregunta:       # con los bloques son las mismas frases de general.txt
+    # Propio y corto: con los cinco fragmentos de actual-mejorada.yaml, las instrucciones eran la mitad de lo que leía el
+    # modelo en cada llamada, con reglas repetidas y otras que ya cumple el código (`salida`).
+    prompt: [un_agente]
+    prompt_por_pregunta:
       activo: true             # false: el prompt completo en todas las vueltas
-      bloques:                 # en la primera vuelta, solo los de las herramientas que se ofrecen
-        archivos_y_grupos: { fragmento: general_archivos_y_grupos, con_herramientas: [consultar_archivos_subidos, consultar_observaciones_grupo] }
+      bloques:                 # solo los de las herramientas que se ofrecen
+        archivos: { fragmento: un_agente_archivos, con_herramientas: [consultar_archivos_subidos] }
+        grupos: { fragmento: un_agente_grupos, con_herramientas: [consultar_observaciones_grupo] }
         registro: { fragmento: general_registro, con_herramientas: [registrar_medicion, consultar_mediciones_chat] }
         excel: { fragmento: general_excel, al_pedir_excel: true }
     herramientas:
       disponibles: todas
       descripciones: cortas
-      primera_vuelta:          # desde la segunda vuelta van todas; también sin temas, como al pedir el Excel
+      primera_vuelta:          # sin temas, como al pedir el Excel, van todas desde el principio
+        # Desde la segunda, las mismas y estas. En 543 respuestas, fuera de las primeras solo se usó
+        # consultar_archivos_subidos (20 veces) y listar_sitios (1).
+        despues: [consultar_archivos_subidos]
         siempre: [listar_sitios, buscar_documentos, buscar_diccionario]
         con_sesion: [consultar_observaciones_grupo]
         por_tema:
@@ -81,9 +107,12 @@ agentes:
           campo: [buscar_diccionario]
           carga: [registrar_medicion, consultar_mediciones_chat, listar_sitios]
     antes:
+      - fecha_de_hoy
       # Marca cada término como el preguntado o solo parecido: definía el parecido como si fuera el otro.
-      - diccionario_previo: { parecido_minimo: 0.86, max_terminos: 2, marcar_parecidos: true }
+      - diccionario_previo: { parecido_minimo: 0.86, max_terminos: 2, marcar_parecidos: true, cercanos_si_describe: 3 }
       - seguimiento_de_registro
+      # Ante «los datos de Caldas» decía que no hay nada, sin mirar que hay sitios registrados.
+      - sitios_previos
       # Busca en los documentos antes de preguntarle al modelo, que contestaba sin consultarlos. Va después de
       # seguimiento_de_registro: «fue de día» sigue un registro y no se busca.
       - documentos_previos:
@@ -98,15 +127,29 @@ agentes:
           # a 0,20, 42 de las 52 preguntas solo de datos marcan también «documentos»; así buscan 8.
           tema_claro: 0.35
           max_fragmentos_sin_tema: 2   # sin tema claro ni «documentos»: entrega el correcto en 46 (con 4, 46; con 1, 40)
-          max_caracteres: 3500         # todo lo que entrega, unos 1.000 tokens; mediana, 2.500. Deja fuera el correcto en 1 de 52; con 6000, igual
+          # Todo lo que entrega, unos 1.700 tokens como mucho. Con 3500 llegaba el fragmento más parecido, pero la
+          # respuesta quedaba a medias: los requisitos para reportar sin los pasos, la biomasa sin los flujos.
+          max_caracteres: 6000
+          # «¿Qué es el estándar BADM?» parece de campo, no está en el diccionario y sí en la wiki (0,895). Con menos
+          # de 0,86 llegaban fragmentos que no venían al caso (hasta 0,843, en las preguntas del banco). Si uno llega, van
+          # también los de su misma página.
+          campo_sin_termino: 0.86
+          por_partes: true             # «¿qué instituciones participan y cuánto metano hay?»: entera, no salía la página
           busquedas_despues: 1         # las que puede pedir después el modelo; las demás no se ejecutan
     ajustes:
       - unidad_completa
       - avisos_de_lugar: { proyectos: [SWAMP, IDEAM] }
+      # «lagunaseca» son 26 registros en un mismo punto: un solo lugar. consultar_mediciones suma hasta 6 con el mismo
+      # nombre; desde 7 pedía elegir entre códigos.
+      - todo_el_lugar: { min_registros: 7, max_opciones: 5 }
       - lugar_consultado: { max_opciones: 5 }
       # La búsqueda ya filtra con RETRIEVAL_MIN_SCORE, que deja pasar casi todo. Aquí quedan los que están a
       # menos de `margen` del más parecido. Valores sin medir: revisarlos si cambia el modelo de embeddings.
       - documentos_relevantes: { max_fragmentos: 4, margen: 0.04 }
+      - eventos_pasados          # un curso de septiembre va en pasado; el proyecto, en presente
+      # Daba los pasos de reportar a quien pedía una visita. JEV revisa cada página encontrada: con 30 parejas de
+      # pregunta y guía (28 de diciembre de 2026), entre 0,60 y 0,69 acierta 28. `otro_tema` está sin medir.
+      - guia_para_otra_cosa: { umbral: 0.65, otro_tema: 0.60 }
       - resultados_compactos: { max_sitios: 10, max_filas: 10 }
     no_repetir_consultas: true
     consultas_a_la_vez: 4      # tope de las que pide en una vuelta (2 a 8); sin esta línea, una por una
@@ -114,11 +157,15 @@ agentes:
     max_vueltas: 5
   carga:                       # propone la medición; la guarda el código tras «confirmo»
     modelo: env_texto
-    prompt: [base, carga, lenguaje_sencillo]
+    prompt: [base, carga, lenguaje_sencillo, registro_claro]
     herramientas:
       disponibles: [registrar_medicion, listar_sitios, consultar_mediciones_chat]
       descripciones: cortas
-    antes: [seguimiento_de_registro]
+      # Primero registrar_medicion, que reconoce el sitio y dice qué falta: con listar_sitios a mano, el modelo se
+      # quedaba en la lista y preguntaba por su cuenta.
+      primera_vuelta:
+        solo: [registrar_medicion, consultar_mediciones_chat]
+    antes: [fecha_de_hoy, seguimiento_de_registro]
     ajustes:
       - unidad_completa
       - resultados_compactos: { max_sitios: 10, max_filas: 10 }

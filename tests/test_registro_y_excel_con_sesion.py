@@ -405,7 +405,7 @@ def test_web_sin_sesion_da_los_datos_y_dice_como_descargarlos(abrir):
     """S02: aunque el modelo pida exportar y anuncie el archivo."""
     chat = abrir(resultados={"consultar_mediciones": car.CON_EXPORTAR})
     r = chat.decir(S02, None, guion=[EXPORTA, dice("Hay 2 registros. Tu Excel está listo.")])
-    assert r["answer"] == f"Hay 2 registros.\n\n{SIN_SESION}" and r["descargas"] == [] and not chat.descargas.hojas
+    assert r["answer"] == f"{SIN_SESION}\n\nHay 2 registros." and r["descargas"] == [] and not chat.descargas.hojas
     assert chat.ultimo_resultado["excel"] == NOTA_SIN_EXCEL and "exportar" not in chat.ultimo_resultado
     assert not chat.usuarios.usuario_por_token.called
 
@@ -451,7 +451,7 @@ def test_con_sesion_o_en_telegram_el_excel_es_el_de_hoy(abrir, usuario, sesion):
 def test_al_quitar_telegram_del_yaml_pide_sesion(abrir):
     chat = abrir(canales=(), resultados={"consultar_mediciones": car.CON_EXPORTAR})
     r = chat.decir(S02, None, TELEGRAM, [EXPORTA, dice("Hay 2 registros.")])
-    assert r["answer"] == f"Hay 2 registros.\n\n{SIN_SESION}" and not chat.descargas.hojas
+    assert r["answer"] == f"{SIN_SESION}\n\nHay 2 registros." and not chat.descargas.hojas
 
 
 @pytest.mark.parametrize("respuesta_del_backend,aviso", [
@@ -460,7 +460,7 @@ def test_una_sesion_que_no_vale_no_descarga(abrir, respuesta_del_backend, aviso)
     chat = abrir(resultados={"consultar_mediciones": car.CON_EXPORTAR})
     chat.usuarios.usuario_por_token.configure_mock(**respuesta_del_backend)
     r = chat.decir(S02, guion=[EXPORTA, dice("Hay 2 registros. Ahí va tu Excel.")])
-    assert r["answer"] == f"Hay 2 registros.\n\n{aviso}" and r["descargas"] == [] and not chat.descargas.hojas
+    assert r["answer"] == f"{aviso}\n\nHay 2 registros." and r["descargas"] == [] and not chat.descargas.hojas
 
 
 def test_el_excel_necesita_con_que_verificar_la_sesion():
@@ -512,7 +512,7 @@ def test_dos_personas_a_la_vez_no_se_mezclan(abrir):
         assert ana.result()["pending_confirmation"]["valor"] == 3.2 and ana.result()["descargas"] == []
         assert ana.result()["answer"] == "Resumen. Escribe «confirmo»."
         assert bot.result()["descargas"] == [car.ARCHIVO_EXCEL] and bot.result()["answer"] == "Hay 2."
-        assert leo.result()["descargas"] == [] and leo.result()["answer"] == f"Hay 2.\n\n{SIN_SESION}"
+        assert leo.result()["descargas"] == [] and leo.result()["answer"] == f"{SIN_SESION}\n\nHay 2."
         assert list(chat.conversaciones.propuestas) == [WEB] and len(chat.descargas.hojas) == 1
     assert set(modelo.vistas) == {(True, True, SESION), (False, False, None)}
 
@@ -535,9 +535,9 @@ def test_por_chat_con_el_container_de_verdad(abrir_servicio, monkeypatch):
     assert preguntar(DICTADO, "ana")["answer"] == AVISO_SESION and not chat.llamadas
     exporta = [EXPORTA, dice("Hay 2.")]
     sin_sesion = preguntar(S02, "ana", guion=exporta)
-    assert (sin_sesion["answer"], sin_sesion["descargas"]) == (f"Hay 2.\n\n{SIN_SESION}", [])
+    assert (sin_sesion["answer"], sin_sesion["descargas"]) == (f"{SIN_SESION}\n\nHay 2.", [])
     vencida = preguntar(S02, "ana", "otra", exporta)
-    assert (vencida["answer"], vencida["descargas"]) == (f"Hay 2.\n\n{SESION_VENCIDA}", [])
+    assert (vencida["answer"], vencida["descargas"]) == (f"{SESION_VENCIDA}\n\nHay 2.", [])
     for usuario, sesion in (("ana", servicio.SESION), ("telegram-9", None)):
         entregado = preguntar(S02, usuario, sesion, exporta)
         assert entregado["answer"] == "Hay 2." and [d["filas"] for d in entregado["descargas"]] == [2]

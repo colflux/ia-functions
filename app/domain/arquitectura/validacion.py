@@ -31,7 +31,7 @@ _CLAVES_AGENTE = {
 }
 _CLAVES_VARIOS = ("agentes", "union", *cat.TOPES_VARIOS, "diccionario")
 _CUANDO_VA_EL_BLOQUE = ("con_herramientas", "al_pedir_excel")  # una de las dos
-_ELIGEN_PRIMERA_VUELTA = ("mas_parecidas", "por_tema")  # una de las dos
+_ELIGEN_PRIMERA_VUELTA = ("mas_parecidas", "por_tema", "solo")  # una de las tres
 _LISTAS_PRIMERA_VUELTA = ("siempre", "con_sesion", "si_pide_excel")
 # Los pasos que contestan sin gastar, y qué contestan.
 _SIN_CLASIFICAR = {"respuestas_fijas": "un saludo", "respuestas_fijas_cortas": "un saludo",
@@ -87,7 +87,7 @@ class _Validador:
         self._agentes: Mapping[str, Any] = {}
         self._modelos: dict[str, PerfilModelo | None] = {}
         self._respuestas: Mapping[str, Any] = {}
-        self._clasifican: list[str] = []  # los pasos en uso que necesitan el clasificador
+        self._clasifican: list[str] = []  # los pasos y ajustes en uso que necesitan el clasificador
         # agente → [(uso, lugar que lo pide, instrucción)]: lo que se le exige a un
         # agente depende de dónde trabaja, así que primero se recorren las entradas.
         self._usos: dict[str, list[tuple[str, str, str | None]]] = {}
@@ -122,8 +122,8 @@ class _Validador:
             self._texto(self._respuestas, clave, "respuestas")
         self._agentes = self._nombrados(datos, "agentes")
         entradas = self._entradas(datos)
-        clasificador = self._clasificador(datos)
         agentes = {clave: self._agente(clave, crudo) for clave, crudo in self._agentes.items()}
+        clasificador = self._clasificador(datos)  # al final: también lo usan ajustes de los agentes
         if "texto" in entradas:
             self._sin_carga_a_la_vez(entradas["texto"].rutas, agentes)
             self._con_quien_detecte_los_temas(entradas["texto"].pasos, agentes)
@@ -345,6 +345,11 @@ class _Validador:
                            f"necesita el paso «{'» o «'.join(cat.PASOS_CON_TEMAS)}» en entradas.texto.pasos: sin temas, el "
                            "prompt va siempre completo")
             self._tema_claro(pasos, nombre, agente)
+            if agente and not nombres.intersection(cat.PASOS_CON_TEMAS) \
+                    and any(p.nombre == cat.PIEZA_SITIOS for p in agente.antes):
+                self.error(f"{_dentro('agentes', nombre)}.antes.{cat.PIEZA_SITIOS}",
+                           f"necesita el paso «{'» o «'.join(cat.PASOS_CON_TEMAS)}» en entradas.texto.pasos: es el que "
+                           "dice qué temas toca la pregunta")
         if cat.PASO_TEMAS in nombres:
             return
         for nombre, agente in agentes.items():
@@ -493,6 +498,7 @@ class _Validador:
             self._con_su_herramienta(antes, herramientas, f"{lugar}.antes")
             self._fragmentos_sin_tema(antes, f"{lugar}.antes.{cat.PIEZA_DOCUMENTOS}")
             ajustes = self._piezas(crudo, "ajustes", lugar, "texto")
+            self._clasifican += [p.nombre for p in ajustes if cat.PIEZAS[p.nombre].clasifica]
             if ajustes and "herramientas" not in crudo:
                 self.error(f"{lugar}.ajustes", "cambian lo que reciben o devuelven las herramientas, y el agente no "
                                                "tiene ninguna")
@@ -524,6 +530,8 @@ class _Validador:
         claro, sin_tema = "tema_claro", "max_fragmentos_sin_tema"
         if (claro in suyos) != (sin_tema in suyos):
             self.error(lugar, f"«{claro}» y «{sin_tema}» van juntos: falta «{sin_tema if claro in suyos else claro}»")
+        if "campo_sin_termino" in suyos and claro not in suyos:
+            self.error(f"{lugar}.campo_sin_termino", f"necesita «{claro}»: sin él se busca en todas las preguntas")
         maximo = suyos.get("max_fragmentos")
         if maximo and suyos.get(sin_tema, 0) > maximo:
             self.error(f"{lugar}.{sin_tema}", f"es {visible(suyos[sin_tema])} y max_fragmentos es {visible(maximo)}: sin "
@@ -707,17 +715,19 @@ class _Validador:
         return Herramientas(disponibles, primera, archivo, cortas)
 
     def _primera_vuelta(self, cruda: Mapping, lugar: str, disponibles: tuple[str, ...] | None) -> PrimeraVuelta:
-        self._claves(cruda, lugar, (*_ELIGEN_PRIMERA_VUELTA, *_LISTAS_PRIMERA_VUELTA), ())
+        self._claves(cruda, lugar, (*_ELIGEN_PRIMERA_VUELTA, *_LISTAS_PRIMERA_VUELTA, "despues"), ())
         eligen = [clave for clave in _ELIGEN_PRIMERA_VUELTA if clave in cruda]
         if len(eligen) != 1:
-            self.error(lugar, "lleva «mas_parecidas» o «por_tema», " + (
-                "no las dos: son dos formas de elegir las mismas herramientas" if eligen else "y falta decir cuál"))
+            self.error(lugar, "lleva «mas_parecidas», «por_tema» o «solo», " + (
+                "no más de una: son formas de elegir las mismas herramientas" if eligen else "y falta decir cuál"))
         listas = {clave: self._del_agente(cruda, clave, lugar, disponibles, vacia=True)
                   for clave in _LISTAS_PRIMERA_VUELTA}
         mas_parecidas = self._numero(cruda, "mas_parecidas", lugar, cat.MAS_PARECIDAS) \
             if "mas_parecidas" in cruda else None
         por_tema = self._paquetes(cruda["por_tema"], f"{lugar}.por_tema", disponibles) if "por_tema" in cruda else None
-        return PrimeraVuelta(mas_parecidas, **listas, por_tema=por_tema)
+        solo = self._del_agente(cruda, "solo", lugar, disponibles) if "solo" in cruda else None
+        despues = self._del_agente(cruda, "despues", lugar, disponibles, vacia=True) if "despues" in cruda else None
+        return PrimeraVuelta(mas_parecidas, **listas, por_tema=por_tema, solo=solo, despues=despues)
 
     def _paquetes(self, crudos: Any, lugar: str, disponibles: tuple[str, ...] | None) -> Mapping[str, tuple[str, ...]]:
         """Un paquete de herramientas por tema. Van todos y ninguno vacío: a las preguntas de un tema sin

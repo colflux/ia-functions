@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
@@ -26,6 +26,19 @@ class Clasificacion:
         return self.es_del_tema is not None
 
 
+@dataclass(frozen=True)
+class RevisionGuias:
+    """Qué tan probable es que cada texto explique cómo hacer lo que pide la persona, en el orden en
+    que se entregaron. Sin probabilidades es «no disponible»: no hay revisiones a medias."""
+    probabilidades: tuple[float, ...] = ()
+    causa: str = ""
+    consumo: Consumo | None = None  # el de todos los textos juntos
+
+    @property
+    def disponible(self) -> bool:
+        return bool(self.probabilidades)
+
+
 class ClasificadorIntencion(ABC):
     @abstractmethod
     def clasificar(self, pregunta: str, anterior: str | None = None) -> Clasificacion:
@@ -33,3 +46,8 @@ class ClasificadorIntencion(ABC):
         solo da contexto a un seguimiento. No recibe usuario ni sesión. Nunca lanza una
         excepción: si no puede clasificar a tiempo, responde «no disponible»."""
         raise NotImplementedError
+
+    def revisar_guias(self, pregunta: str, textos: Sequence[str], anterior: str | None = None) -> RevisionGuias:
+        """Revisa si cada texto explica cómo hacer lo que pide la pregunta. Tampoco lanza. El
+        clasificador que no sepa hacerlo responde «no disponible»."""
+        return RevisionGuias(causa="el clasificador no revisa guías")

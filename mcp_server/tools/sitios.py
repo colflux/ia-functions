@@ -18,13 +18,13 @@ NOTA_DATOS = ("Cuántos sitios hay es 'total_sitios' (registrados): da ese y di 
               "de una lista de sitios.")
 
 
-def _ids_con_mediciones() -> set | None:
-    """Ids de los sitios con al menos una medición de gases. Un sitio puede estar
+def _ids_con_mediciones(gases=GASES) -> set | None:
+    """Ids de los sitios con al menos una medición de esos gases. Un sitio puede estar
     registrado sin datos (por ejemplo si se borraron sus cargas), y contarlo como
     «con datos» confunde. None si el backend no respondió: mejor no afirmar nada."""
     ids: set = set()
     try:
-        for gas in GASES:
+        for gas in gases:
             resumen = backend_client.get_resumen("sitio", gas=gas)
             # Solo cuentan los sitios con al menos un valor: hay sitios con registros
             # de medición vacíos (valor nulo), y el promedio los ignora.
@@ -68,6 +68,16 @@ def _con_datos(salida: dict, sitios: list[dict], con_datos: set | None) -> dict:
                 salida["elige_uno_de"] = [g for g in grupos if g.get("con_mediciones")]
                 salida["registrados_sin_mediciones"] = sum(g["sitios"] for g in sin_datos)
     return salida
+
+
+def _vereda_comun(sitios: list[dict]) -> dict:
+    """La vereda de todos los sitios, si son varios y comparten una: el modelo daba el total del
+    municipio sin decir dónde quedan. Va aparte de «resumen», que el chat puede reescribir."""
+    veredas = {(s.get("vereda") or "").strip() for s in sitios}
+    if len(sitios) < 2 or len(veredas) != 1 or veredas == {""}:
+        return {}
+    vereda = veredas.pop()
+    return {"ubicacion": f"Los {len(sitios)} sitios están en la vereda {vereda}: dilo.", "vereda_comun": vereda}
 
 
 def _acotar(sitios: list[dict], campo: str, valor: str) -> list[dict]:
@@ -135,5 +145,6 @@ def listar_sitios(departamento: str = "", municipio: str = "", vereda: str = "",
     return _con_datos({
         "nivel": "sitio", "total_sitios": len(sitios), "mostrados": mostrados,
         "resumen": f"mostrando {mostrados} de {len(sitios)} sitios",
+        **_vereda_comun(sitios),
         "sitios": elegidos,
     }, sitios, con_datos)

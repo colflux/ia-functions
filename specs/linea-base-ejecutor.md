@@ -37,7 +37,8 @@ grupos no se evalúan (lo dicen la guía, la consola y el informe).
 ## Decisiones
 
 - **Herramientas usadas = `respond()["tools_used"]`**, no `ModelReply.tool_calls`: el código añade
-  herramientas que el modelo no pide (diccionario previo y `consultar_tambien`).
+  herramientas que el modelo no pide (diccionario previo y `consultar_tambien`). Cuáles pidió el modelo
+  queda aparte, en `herramientas_pedidas` (del `Rastro`): lo que consultó el código no cuenta como de más.
 - **Consumo**: el decorador anota por llamada solo proveedor, modelo, tokens, latencia y costo (de
   `ModelReply.consumo`). Una respuesta fija queda con 0 llamadas, 0 tokens y costo 0, sin error ni
   «sin usage». Solo se mide el último turno de una conversación.

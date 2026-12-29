@@ -11,6 +11,18 @@ _NUMERO_DICHO = re.compile(ANTES_DEL_NUMERO + r"([^()]*)(?:\(.*\))?", re.IGNOREC
 _MAX_NUMERO_DICHO = 200  # ningún número de sitio dicho es más largo
 
 
+# «IDEAM_Humedales_Flujos_PNN Chingaza_lagunaseca_10»: el parque y el nombre que usa la gente.
+_CODIGO = re.compile(r"^.*PNN[ _](?P<parque>[^_]+)_(?P<nombre>.+)$")
+_NUMERAL = re.compile(r"[ _]+P?[\d.]+\s*$")
+
+
+def nombre_y_parque(nombre: str) -> tuple[str, str]:
+    """El nombre de un sitio sin el código ni el número del registro, y su parque («» si no lo trae)."""
+    codigo = _CODIGO.match(nombre)
+    corto = codigo["nombre"] if codigo else nombre
+    return _NUMERAL.sub("", corto).strip() or corto, codigo["parque"].strip() if codigo else ""
+
+
 def normalizar(texto) -> str:
     """Minúsculas, sin tildes, sin espacios ni signos.
 

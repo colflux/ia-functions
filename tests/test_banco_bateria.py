@@ -271,7 +271,8 @@ def test_bateria_se_prepara_sin_errores_del_banco(banco, copia):
     assert parametros("B14") == {"sitios_9999": 0}
     assert parametros("B18") == {"n2o_registros": 0, "n2o_valores_con_dato": 0}
     assert parametros("B19") == {"municipios_palacios": 1, "palacios_sin_mediciones": 0, "registros_palacios": 2, "palacios_exactos": 1, "municipio_palacios": "LA CALERA",
-                                 "palacios_con_co2": 1, "serie_ejemplo": PALACIOS, "proyecto_series": "IDEAM"}
+                                 "palacios_con_co2": 1, "serie_ejemplo": PALACIOS, "proyecto_series": "IDEAM",
+                                 "n_co2": 1, "unidades": 0, "fecha_antigua": "2019-03-01", "fecha_reciente": "2019-03-01"}
     assert parametros("B20") == {"nombre": "Palacios", "vereda": "MUNDO NUEVO", "municipio": "LA CALERA", "co2_254": 0}
     assert parametros("B21") == {"co2_ese_dia": 0}
     assert parametros("B23") == {"nombre": "calostros", "vereda": "MUNDO NUEVO", "municipio": "LA CALERA",
@@ -284,7 +285,7 @@ def test_bateria_se_prepara_sin_errores_del_banco(banco, copia):
     assert parametros("B29") == {"proyectos": 4, "clima_13": 0, "clima_18": 0, "proyecto_clima": "SWAMP", "proyecto_ideam": "IDEAM", "clima_total": 7,
                                  "clima_ideam": 0}
     assert parametros("B28")["unidad_suelo"] == "temperatura del suelo (°C)"
-    assert parametros("B34") == {"veredas_municipio": 1, "municipio": "GUATAVITA", "vereda": "MONQUETIVA", "n_umol": 2, "max_umol": 4.25,
+    assert parametros("B34") == {"veredas_municipio": 1, "municipio": "GUATAVITA", "vereda": "MONQUETIVA", "n_noche": 2, "n_dia": 1, "n_umol": 2, "max_umol": 4.25,
                                  "n_g": 1, "max_g": 0.5}
     assert parametros("B42") == {"unidades": 2, "unidad_ch4": "nmol_m2_s", "max_ch4": 30.0, "sitio_max_ch4": 87,
                                  "unidad_umol": "umol_m2_s", "max_umol": 0.25, "sitio_max_umol": 105}

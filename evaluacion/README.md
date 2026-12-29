@@ -310,9 +310,14 @@ vereda o municipio, así que se tolera junto a las herramientas que reciben un s
 Definida y vacía = ninguna auxiliar. Un formato inválido detiene la corrida antes de gastar. El
 valor vigente queda en la corrida y el informe exige el mismo en todas las repeticiones.
 
+**Lo que consulta el código no resta.** La corrida guarda en `herramientas_pedidas` las que pidió el
+modelo; las demás de `herramientas_usadas` las consultó el código por su cuenta (la búsqueda previa en
+documentos o en el diccionario, y las encadenadas). Todas valen para completar el conjunto aceptado,
+pero solo cuenta como de más lo que pidió el modelo. Una corrida anterior no trae el dato
+(`herramientas_pedidas` vacío): ahí todas cuentan como pedidas por el modelo, igual que antes.
+
 Una auxiliar que el conjunto aceptado nombra sí se exige. Una herramienta **prohibida** hace fallar
-**aunque sea auxiliar**: `tools_used` no dice si la agregó el código o la pidió el modelo, así que
-el banco solo debe prohibir `buscar_diccionario` a propósito (p. ej. para medir que el diccionario
+**aunque sea auxiliar**, y también si la agregó el código y no la pidió el modelo, así que el banco solo debe prohibir `buscar_diccionario` a propósito (p. ej. para medir que el diccionario
 previo no se dispara en una pregunta de datos). Así se mide el bot completo, como en producción.
 
 ### Valores

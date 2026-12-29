@@ -17,6 +17,11 @@ apartados vecinos completos (uno largo se parte) y lleva el título de su págin
 Los de requisitos/ y roadmap/ llevan además la marca de planeado, para que no se
 presenten como funciones que ya existen.
 
+Una página de tarjetas (cursos, encuentros, territorios) llega en el índice con todas
+pegadas: «📍Presencial Curso de Alto Nivel». Con el HTML se separan, cada una como un
+apartado con su título, y su fecha y su lugar dicen de qué son: aun separadas, el modelo
+daba la fecha de un curso como la de otro.
+
 Se sincroniza como mucho una vez cada `intervalo` segundos, en segundo plano:
 solo se recalculan las páginas cuyo texto cambió, y las que desaparecieron de
 la wiki o dejaron de estar permitidas se retiran del índice. Si la wiki no
@@ -24,10 +29,11 @@ responde, o la lista no coincide con ninguna página, no se borra nada.
 """
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 
@@ -44,7 +50,11 @@ SECCIONES_PLANEADAS = ("requisitos/", "roadmap/")
 MARCA_PLANEADO = ("PLANEADO (requisitos o roadmap): es lo que se quiere construir; "
                   "no des por hecho que ya existe en la plataforma.")
 PORTADA = "/"  # su ruta es vacía: como prefijo permitiría toda la wiki
+# Los iconos con los que la wiki marca los datos de una tarjeta.
+ICONOS = {"📅": "Fecha", "📍": "Lugar"}
+_DATO = re.compile(rf"({'|'.join(ICONOS)})\ufe0f?\s*")
 INICIO_PDF = "Wiki de COLFLUX — PDF enlazado desde «"
+TITULOS = {"h1", "h2", "h3", "h4", "h5", "h6"}
 BLOQUES = {"p", "li", "tr", "br", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote", "div"}
 
 
@@ -99,6 +109,89 @@ def _plano(html: str) -> tuple[str, list[str]]:
     lector = _TextoPlano()
     lector.feed(html or "")
     return lector.texto(), lector.pdfs
+
+
+class _Tarjeta(_TextoPlano):
+    """El texto de una tarjeta y su título, que es su primer encabezado."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.titulo = ""
+        self._en_titulo = False
+
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        self._en_titulo = tag in TITULOS and not self.titulo
+
+    def handle_endtag(self, tag):
+        super().handle_endtag(tag)
+        if tag in TITULOS:
+            self._en_titulo = False
+
+    def handle_data(self, data):
+        super().handle_data(data)
+        if self._en_titulo:
+            self.titulo = " ".join(f"{self.titulo} {data}".split())
+
+
+class _LectorTarjetas(HTMLParser):
+    """Los <article> que van dentro del <article> de la página."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tarjetas: list[_Tarjeta] = []
+        self._dentro = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "article":
+            self._dentro += 1
+            if self._dentro == 2:
+                self.tarjetas.append(_Tarjeta())
+        elif self._dentro > 1:
+            self.tarjetas[-1].handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag):
+        if tag == "article":
+            self._dentro = max(self._dentro - 1, 0)
+        elif self._dentro > 1:
+            self.tarjetas[-1].handle_endtag(tag)
+
+    def handle_data(self, data):
+        if self._dentro > 1:
+            self.tarjetas[-1].handle_data(data)
+
+
+def _separar_tarjetas(apartados: list[Apartado], html: str) -> list[Apartado]:
+    """Los apartados con cada tarjeta aparte. Una que no aparezca tal cual en el texto del índice se deja como está:
+    no se pierde ni se repite nada."""
+    lector = _LectorTarjetas()
+    lector.feed(html)
+    separados = list(apartados)
+    for tarjeta in lector.tarjetas:
+        texto = tarjeta.texto()
+        if not tarjeta.titulo or not texto:
+            continue
+        # Sin contar los espacios, que el índice no conserva igual.
+        tal_cual = re.compile(r"\s*".join(map(re.escape, "".join(texto.split()))))
+        for n, apartado in enumerate(separados):
+            hallada = tal_cual.search(apartado.texto)
+            if hallada:
+                antes, despues = apartado.texto[:hallada.start()].strip(), apartado.texto[hallada.end():].strip()
+                separados[n:n + 1] = [
+                    *([replace(apartado, texto=antes)] if antes else []),
+                    Apartado(tarjeta.titulo, _texto_de_tarjeta(texto, tarjeta.titulo)),
+                    *([replace(apartado, texto=despues)] if despues else [])]
+                break
+    return separados
+
+
+def _texto_de_tarjeta(texto: str, titulo: str) -> str:
+    """Sin el título, que ya lo lleva el apartado, y con «📍Leticia» como «Lugar de Dinámicas del carbono: Leticia»."""
+    nombrado = _DATO.sub(lambda m: f"\n{ICONOS[m[1]]} de {titulo}: ", texto)
+    lineas = [linea.strip() for linea in nombrado.splitlines() if linea.strip()]
+    if titulo in lineas:
+        lineas.remove(titulo)
+    return "\n".join(lineas)
 
 
 def _es_planeada(url: str, url_base: str) -> bool:
@@ -217,14 +310,16 @@ class SincronizadorWiki:
         paginas = self._permitidas(paginas, resumen)
         documentos = dict(paginas)
         pdfs: dict[str, list[str]] = {}  # url del PDF → páginas que lo enlazan
-        paginas_leidas = True
+        sin_leer: set[str] = set()
         for url in paginas:
             try:
-                _, enlaces = _plano(self._descargar(url).decode("utf-8", "replace"))
+                html = self._descargar(url).decode("utf-8", "replace")
             except OSError as exc:
                 resumen.errores.append(f"{url}: {exc}")
-                paginas_leidas = False
+                sin_leer.add(url)
                 continue
+            _, enlaces = _plano(html)
+            documentos[url] = replace(paginas[url], apartados=_separar_tarjetas(paginas[url].apartados, html))
             for enlace in enlaces:
                 pdfs.setdefault(urljoin(url, enlace), []).append(url)
         for url_pdf, enlazan in pdfs.items():
@@ -244,6 +339,8 @@ class SincronizadorWiki:
         resumen.paginas = len(paginas)
 
         for url, doc in documentos.items():
+            if url in sin_leer and self._store.fragmentos(url):
+                continue  # sin su HTML volvería con las tarjetas pegadas: queda lo que había hasta la próxima
             if self._rag.actualizar_fuente(url, doc.apartados, encabezado=doc.encabezado) is not None:
                 resumen.actualizadas.append(url)
         # Un fallo de descarga no debe borrar lo que ya estaba indexado: un PDF
@@ -253,7 +350,7 @@ class SincronizadorWiki:
         vigentes = set(documentos) | set(pdfs)
         for fuente in self._cargadas():
             es_pdf = urlparse(fuente).path.lower().endswith(".pdf")
-            if fuente not in vigentes and (paginas_leidas or not es_pdf):
+            if fuente not in vigentes and (not sin_leer or not es_pdf):
                 self._store.borrar_fuente(fuente)
                 resumen.retiradas.append(fuente)
         logger.info("WIKI %d páginas, %d PDF; actualizadas %d, retiradas %d, errores %d",

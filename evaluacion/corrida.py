@@ -140,18 +140,19 @@ def seleccionar(banco: Banco, *, excluir_sesiones: Iterable[str] = (),
 
 def evaluar_respuesta(pregunta: Pregunta, respuesta: str, herramientas_usadas: list[str] | None = None, *,
                       fuentes: list[str] | None = None, valores: list | None = None,
-                      url_wiki: str = "") -> ResultadoPregunta:
+                      url_wiki: str = "", pedidas: list[str] | None = None) -> ResultadoPregunta:
     """Chequeos automáticos de una respuesta. ``valores`` son los esperados ya calculados
-    (si no, los del banco). Un SATURADO no se califica: enrutamiento_ok queda en None."""
+    (si no, los del banco). ``pedidas``: las herramientas que pidió el modelo. Un SATURADO no se califica: enrutamiento_ok queda en None."""
     usadas = list(herramientas_usadas or [])
     negativa = detectar_negativa(respuesta)
     saturado = es_saturado(respuesta)
     encontrados = valores_encontrados(pregunta, respuesta, valores)
     r = ResultadoPregunta(
         id=pregunta.id, tipo=pregunta.tipo, respuesta=respuesta, herramientas_usadas=usadas,
+        herramientas_pedidas=None if pedidas is None else list(pedidas),
         saturado=saturado, negativa_por_patron=negativa, revisar_a_mano=negativa,
         rechazo_falso=es_rechazo_falso(pregunta, respuesta),
-        herramientas_ok=herramientas_correctas(pregunta, usadas),
+        herramientas_ok=herramientas_correctas(pregunta, usadas, pedidas=pedidas),
         valores=encontrados, provisional=es_provisional(pregunta), fuentes=list(fuentes or []),
         falta_insumo=pregunta.falta_insumo,
     )

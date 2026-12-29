@@ -3,7 +3,8 @@
 Envuelve al proveedor (el FailoverProvider del container) ANTES de armar el orquestador.
 Anota solo tokens, proveedor, modelo, latencia y causa de rechazo por llamada: nunca los
 mensajes, el prompt ni la respuesta. Las herramientas usadas no salen de aquí sino de
-``respond()["tools_used"]`` del orquestador, que incluye las que añade el código.
+``respond()["tools_used"]`` del orquestador, que incluye las que añade el código
+(las que pidió el modelo, en el ``Rastro``).
 
 Varios modelos
 --------------
@@ -62,10 +63,10 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterator, Sequence
 
 from app.domain.models import Consumo, Message, ModelReply, ToolSpec
-from app.domain.ports.clasificador_intencion import Clasificacion, ClasificadorIntencion
+from app.domain.ports.clasificador_intencion import Clasificacion, ClasificadorIntencion, RevisionGuias
 from app.domain.ports.llm_provider import LLMProvider, ProveedorNoDisponible
 from evaluacion.esquema import PARTE_CLASIFICADOR, LlamadaLLM
 
@@ -288,7 +289,7 @@ def _datos_de_consumo(consumo: Consumo) -> dict[str, Any]:
     return datos | {k: v for k, v in (("proveedor", consumo.proveedor), ("modelo", consumo.modelo)) if v}
 
 
-def _datos_de_clasificacion(clasificacion: Clasificacion) -> dict[str, Any] | None:
+def _datos_de_clasificacion(clasificacion: Clasificacion | RevisionGuias) -> dict[str, Any] | None:
     consumo = clasificacion.consumo
     if consumo is None:  # en pausa: no se llamó a nadie
         return None
@@ -325,6 +326,12 @@ class ClasificadorMedido(ClasificadorIntencion):
         with de_parte(PARTE_CLASIFICADOR):
             return self._medido._anotar(self._proveedor, self._modelo,
                                         lambda: self._interno.clasificar(pregunta, anterior), _datos_de_clasificacion)
+
+    def revisar_guias(self, pregunta: str, textos: Sequence[str], anterior: str | None = None) -> RevisionGuias:
+        with de_parte(PARTE_CLASIFICADOR):
+            return self._medido._anotar(self._proveedor, self._modelo,
+                                        lambda: self._interno.revisar_guias(pregunta, textos, anterior),
+                                        _datos_de_clasificacion)
 
 
 class _Canal(LLMProvider):

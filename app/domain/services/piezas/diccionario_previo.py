@@ -4,6 +4,7 @@ import re
 import unicodedata
 from functools import partial
 
+from app.domain.arquitectura.catalogo import TEMA_CAMPO
 from app.domain.models import Message, ToolCall
 from app.domain.services.piezas.turno import PasoPrevio, Turno
 from app.domain.services.tool_registry import ToolRegistry
@@ -34,6 +35,29 @@ NOTA_HAY_PARECIDOS = (" Los marcados «el mismo» son lo que se nombró y los ma
 NOTA_DUDOSA = (" Los marcados «puede ser el mismo» aparecen en la pregunta junto con otras palabras. Si esas palabras "
                "no cambian de qué se habla, es el mismo término: respóndelo. Si nombran otra expresión, di que esa "
                "exacta no está en el diccionario y presenta el término con su nombre («termino»).")
+NOTA_CERCANOS = ("La persona describe algo que observó en campo: es una pregunta del proyecto, no la rechaces. Esa descripción "
+                 "no está tal cual en el diccionario de campo; estos son los términos más cercanos, y puede que alguno no "
+                 "sirva. Di «No está tal cual en el diccionario de campo, pero se parece a…» y presenta con su nombre uno o "
+                 "dos que coincidan con lo que describe y qué significan según el diccionario, en palabras sencillas y sin "
+                 "cifras ni reglas. Después di que el diccionario no explica lo que observó y pregunta qué más nota. Aquí no "
+                 "vale el conocimiento general: no digas a qué puede deberse lo que observó, qué lo causa ni qué indica, y no "
+                 "le apliques el significado del término parecido. Si ninguno coincide, dilo y pregunta qué más nota.")
+NOTA_SIN_CERCANOS = ("La persona describe algo que observó en campo: es una pregunta del proyecto, no la rechaces. Ni esa "
+                     "descripción ni otra parecida están en el diccionario de campo: dilo así, sin decir que se parece a otra, "
+                     "y pregunta qué más nota. Aquí no "
+                     "vale el conocimiento general: no digas a qué puede deberse ni qué indica.")
+# De qué habla una observación. Un término cercano por significado podía ser de otra cosa: ante «el musgo está morado»
+# salía «Suelo negro».
+_DE_QUE_HABLA = {
+    "agua": re.compile(r"\b(?:aguas?|quebradas?|rios?|lagunas?|lagos?|pozos?|charcos?|arroyos?|canos?|humedal(?:es)?)\b"),
+    "suelo": re.compile(r"\b(?:suelos?|tierra|lodos?|barro|turba|piso|terreno)\b"),
+    "plantas": re.compile(r"\b(?:vegetacion|plantas?|hojas?|hojarasca|musgos?|pastos?|pajonal(?:es)?|frailejon(?:es)?|"
+                          r"arbol(?:es)?|matas?|palmas?|juncos?)\b"),
+    "olor": re.compile(r"\b(?:olor(?:es)?|huelen?|huelan?|oler)\b"),
+    "aire": re.compile(r"\b(?:aire|neblina|niebla|bochorno|vientos?)\b"),
+}
+# Cómo se cuenta algo que se vio, se olió o se sintió. «¿Qué es un bono de carbono?» no describe nada.
+_DESCRIBE = re.compile(r"\b(?:estan?|huelen?|huelan?|olor|se (?:ven?|sienten?|oyen?|nota)|parecen?|suenan?)\b")
 # Lo que va antes de la expresión en una pregunta de definición.
 _PIDE_DEFINICION = re.compile(r"\b(?:que (?:es|son|significan?|quieren? decir|se entiende por)|a que se refieren?|"
                               r"(?:definicion|significado) de|define(?:me)?)\b")
@@ -65,10 +89,47 @@ def _titulo(fila: dict) -> str:
     return re.sub(r"^diccionario-\d+\s*", "", str(fila.get("source", "")))
 
 
+def _de_que_habla(texto: str) -> set[str]:
+    texto = _normalizar_termino(texto)
+    return {cosa for cosa, palabras in _DE_QUE_HABLA.items() if palabras.search(texto)}
+
+
+def _de_lo_mismo(filas: list[dict], texto: str) -> list[dict]:
+    """Los términos que hablan de algo que nombra la observación; todos si no nombra nada conocido. «Olor a tierra
+    mojada» es un olor, no un suelo."""
+    observado = _de_que_habla(texto)
+    if not observado:
+        return filas
+    return [f for f in filas if ({"olor"} if "olor" in (t := _de_que_habla(_titulo(f))) else t) & observado]
+
+
+def _en_orden(texto: str) -> list[str]:
+    palabras = (p for p in _normalizar_termino(texto).split() if p not in _VACIAS)
+    return ["olor" if p in _OLER else p[:-1] if len(p) > 3 and p.endswith("s") else p for p in palabras]
+
+
 def _nucleo(texto: str) -> frozenset[str]:
     """Las palabras que distinguen una expresión: «Huele a X» y «Olor a X» dan las mismas."""
-    palabras = (p for p in _normalizar_termino(texto).split() if p not in _VACIAS)
-    return frozenset("olor" if p in _OLER else p[:-1] if len(p) > 3 and p.endswith("s") else p for p in palabras)
+    return frozenset(_en_orden(texto))
+
+
+def _formas(fila: dict) -> set[frozenset[str]]:
+    """El núcleo de cada forma del término: «Agua café / color té» son dos."""
+    return {_nucleo(forma) for parte in _titulo(fila).split("/")
+            for forma in (parte, re.sub(r"\(.*?\)", " ", parte))} - {frozenset()}
+
+
+def dice_la_expresion(fila: dict, texto: str) -> bool:
+    """El texto trae todas las palabras del término, dos o más, y seguidas: «huele a pantano» es «Olor a pantano».
+    Sueltas no cuentan: «la temperatura del suelo en el páramo más frío» no dice «El suelo está frío»."""
+    palabras = [p for p in _en_orden(texto) if p != "muy" and p not in _RELLENO]
+    return any(frozenset(palabras[i:i + len(forma)]) == forma
+               for forma in _formas(fila) if len(forma) >= 2 for i in range(len(palabras) - len(forma) + 1))
+
+
+def _como_se_escribe(llano: str) -> str:
+    """«k significa q», «xq»: como se escribe en el chat."""
+    return re.sub(r"\b(?:x|p)(?:q|k)\b", "por que", re.sub(r"\b(?:q|k|ke|qe)\b", "que", llano))
 
 
 def _preguntadas(texto: str) -> list[str]:
@@ -76,7 +137,7 @@ def _preguntadas(texto: str) -> list[str]:
     (en «turba roja, ¿qué significa?» queda antes)."""
     expresiones = []
     for frase in re.split(r"[?¿!¡.;:,]", texto):
-        frase = _normalizar_termino(frase)
+        frase = _como_se_escribe(_normalizar_termino(frase))
         pedidas = list(_PIDE_DEFINICION.finditer(frase))
         for pedida, siguiente in zip(pedidas, [*pedidas[1:], None]):
             hasta = siguiente.start() if siguiente else len(frase)
@@ -115,8 +176,7 @@ def _coincidencia(fila: dict, texto: str, preguntadas: list[str]) -> str:
     """Sin expresión preguntada (una descripción) basta con que la pregunta traiga todas las palabras
     del término. Con ella, es «el mismo» si es esa, y «parecido» solo si está claro que es otra: si el
     término viene entero con palabras que no se sabe qué son, queda en duda."""
-    terminos = {_nucleo(forma) for parte in _titulo(fila).split("/")
-                for forma in (parte, re.sub(r"\(.*?\)", " ", parte))} - {frozenset()}
+    terminos = _formas(fila)
     if not preguntadas:
         return EL_MISMO if any(t <= _nucleo(texto) for t in terminos) else PARECIDO
     recortes = [_recortes(expresion) for expresion in preguntadas]
@@ -162,10 +222,14 @@ class DiccionarioPrevio(PasoPrevio):
     en el diccionario. Con un umbral alto no se cargan definiciones en preguntas de datos.
 
     Con `marcar_parecidos`, cada término va marcado como el preguntado o solo parecido: sin eso,
-    el modelo definía uno parecido como si fuera el que le preguntaron."""
+    el modelo definía uno parecido como si fuera el que le preguntaron.
+
+    Con `cercanos_si_describe`, si la persona describe algo que observó y ningún término llega al umbral, entrega
+    los más cercanos que hablen de lo mismo (agua, suelo, plantas, olor o aire), o dice que no hay: sin ellos, ante «el agua está verdosa y huele feo» el modelo dijo que no era del proyecto."""
 
     def __init__(self, tools: ToolRegistry, parecido_minimo: float, max_terminos: int,
-                 marcar_parecidos: bool = False) -> None:
+                 marcar_parecidos: bool = False, cercanos_si_describe: int = 0) -> None:
+        self._cercanos_si_describe = cercanos_si_describe
         self._marcar_parecidos = marcar_parecidos
         self._tools = tools
         self._parecido_minimo = parecido_minimo
@@ -175,16 +239,37 @@ class DiccionarioPrevio(PasoPrevio):
         if HERRAMIENTA_DICCIONARIO not in {t.name for t in turno.disponibles}:
             return
         resultados, fuentes = self.terminos(turno)
-        if not resultados:
-            return
+        nota = NOTA
+        if resultados and self._marcar_parecidos:
+            resultados, nota = _marcar(resultados, turno.texto)
+        elif not resultados:
+            if not self._describe_una_observacion(turno):
+                return
+            resultados, fuentes = self._los_mas_cercanos(turno)
+            nota = NOTA_CERCANOS if resultados else NOTA_SIN_CERCANOS
+            if resultados and self._marcar_parecidos and _preguntadas(turno.texto):
+                nota = NOTA_NO_ESTA  # pregunta qué significa una expresión: no cuenta algo que vio
         llamada = ToolCall(name=HERRAMIENTA_DICCIONARIO, arguments={"texto": turno.texto})
         turno.mensajes.append(Message(role="assistant", text="", tool_calls=[llamada]))
-        nota = NOTA
-        if self._marcar_parecidos:
-            resultados, nota = _marcar(resultados, turno.texto)
         turno.agregar_resultado(llamada, {"resultados": resultados, "nota": nota})
         turno.herramientas_usadas.append(HERRAMIENTA_DICCIONARIO)
         turno.fuentes.extend(fuentes)
+
+    def _describe_una_observacion(self, turno: Turno) -> bool:
+        """Si cuenta algo que observó y «campo» es el tema más probable. Con la búsqueda caída no se sabe qué hay."""
+        temas = turno.clasificacion.temas if turno.clasificacion else {}
+        return bool(self._cercanos_si_describe and turno.busqueda_diccionario and TEMA_CAMPO in turno.temas
+                    and max(temas, key=temas.get) == TEMA_CAMPO
+                    and _DESCRIBE.search(_normalizar_termino(turno.texto)))
+
+    def _los_mas_cercanos(self, turno: Turno) -> tuple[list[dict], list[dict]]:
+        """Los más parecidos que hablan de lo mismo que la persona observó."""
+        busqueda = turno.busqueda_diccionario or {}
+        filas = _de_lo_mismo(busqueda.get("resultados") or [], turno.texto)[:self._cercanos_si_describe]
+        elegidas = {f.get("source") for f in filas}
+        logger.info("DICCIONARIO PREVIO, cercanos %s", [(r.get("source"), round(r.get("score", 0), 3)) for r in filas])
+        return ([{**f, "termino": _titulo(f), "coincidencia": PARECIDO} for f in filas],
+                [f for f in busqueda.get("sources") or [] if f.get("source") in elegidas])
 
     def terminos(self, turno: Turno) -> tuple[list[dict], list[dict]]:
         """(términos que nombra la pregunta, sus fuentes). Busca una sola vez por pregunta: lo que
@@ -210,4 +295,6 @@ class DiccionarioPrevio(PasoPrevio):
         es_definicion = bool(re.search(r"\b(que (es|son|significa|quiere decir)|define|definicion|significado)\b",
                                        pregunta))
         return [f for f in filas or [] if f.get("score", 0) >= self._parecido_minimo
-                or _nombrado(f, palabras, es_definicion)][:self._max_terminos]
+                or _nombrado(f, palabras, es_definicion)
+                # Con una sola palabra propia («pantano», «viva») _nombrado no la reconoce fuera de una definición.
+                or (self._marcar_parecidos and dice_la_expresion(f, texto))][:self._max_terminos]

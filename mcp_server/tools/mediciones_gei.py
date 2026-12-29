@@ -2,21 +2,60 @@
 guardados, con su unidad, sin promediar ni convertir nada."""
 
 import re
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 
 from mcp_server import backend_client
 from mcp_server.geografia import id_de_nivel, nivel_de
 from mcp_server.backend_client import GASES
-from mcp_server.texto import en_cifras
+from mcp_server.texto import en_cifras, nombre_y_parque
 
 RADIO_M = 10            # «en el punto»: sitios a esta distancia o menos de la coordenada
 RADIO_CERCANOS_M = 50   # se nombran aparte, sin sumar sus mediciones
 MAX_RADIO_M = 1000
-MAX_SITIOS_PUNTO = 40   # sitios que se consultan como máximo para una coordenada
+MAX_SITIOS_PUNTO = 50   # con más sitios en una coordenada, una sola consulta de todo el gas en vez de una por sitio
+# Un solo grupo de hilos para todas las personas: uno por consulta multiplicaría lo que recibe el backend, que
+# acota MAX_HERRAMIENTAS_A_LA_VEZ en __main__.py.
+_HILOS = ThreadPoolExecutor(max_workers=8, thread_name_prefix="punto")
+
+_VARIOS_IDS = re.compile(r"\d+(?:,\d+)+")
 
 NOTA = ("Muestra cada valor con su unidad. Unidades distintas no son equivalentes: no compares, "
         "sumes ni promedies entre ellas.")
+NOTA_UN_GAS = "Todo esto es solo de {gas}: no dice si hay mediciones de otro gas ni de otro tipo de datos."
+SIN_SITIO = "sin sitio asociado"  # la medición no dice de qué sitio es; no es un sitio al que le falte el nombre
+_LUZ = {"dia": "día", "noche": "noche"}
 # Ni /api/geo/series/ ni /api/geo/resumen/ dicen el método: solo el nombre del analizador.
 NOTA_METODO = "Estos datos no indican si se midió con cámara o torre: no lo supongas."
+
+
+def _nombre_sitio(fila: dict) -> str:
+    return SIN_SITIO if fila.get("sitio_id") is None else fila.get("sitio_nombre") or "sin nombre"
+
+
+def _luz(fila: dict) -> str:
+    return _LUZ.get(fila.get("condicion_luz") or "", "sin dato")
+
+
+def _por_luz(filas: list[dict]) -> dict[str, dict]:
+    """Cuántas mediciones son de día y de noche, y su mayor valor en cada unidad. Vacío si ninguna lo dice."""
+    grupos: dict[str, dict] = {}
+    for f in filas:
+        grupo = grupos.setdefault(_luz(f), {"mediciones": 0, "maximo_por_unidad": {}})
+        unidad, mayores = f.get("unidad") or "sin unidad", grupo["maximo_por_unidad"]
+        grupo["mediciones"] += 1
+        mayores[unidad] = max(mayores.get(unidad, f["valor"]), f["valor"])
+    return grupos if set(grupos) - {"sin dato"} else {}
+
+
+def _por_dia(filas: list[dict]) -> list[dict]:
+    """El mayor valor de cada día, por unidad y por luz: para saber en qué fechas se pasó un límite."""
+    dias: dict[tuple, float] = {}
+    for f in filas:
+        if f.get("fecha"):
+            clave = (f["fecha"][:10], f.get("unidad") or "sin unidad", _luz(f))
+            dias[clave] = max(dias.get(clave, f["valor"]), f["valor"])
+    return [{"fecha": d, "unidad": u, "luz": luz, "mayor": v} for (d, u, luz), v in sorted(dias.items())]
 
 
 def _resumir(filas: list[dict]) -> dict:
@@ -28,7 +67,7 @@ def _resumir(filas: list[dict]) -> dict:
     maximos: dict = {}
     unidades: dict = {}
     for f in filas:
-        clave = (f.get("sitio_id"), f.get("sitio_nombre") or "sin nombre")
+        clave = (f.get("sitio_id"), _nombre_sitio(f))
         unidad = f.get("unidad") or "sin unidad"
         por_sitio[clave] = por_sitio.get(clave, 0) + 1
         unidades[unidad] = unidades.get(unidad, 0) + 1
@@ -66,6 +105,17 @@ def _terminos_archivos(gas: str, sitio: str, desde: str, hasta: str,
     return terminos
 
 
+def _de_los_sitios(ids: list[int], gas: str, desde: str, hasta: str) -> list[dict]:
+    """Las mediciones de esos sitios. El backend filtra por un solo sitio: con pocos se piden a la vez, y con
+    muchos sale mejor una sola consulta de todo el gas."""
+    fechas = {"desde": desde or None, "hasta": hasta or None}
+    if len(ids) > MAX_SITIOS_PUNTO:
+        suyos = set(ids)
+        return [f for f in backend_client.get_mediciones(gas=gas, **fechas) if f.get("sitio_id") in suyos]
+    return [f for filas in _HILOS.map(lambda i: backend_client.get_mediciones(gas=gas, sitio=i, **fechas), ids)
+            for f in filas]
+
+
 def consultar_mediciones(gas: str = "CO2", sitio: str | int = "", vereda: str = "",
                          municipio: str = "", departamento: str = "",
                          desde: str = "", hasta: str = "", limite: int = 10,
@@ -79,6 +129,8 @@ def consultar_mediciones(gas: str = "CO2", sitio: str | int = "", vereda: str = 
     cada unidad: úsala para «dónde hay más» o «qué sitio emite más». Con
     exportar=true entrega además todas las filas para el Excel."""
     sitio = str(sitio).strip() if sitio is not None else ""  # el modelo a veces lo manda como número
+    # «428,429,430»: los registros de un lugar, como los junta agrupar_sitios. La manda el código, no el modelo.
+    varios = {int(n) for n in sitio.split(",")} if _VARIOS_IDS.fullmatch(sitio) else set()
     sitio = en_cifras(sitio)
     if sitio and not (vereda or municipio or departamento) and not re.search(r"\d", sitio):
         # «Guatavita» como sitio: es un municipio y hay 76 sitios ahí; se consulta
@@ -92,13 +144,22 @@ def consultar_mediciones(gas: str = "CO2", sitio: str | int = "", vereda: str = 
             departamento, sitio = sitio, ""
     g = (gas or "CO2").strip().upper()
     if g not in GASES:
-        return {"error": "Gas no reconocido.", "gases_validos": sorted(GASES)}
+        return {"error": "Gas no reconocido.", "gases_validos": sorted(GASES),
+                "nota": f"La plataforma solo mide {', '.join(sorted(GASES))}: dilo en la respuesta."}
     tope = max(1, min(int(limite or 10), 30))
     filas: list[dict] = []
     ambito = "todos los sitios"
     aviso_radio = ""
     otros_cercanos: list[dict] = []
-    if latitud is not None and longitud is not None:
+    if varios:
+        suyos = [s for s in backend_client.get_sitios() if s["id"] in varios]
+        if not suyos:
+            return {"error": "Ningún sitio tiene esos números."}
+        filas = _de_los_sitios([s["id"] for s in suyos], g, desde, hasta)
+        # Con el nombre, y no con los números, se busca en los archivos subidos.
+        sitio = Counter(nombre_y_parque(s["nombre"])[0] for s in suyos).most_common(1)[0][0]
+        ambito = f"{len(suyos)} registros de {sitio}"
+    elif latitud is not None and longitud is not None:
         # Varios registros de Sitio comparten ubicacion (son series de medicion
         # distintas del mismo lugar), asi que se toman todos los que caen a menos
         # de medio kilometro del mas cercano, no solo el primero.
@@ -115,14 +176,8 @@ def consultar_mediciones(gas: str = "CO2", sitio: str | int = "", vereda: str = 
             aviso_radio = (f"No hay ningún sitio en ese punto: el más cercano está a "
                            f"{round(todos[0]['distancia_km'] * 1000)} m. Dilo en la respuesta.")
         cercanos = [c for c in todos if c["distancia_km"] <= tope_km]
-        if len(cercanos) > MAX_SITIOS_PUNTO:
-            aviso_radio = (f"Hay {len(cercanos)} sitios en ese radio; se consultaron los "
-                           f"{MAX_SITIOS_PUNTO} más cercanos. Dilo en la respuesta.")
-            cercanos = cercanos[:MAX_SITIOS_PUNTO]
         vecinos = [c for c in todos[len(cercanos):] if c["distancia_km"] <= max(tope_km, RADIO_CERCANOS_M / 1000)]
-        for c in cercanos:
-            filas.extend(backend_client.get_mediciones(gas=g, desde=desde or None,
-                                                       hasta=hasta or None, sitio=c["id"]))
+        filas = _de_los_sitios([c["id"] for c in cercanos], g, desde, hasta)
         nombres = sorted(set(c["nombre"] for c in cercanos))
         distancia = round(cercanos[-1]["distancia_km"] * 1000)
         ambito = (f"punto {latitud}, {longitud}: " + ", ".join(nombres)
@@ -196,10 +251,14 @@ def consultar_mediciones(gas: str = "CO2", sitio: str | int = "", vereda: str = 
     salida.update(_resumir(filas))
     salida["mediciones"] = [
         {"fecha": f.get("fecha"), "valor": f.get("valor"), "unidad": f.get("unidad"),
-         "sitio": f.get("sitio_nombre"), "sitio_id": f.get("sitio_id")}
+         "sitio": f.get("sitio_nombre"), "sitio_id": f.get("sitio_id"),
+         **({"luz": _luz(f)} if f.get("condicion_luz") else {})}
         for f in sorted(filas, key=lambda x: x.get("fecha") or "", reverse=True)[:tope]
     ]
-    salida["nota"] = NOTA
+    if por_luz := _por_luz(filas):
+        salida["por_luz"] = por_luz
+    salida["por_dia"] = _por_dia(filas)  # el orquestador la saca del resultado antes de que llegue al modelo
+    salida["nota"] = f"{NOTA} {NOTA_UN_GAS.format(gas=g)}"
     salida["metodo"] = NOTA_METODO
     if len(filas) > tope:
         salida["nota_muestra"] = (f"'mediciones' son solo las {tope} más recientes de {len(filas)}: no sirven "

@@ -200,7 +200,7 @@ def test_herramientas_conocidas_son_las_del_codigo():
     for nodo in ast.walk(ast.parse((RAIZ / "mcp_server/__main__.py").read_text(encoding="utf-8"))):
         if isinstance(nodo, ast.Call) and getattr(nodo.func, "attr", "") == "add_tool":
             nombres.add(nodo.args[0].id)
-    assert nombres == set(catalogo.HERRAMIENTAS)
+    assert nombres - ocultas == set(catalogo.HERRAMIENTAS)
     assert ocultas == set(catalogo.HERRAMIENTAS_OCULTAS)
 
 
@@ -488,6 +488,11 @@ CASOS = {
         _previos(tema_claro=0.35), ["agentes.general.antes.documentos_previos", "falta «max_fragmentos_sin_tema»"]),
     "documentos previos sin tema_claro": (
         _previos(max_fragmentos_sin_tema=2), ["agentes.general.antes.documentos_previos", "falta «tema_claro»"]),
+    "documentos previos con campo_sin_termino y sin tema_claro": (
+        _previos(campo_sin_termino=0.86),
+        ["agentes.general.antes.documentos_previos.campo_sin_termino", "necesita «tema_claro»"]),
+    "sitios previos sin quien detecte los temas": (
+        _poner(*GENERAL, "antes", ["sitios_previos"]), ["agentes.general.antes.sitios_previos", "detectar_temas"]),
     "documentos previos con más fragmentos si el tema es dudoso": (
         _previos(tema_claro=0.35, max_fragmentos_sin_tema=4),
         ["agentes.general.antes.documentos_previos.max_fragmentos_sin_tema", "max_fragmentos es «3»"]),
@@ -691,9 +696,9 @@ CASOS = {
     # Las herramientas de la primera vuelta, por tema
     "por tema: junto a mas_parecidas": (
         _temas(_poner(*PRIMERA, "mas_parecidas", 3)),
-        [".".join(PRIMERA), "«mas_parecidas» o «por_tema»", "no las dos"]),
+        [".".join(PRIMERA), "«mas_parecidas», «por_tema» o «solo»", "no más de una"]),
     "por tema: ni una ni la otra": (_quitar(*PRIMERA, "mas_parecidas"),
-                                    [".".join(PRIMERA), "«mas_parecidas» o «por_tema»", "falta decir cuál"]),
+                                    [".".join(PRIMERA), "«mas_parecidas», «por_tema» o «solo»", "falta decir cuál"]),
     "por tema: un tema sin paquete": (_temas(_quitar(*POR_TEMA, "campo")),
                                       [".".join(POR_TEMA), "falta el de: campo"]),
     "por tema: un paquete vacío": (_temas(_poner(*POR_TEMA, "campo", [])),
@@ -858,7 +863,8 @@ def test_documentos_previos_bien_escritos(carpeta, datos):
         (carpeta / "actual.yaml").write_text(yaml.safe_dump(datos), encoding="utf-8")
         return dict(cargar_arquitectura("actual", carpeta).agentes["general"].antes[0].parametros)
 
-    todas = {"tema_claro": 0.35, "max_fragmentos_sin_tema": 2, "max_caracteres": 3500, "busquedas_despues": 0}
+    todas = {"tema_claro": 0.35, "max_fragmentos_sin_tema": 2, "max_caracteres": 3500, "busquedas_despues": 0,
+             "campo_sin_termino": 0.86, "por_partes": True}
     assert leer() == {"parecido_minimo": 0.8, "max_fragmentos": 3}
     assert leer(**todas) == {"parecido_minimo": 0.8, "max_fragmentos": 3, **todas}
 

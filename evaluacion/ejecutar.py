@@ -488,7 +488,8 @@ def preguntar(prep: Preparada, proc: Proceso, corrida_id: str, pausa_s: float,
         else:
             fuentes = [s.get("source", "") for s in salida.get("sources") or [] if isinstance(s, dict)]
             r = evaluar_respuesta(p, salida.get("answer") or "", list(salida.get("tools_used") or []),
-                                  fuentes=fuentes, valores=prep.relleno.valores_esperados, url_wiki=url_wiki())
+                                  fuentes=fuentes, valores=prep.relleno.valores_esperados, url_wiki=url_wiki(),
+                                  pedidas=list(rastro.pedidas))
             r.propuesta_pendiente = bool(salida.get("pending_confirmation"))
             r.latencia_s = latencia
             _consumo(r, llamadas)

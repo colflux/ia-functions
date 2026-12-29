@@ -276,21 +276,25 @@ def get_datos(proyecto_id: int, vista: str, limite: int = 5, offset: int = 0,
     return _get(f"/api/proyectos/{proyecto_id}/datos/", params)
 
 
+def distancia_km(latitud: float, longitud: float, otra_latitud: float, otra_longitud: float) -> float:
+    """Distancia aproximada en kilómetros: un grado de latitud son 111 km, y uno
+    de longitud son 111 km por el coseno de la latitud. A la escala de
+    Colombia el error es despreciable y evita depender de otra librería."""
+    dy = (otra_latitud - latitud) * 111.0
+    dx = (otra_longitud - longitud) * 111.0 * math.cos(math.radians(latitud))
+    # Cuatro decimales (0,1 m): con dos, 16 m y 6 m quedaban iguales.
+    return round(math.hypot(dx, dy), 4)
+
+
 def sitios_cerca(latitud: float, longitud: float, limite: int = 5) -> list[dict]:
     """Los sitios más cercanos a un punto, ordenados por distancia.
 
-    Distancia aproximada en kilómetros: un grado de latitud son 111 km, y uno
-    de longitud son 111 km por el coseno de la latitud. A la escala de
-    Colombia el error es despreciable y evita depender de otra librería."""
-    cos_lat = math.cos(math.radians(latitud))
+    Sin los que no tienen coordenadas: no se sabe a qué distancia están."""
     salida = []
     for item in get_sitios():
         if item["latitud"] is None or item["longitud"] is None:
             continue
-        dy = (item["latitud"] - latitud) * 111.0
-        dx = (item["longitud"] - longitud) * 111.0 * cos_lat
-        # Cuatro decimales (0,1 m): con dos, 16 m y 6 m quedaban iguales.
-        salida.append(dict(item, distancia_km=round(math.hypot(dx, dy), 4)))
+        salida.append(dict(item, distancia_km=distancia_km(latitud, longitud, item["latitud"], item["longitud"])))
     salida.sort(key=lambda x: x["distancia_km"])
     return salida[:limite]
 

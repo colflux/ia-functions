@@ -22,10 +22,12 @@ HERRAMIENTAS = (
     "listar_sitios", "consultar_mediciones", "consultar_datos_campo",
     "consultar_promedio", "consultar_ultima_medicion",
 )
-# Solo las ejecuta el orquestador tras «confirmo»: ningún agente las puede tener.
-HERRAMIENTAS_OCULTAS = ("guardar_medicion",)
+# Solo las ejecuta el código (guardar_medicion, tras «confirmo»; agrupar_sitios, en todo_el_lugar): ningún agente
+# las puede tener.
+HERRAMIENTAS_OCULTAS = ("guardar_medicion", "agrupar_sitios")
 # La que propone guardar una medición. El agente que la tiene no trabaja a la vez con otros.
 HERRAMIENTA_DE_CARGA = "registrar_medicion"
+HERRAMIENTA_SITIOS = "listar_sitios"
 # Las que devuelven filas para el Excel. Solo tras una de ellas, con datos, el chat lo ofrece.
 HERRAMIENTAS_EXPORTABLES = ("consultar_mediciones", "consultar_datos_campo", "consultar_mediciones_chat",
                             "consultar_observaciones_grupo")
@@ -36,6 +38,7 @@ TODAS = "todas"
 # umbrales medidos dejarían de valer sin aviso.
 CLASIFICADORES = {"jev": r"jev-\d+\.\d+\.\d+"}
 TEMAS = ("datos", "documentos", "campo", "carga")  # los del puerto; cada uno es también una ruta
+TEMA_DATOS, TEMA_CAMPO = "datos", "campo"
 RUTA_POR_DEFECTO = "por_defecto"
 RUTA_FUERA, RUTA_MIXTA, RUTA_CARGA = "fuera", "mixta", "carga"
 
@@ -122,6 +125,8 @@ _PARECIDO = {"parecido_minimo": Parametro(DECIMAL, 0, 1), "max_terminos": Parame
 PARTES_DE_AGENTE = ("antes", "ajustes")
 PASO_TEMAS = "detectar_temas"  # el que necesita `por_tema`
 PIEZA_DOCUMENTOS = "documentos_previos"
+PIEZA_SITIOS = "sitios_previos"
+PIEZA_GUIAS = "guia_para_otra_cosa"
 PASOS_CON_TEMAS = (PASO_TEMAS, "clasificar_intencion")  # los que dicen qué temas toca la pregunta
 
 
@@ -155,7 +160,9 @@ PIEZAS = {
                          rutas=(RUTA_CARGA,), clasifica=True, en_vez_de="clasificar_intencion"),
     # `marcar_parecidos`: dice de cada término si es el preguntado o solo parecido. Sin ella, no.
     "diccionario_previo": DefPieza("texto", "antes",
-                                   {**_PARECIDO, "marcar_parecidos": Parametro(SI_O_NO, opcional=True)},
+                                   {**_PARECIDO, "marcar_parecidos": Parametro(SI_O_NO, opcional=True),
+                                    # Cuántos entrega si la persona describe algo y ninguno llega al parecido.
+                                    "cercanos_si_describe": Parametro(ENTERO, 1, 5, opcional=True)},
                                    "buscar_diccionario"),
     # Sin las opcionales busca siempre y, si no encuentra, el modelo no se entera. `tema_claro` (con
     # `max_fragmentos_sin_tema`): busca solo si la pregunta es de documentos o si ningún tema llega ahí.
@@ -165,7 +172,16 @@ PIEZAS = {
         "tema_claro": Parametro(DECIMAL, 0.05, 0.95, opcional=True),
         "max_fragmentos_sin_tema": Parametro(ENTERO, 1, 10, opcional=True),
         "max_caracteres": Parametro(ENTERO, 1500, 20_000, opcional=True),
-        "busquedas_despues": Parametro(ENTERO, 0, 5, opcional=True)}, "buscar_documentos"),
+        "busquedas_despues": Parametro(ENTERO, 0, 5, opcional=True),
+        # Con `tema_claro`: busca también si solo «campo» es claro y el diccionario no tiene la expresión,
+        # y entrega lo que llegue a este parecido.
+        "campo_sin_termino": Parametro(DECIMAL, 0, 1, opcional=True),
+        # Una pregunta doble se busca por partes. Sin ella, entera.
+        "por_partes": Parametro(SI_O_NO, opcional=True)}, "buscar_documentos"),
+    # Consulta los sitios del departamento que nombra la pregunta, si toca los datos. Necesita los temas.
+    PIEZA_SITIOS: DefPieza("texto", "antes", {}, HERRAMIENTA_SITIOS),
+    # Qué día es hoy en Colombia, al final del mensaje de la persona.
+    "fecha_de_hoy": DefPieza("texto", "antes", {}),
     "seguimiento_de_registro": DefPieza("texto", "antes", {}, HERRAMIENTA_DE_CARGA),
     "unidad_completa": DefPieza("texto", "ajustes", {}, HERRAMIENTA_DE_CARGA),
     # Cuenta sobre el resultado completo: por eso va antes del recorte. `proyectos` son los nombres
@@ -175,17 +191,63 @@ PIEZAS = {
     # Dice qué lugar se consultó y, con varios y sin datos, que pregunte cuál. Cuenta antes del recorte.
     "lugar_consultado": DefPieza("texto", "ajustes", {"max_opciones": Parametro(ENTERO, 2, 10)}, "listar_sitios",
                                  antes_de="resultados_compactos"),
+    # Con `min_registros` o más del mismo nombre en un mismo punto, consulta el lugar entero en vez de preguntar cuál.
+    "todo_el_lugar": DefPieza("texto", "ajustes", {"min_registros": Parametro(ENTERO, 2, 50),
+                                                  "max_opciones": Parametro(ENTERO, 2, 10)}, "listar_sitios",
+                              antes_de="lugar_consultado"),
     # Deja los fragmentos a menos de `margen` del más parecido, con lo planeado al final, y retira las
     # fuentes de los demás. Va antes del recorte, que junta los repetidos.
     "documentos_relevantes": DefPieza("texto", "ajustes", {"max_fragmentos": Parametro(ENTERO, 1, 10),
                                                           "margen": Parametro(DECIMAL, 0, 1)},
                                       "buscar_documentos", antes_de="resultados_compactos"),
+    # Señala los eventos de los documentos con fecha ya cumplida, para que solo esos vayan en pasado.
+    "eventos_pasados": DefPieza("texto", "ajustes", {}, "buscar_documentos", antes_de="resultados_compactos"),
+    # Si piden cómo hacer algo, el clasificador revisa si cada página de la wiki lo explica (desde `umbral`); la que
+    # no, llega sin sus pasos. Con «datos» o «campo» desde `otro_tema`, la pregunta pide algo más y no se revisa.
+    PIEZA_GUIAS: DefPieza("texto", "ajustes", {"umbral": Parametro(DECIMAL, 0.05, 0.95),
+                                               "otro_tema": Parametro(DECIMAL, 0.05, 0.95)},
+                          "buscar_documentos", clasifica=True, antes_de="resultados_compactos"),
     # Topes de lo que ve el modelo: el Excel, las fuentes y las piezas de salida usan el resultado completo.
     "resultados_compactos": DefPieza("texto", "ajustes", {"max_sitios": Parametro(ENTERO, 1, 50),
                                                          "max_filas": Parametro(ENTERO, 1, 30)}),
     "texto_plano": DefPieza("texto", "salida", {}),
+    # Si preguntan por los departamentos y la respuesta no nombra ninguno, los pone el código.
+    "nombrar_departamentos": DefPieza("texto", "salida", {}),
+    # Si los sitios de un municipio están todos en una vereda y la respuesta no la nombra, la dice.
+    "decir_vereda": DefPieza("texto", "salida", {}),
     "sin_tablas_ni_citas": DefPieza("texto", "salida", {}),
-    "frase_diccionario": DefPieza("texto", "salida", {}),
+    # `solo_de_un_sitio`: no la agrega si se consultó un municipio, una vereda o todo, ni si se pidió el Excel.
+    # `unidad_legible`: «µmol/m²/s» y no «umol_m2_s». `explicada`: dice el nivel y qué es lo
+    # que se puede observar. Sin ellas, como siempre.
+    "frase_diccionario": DefPieza("texto", "salida", {"solo_de_un_sitio": Parametro(SI_O_NO, opcional=True),
+                                                      "unidad_legible": Parametro(SI_O_NO, opcional=True),
+                                                      "explicada": Parametro(SI_O_NO, opcional=True)}),
+    # Si falta algo para registrar, empieza por decirlo, con lo que ya se entendió.
+    "registro_claro": DefPieza("texto", "salida", {}),
+    # Herramientas, parámetros, códigos de unidad y de sitio: con palabras, o fuera.
+    "sin_nombres_internos": DefPieza("texto", "salida", {}),
+    # Quita un contacto o un trámite que ninguna herramienta trajo y una cifra supuesta para un lugar sin datos.
+    "solo_con_fuente": DefPieza("texto", "salida", {}),
+    # Unos valores sobre el límite del diccionario no confirman que pase en todo el lugar, ni de noche si no se sabe.
+    "sin_confirmar_de_mas": DefPieza("texto", "salida", {}),
+    # Datos que no se separan por lugar: dice que son de todo el proyecto si la respuesta lo calla.
+    "decir_que_es_del_proyecto": DefPieza("texto", "salida", {}),
+    # Unas mediciones que no dicen su método no se presentan como de torre o de cámara.
+    "sin_suponer_metodo": DefPieza("texto", "salida", {}),
+    # Pasa la definición del gas o del flujo después del dato, si nadie preguntó qué son. No cambia palabras.
+    "primero_el_dato": DefPieza("texto", "salida", {}),
+    # Pide consultar las mediciones, una vez, si el modelo iba a decir que no hay datos sin haberlos mirado.
+    "mirar_los_datos": DefPieza("texto", "salida", {"umbral": Parametro(DECIMAL, 0.05, 0.95)}),
+    # «Las 10 más recientes son, por ejemplo,» con cuatro valores: «algunas de las».
+    # Qué parte de las palabras de cada frase debe estar en lo consultado. Con menos, se escribe de nuevo sin ella.
+    "solo_de_las_fuentes": DefPieza("texto", "salida", {"respaldo_minimo": Parametro(DECIMAL, 0.05, 0.95)}),
+    "lo_consultado": DefPieza("texto", "salida", {}),
+    "unidades_aparte": DefPieza("texto", "salida", {}),
+    "cuantas_muestra": DefPieza("texto", "salida", {}),
+    # «Condiciones reductoras»: muy poco oxígeno.
+    "palabras_sencillas": DefPieza("texto", "salida", {}),
+    # Quita las frases iguales a otra anterior. De última, para contar lo que agregan las demás.
+    "sin_repetir": DefPieza("texto", "salida", {}),
     "confirmo_con_propuesta": DefPieza("texto", "salida", {}),
     "oferta_excel": DefPieza("texto", "salida", {}),
     # La misma oferta, solo con sesión. `canales_sin_sesion`: dónde se entrega sin ella; [] es en ninguno.

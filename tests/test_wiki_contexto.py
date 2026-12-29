@@ -292,3 +292,49 @@ def test_avisa_de_la_entrada_que_no_coincide(completo):
     sitio, almacen = completo
     r = sincronizador_de(sitio, almacen, ["faq/", "gias/"]).sincronizar()
     assert r.errores == ["WIKI_SECCIONES: «gias/» no coincide con ninguna página"]
+
+
+# ── páginas de tarjetas ────────────────────────────────────────────────────
+
+def _tarjeta(tipo, titulo, texto, fecha, lugar):
+    return (f"<article class='card'><div><span>{tipo}</span> <h3>{titulo}</h3> <p>{texto}</p> <div><span><span>📅</span>"
+            f"{fecha}</span> <span><span>📍</span>{lugar}</span></div></div></article>")
+
+
+@pytest.fixture
+def tarjetas(entorno):
+    """Como las publica MkDocs: el índice pierde los <article> y todas quedan pegadas."""
+    sitio, almacen, _, sincronizador = entorno
+    sitio.paginas = {"conocimiento/cursos/": ("Cursos", (
+        "Lo que viene. Diplomado Diplomado 100 horas <p>Para comunidades.</p> 📅Próximamente 📍Presencial Curso Dinámicas "
+        "del carbono <p>Para profesionales &amp; docentes.</p> 📅Septiembre 2026 📍Leticia Fin."))}
+    sitio.enlaces["conocimiento/cursos/"] = "<article><h1>Cursos</h1>" + _tarjeta(
+        "Diplomado", "Diplomado 100 horas", "Para comunidades.", "Próximamente", "Presencial") + _tarjeta(
+        "Curso", "Dinámicas del carbono", "Para profesionales &amp; docentes.", "Septiembre 2026", "Leticia") + "</article>"
+    return sitio, almacen, sincronizador
+
+
+def test_cada_tarjeta_queda_aparte_y_no_se_pierde_nada(tarjetas):
+    _, almacen, sincronizador = tarjetas
+    sincronizador.sincronizar()
+    texto = "\n".join(almacen.datos[BASE + "conocimiento/cursos/"])
+    assert ("Lo que viene.\n\nDiplomado 100 horas\nDiplomado\nPara comunidades.\n"
+            "Fecha de Diplomado 100 horas: Próximamente\nLugar de Diplomado 100 horas: Presencial\n\n") in texto
+    assert ("\n\nDinámicas del carbono\nCurso\nPara profesionales & docentes.\n"
+            "Fecha de Dinámicas del carbono: Septiembre 2026\nLugar de Dinámicas del carbono: Leticia\n\nFin.") in texto
+
+
+def test_una_tarjeta_que_no_esta_en_el_indice_no_cambia_la_pagina(tarjetas):
+    sitio, almacen, sincronizador = tarjetas
+    sitio.enlaces["conocimiento/cursos/"] = "<article>" + _tarjeta("Otro", "Otro", "No está.", "x", "y") + "</article>"
+    sincronizador.sincronizar()
+    assert "📍Presencial Curso Dinámicas" in almacen.datos[BASE + "conocimiento/cursos/"][0]
+
+
+def test_si_no_se_puede_leer_la_pagina_queda_lo_que_habia(tarjetas):
+    sitio, almacen, sincronizador = tarjetas
+    sincronizador.sincronizar()
+    antes = almacen.datos[BASE + "conocimiento/cursos/"]
+    sitio.caidas.add(BASE + "conocimiento/cursos/")
+    assert sincronizador.sincronizar().actualizadas == []
+    assert almacen.datos[BASE + "conocimiento/cursos/"] == antes

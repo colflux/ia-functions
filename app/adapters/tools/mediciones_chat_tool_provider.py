@@ -226,7 +226,7 @@ class MedicionesChatToolProvider(ToolProvider):
         else:
             faltan.append("fecha")
 
-        sitio_obj = None
+        sitio_obj, candidatos = None, []
         if not str(a.get("sitio") or "").strip():
             faltan.append("sitio")
         else:
@@ -255,6 +255,7 @@ class MedicionesChatToolProvider(ToolProvider):
                 "recibido": recibido,
                 "faltan": [PREGUNTAS[f] for f in faltan],
                 "problemas": problemas,
+                **({"opciones_de_sitio": [self._etiqueta(s) for s in candidatos]} if candidatos else {}),
                 "nota": ("Pregunta a la persona solo lo que falta o está mal, en un único mensaje breve. "
                          "Cuando responda, vuelve a llamar a registrar_medicion con TODOS los datos, "
                          "los anteriores y los nuevos."),

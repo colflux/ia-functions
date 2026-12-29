@@ -24,6 +24,11 @@ Ya no puedes pedir más herramientas: responde ahora, en el formato que se te pi
 tienes en esta conversación. Di qué no encontraste o no alcanzaste a consultar. No inventes datos ni escribas \
 llamadas a herramientas."""
 
+INDICACION_ESCRITAS = """\
+Escribiste consultas y resultados dentro de la respuesta: no se ejecutaron y esos datos no son reales. Si te falta un \
+dato, llama a la herramienta. Si no, responde solo con los resultados que ya tienes en esta conversación, sin escribir \
+llamadas ni JSON."""
+
 # Lo que escribe un modelo que imita el protocolo de herramientas, según de cuál lo haya aprendido.
 _PROTOCOLO = re.compile(
     r"<\|\w+\|>|</?(?:\w+:)?(?:tool_calls?|tool_use|function_calls?|function=|invoke\b)|\[/?TOOL_CALLS?\]"
@@ -48,12 +53,28 @@ def llamada_escrita(texto: str, disponibles: Iterable[ToolSpec]) -> bool:
         return False  # lo que entrega un agente de una mixta: puede citar una consulta como fuente
     disponibles = list(disponibles)
     plano = texto.replace("\\_", "_")  # en Markdown, el guion bajo a veces va escapado
-    if _PROTOCOLO.search(plano) or (_NOMBRE_EN_JSON.search(plano) and _ARGUMENTOS_EN_JSON.search(plano)):
+    if consultas_escritas(texto) or _PROTOCOLO.search(plano) \
+            or (_NOMBRE_EN_JSON.search(plano) and _ARGUMENTOS_EN_JSON.search(plano)):
         return True
     nombres = "|".join(map(re.escape, {*HERRAMIENTAS, *HERRAMIENTAS_OCULTAS, *(t.name for t in disponibles)}))
     return bool(re.search(rf"\b(?:{nombres})(?:\(|\W{{0,3}}\s*\{{)|<(?:{nombres})\b"
                           rf"|\b(?:action|acción|tool|function)\W{{1,5}}(?:{nombres})\b", plano, re.IGNORECASE)
                 ) or _solo_argumentos(plano, disponibles)
+
+
+def consultas_escritas(texto: str) -> bool:
+    """Dos JSON pegados al empezar una línea: `{"limit": 1}{"mediciones": […]}`. El modelo escribió la consulta y
+    se inventó el resultado. Quitar el JSON no basta: lo que sigue cuenta como cierto lo inventado."""
+    decodificador = json.JSONDecoder()
+    for llave in _LLAVE_AL_EMPEZAR.finditer(texto):
+        inicio = llave.start(1)
+        try:
+            datos, largo = decodificador.raw_decode(texto[inicio:inicio + _MAX_ARGUMENTOS])
+        except (ValueError, RecursionError):
+            continue
+        if datos and _OTRO_JSON.match(texto, inicio + largo):
+            return True
+    return False
 
 
 def sin_restos(reply: ModelReply | None, disponibles: Iterable[ToolSpec]) -> ModelReply | None:
@@ -83,6 +104,7 @@ def _es_argumentos(datos: Any, disponibles: Iterable[ToolSpec]) -> bool:
 # Una línea que empieza con el cerco de un bloque de código (```json), o nada: el JSON va en su propia línea.
 _ABRE = re.compile(r"(?:^|\n)[ \t]*(?P<cerco>```[\w-]*[ \t]*\n[ \t]*)?\Z")
 _LLAVE_AL_EMPEZAR = re.compile(r"^[ \t]*(\{)", re.MULTILINE)  # un JSON solo en su línea empieza así
+_OTRO_JSON = re.compile(r'[ \t]*\{\s*"')
 _MAX_ARGUMENTOS = 2000  # los argumentos de una llamada son cortos: no se lee más allá
 _CIERRA = re.compile(r"[ \t]*(?P<cerco>\n[ \t]*```)?[ \t]*(?=\n|\Z)")
 

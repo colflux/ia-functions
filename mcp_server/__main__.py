@@ -5,6 +5,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP
 
 from mcp_server.config import MCP_PORT
+from mcp_server.tools.lugares import agrupar_sitios
 from mcp_server.tools.mediciones import consultar_promedio, consultar_ultima_medicion
 from mcp_server.tools.datos import consultar_datos_campo
 from mcp_server.tools.mediciones_gei import consultar_mediciones
@@ -51,6 +52,8 @@ app.add_tool(consultar_mediciones)
 app.add_tool(consultar_datos_campo)
 app.add_tool(consultar_promedio)
 app.add_tool(consultar_ultima_medicion)
+# La usa el código del asistente (app/domain/services/piezas/todo_el_lugar.py), que no se la ofrece al modelo.
+app.add_tool(agrupar_sitios)
 
 if __name__ == "__main__":
     app.run(transport="streamable-http")

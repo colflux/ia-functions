@@ -224,7 +224,8 @@ def describir_auxiliares() -> str:
 
 
 def herramientas_correctas(pregunta: Pregunta, usadas: list[str],
-                           auxiliares: dict[str, tuple[str, ...] | None] | None = None) -> bool | None:
+                           auxiliares: dict[str, tuple[str, ...] | None] | None = None,
+                           pedidas: list[str] | None = None) -> bool | None:
     """None si la pregunta no restringe herramientas; si no, si lo usado es aceptable.
 
     Lo usado debe contener todo alguno de los conjuntos aceptados ([] = ninguna
@@ -232,12 +233,18 @@ def herramientas_correctas(pregunta: Pregunta, usadas: list[str],
     también usado. Una auxiliar que el conjunto aceptado nombra sí se exige. ``auxiliares``
     reemplaza a las vigentes (p. ej. las que registró la corrida, al volver a revisarla).
 
+    ``pedidas`` son las que pidió el modelo; las demás de ``usadas`` las consultó el código por su
+    cuenta (p. ej. la búsqueda previa en documentos). Lo que hizo el código vale para completar el
+    conjunto aceptado, pero nunca sobra: solo se le cuenta como de más lo que pidió el modelo. None
+    (una corrida que no lo registró) = todas cuentan como pedidas por el modelo.
+
     Una herramienta prohibida hace fallar aunque sea auxiliar, también buscar_diccionario:
-    ``tools_used`` no distingue si la añadió el diccionario previo o la pidió el modelo, y
-    el banco solo la prohíbe a propósito (p. ej. para medir que el diccionario previo no
+    aquí no se distingue si la añadió el código o la pidió el modelo, porque el banco solo
+    la prohíbe a propósito (p. ej. para medir que el diccionario previo no
     se dispare en una pregunta de datos). Así se mide el bot completo, como en producción.
     """
     usadas_set = set(usadas)
+    decididas = usadas_set if pedidas is None else set(pedidas)
     if usadas_set & set(pregunta.herramientas_prohibidas):
         return False
     if pregunta.herramientas_aceptadas is None:
@@ -249,7 +256,7 @@ def herramientas_correctas(pregunta: Pregunta, usadas: list[str],
         requisitos = auxiliares.get(nombre, ())
         return nombre in auxiliares and (requisitos is None or bool(usadas_set.intersection(requisitos)))
 
-    return any(set(c) <= usadas_set and all(tolerada(h) for h in usadas_set - set(c))
+    return any(set(c) <= usadas_set and all(tolerada(h) for h in decididas - set(c))
                for c in pregunta.herramientas_aceptadas)
 
 

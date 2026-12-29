@@ -26,13 +26,14 @@ from app.adapters.tools.mcp_tool_provider import McpToolProvider, SIN_RESPUESTA
 from app.config import settings
 from mcp_server.__main__ import MAX_HERRAMIENTAS_A_LA_VEZ, ServidorEnHilos, app as servidor_mcp
 from mcp_server.tools.datos import consultar_datos_campo
+from mcp_server.tools.lugares import agrupar_sitios
 from mcp_server.tools.mediciones import consultar_promedio, consultar_ultima_medicion
 from mcp_server.tools.mediciones_gei import consultar_mediciones
 from mcp_server.tools.sitios import listar_sitios
 
 RAIZ = Path(__file__).resolve().parents[1]
 HERRAMIENTAS = (listar_sitios, consultar_mediciones, consultar_datos_campo, consultar_promedio,
-                consultar_ultima_medicion)
+                consultar_ultima_medicion, agrupar_sitios)
 DEMORA = 0.5
 ESPERA_MAXIMA = 20
 
@@ -190,7 +191,9 @@ def test_el_modelo_ve_lo_mismo_que_antes(cliente):
     assert [t["name"] for t in esperadas] == [fn.__name__ for fn in HERRAMIENTAS]
     assert declaraciones(servidor_mcp) == esperadas
     por_http = [(s.name, s.description, s.parameters) for s in cliente.list_tools()]
-    assert por_http == [(t["name"], t["description"], t["inputSchema"]) for t in esperadas]
+    assert por_http == [(t["name"], t["description"], t["inputSchema"]) for t in esperadas
+                        if t["name"] not in cliente.ocultas]
+    assert "agrupar_sitios" in [t["name"] for t in esperadas] and cliente.ocultas == ["agrupar_sitios"]
 
 
 def test_un_error_de_la_herramienta_llega_igual(cliente, backend):

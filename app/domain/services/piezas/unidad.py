@@ -46,6 +46,14 @@ def dijo_la_unidad(unidad: str, textos: Iterable[str]) -> bool:
     return any(_POR_AREA.search(t) for t in textos) and any(_POR_TIEMPO[base].search(t) for t in textos)
 
 
+def base_dicha(unidad: str, textos: Iterable[str]) -> str | None:
+    """Lo que la persona sí dijo de esa unidad («nmol»), aunque le falten el área y el tiempo; None si no la dijo."""
+    base = _base(unidad)
+    if base is None or not any(_CADENAS[base].search(_legible(t)) for t in textos):
+        return None
+    return {"umol": "µmol"}.get(base, base)
+
+
 def unica_completa(texto: str) -> str | None:
     """La unidad completa que nombra el texto; None si no nombra ninguna o nombra varias."""
     texto = _legible(texto)

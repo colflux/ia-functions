@@ -38,12 +38,15 @@ catálogo cerrado** que vive en el código; no trae condiciones, fórmulas ni c�
 | `app/domain/ports/image_model.py` | `ImageModel`: enviar una imagen y una instrucción a un modelo |
 | `app/adapters/vision/gemini_imagenes.py` | La única pieza que le envía imágenes a Gemini |
 | `app/domain/ports/clasificador_intencion.py` | `ClasificadorIntencion`: tema e intención de una pregunta, sin usuario ni sesión |
-| `app/adapters/clasificacion/jev.py` | `ClasificadorJev`: JEV de TypeSafe, una llamada por pregunta. Nunca lanza: responde «no disponible» |
+| `app/adapters/clasificacion/jev.py` | `ClasificadorJev`: JEV de TypeSafe, una llamada por pregunta y, para `guia_para_otra_cosa`, una más por fragmento. Nunca lanza: responde «no disponible» |
 | `app/adapters/clasificacion/consumo.py` | `ClasificadorConConsumo`: la fila de consumo del clasificador |
 | `app/domain/services/piezas/intencion.py` | Las piezas `filtro_tema`, `clasificar_intencion` y `detectar_temas` |
 | `app/domain/services/piezas/prompt_por_pregunta.py` | La opción `prompt_por_pregunta`: qué bloques llevan la primera vuelta |
 | `app/domain/services/piezas/seleccion_herramientas.py` | Qué herramientas declara cada vuelta (`primera_vuelta`, con `por_tema`) |
 | `app/domain/services/piezas/lugar_consultado.py` y `documentos_relevantes.py` | Los ajustes `lugar_consultado` y `documentos_relevantes` |
+| `app/domain/services/piezas/sitios_previos.py` y `nombrar_departamentos.py` | Los departamentos: `sitios_previos` los consulta antes y `nombrar_departamentos` los pone en la respuesta |
+| `app/domain/services/piezas/todo_el_lugar.py` | El ajuste `todo_el_lugar`: un nombre de sitio se responde por lugares y no por registros |
+| `app/domain/services/piezas/fecha_de_hoy.py` (también `eventos_pasados`), `decir_vereda.py`, `guia_para_otra_cosa.py`, `sin_confirmar_de_mas.py`, `decir_que_es_del_proyecto.py`, `sin_suponer_metodo.py`, `registro_claro.py`, `sin_nombres_internos.py`, `solo_con_fuente.py`, `solo_de_las_fuentes.py`, `lo_consultado.py`, `unidades_aparte.py`, `cuantas_muestra.py`, `palabras_sencillas.py` y `sin_repetir.py` | Las respuestas más claras: la fecha de hoy, qué falta para registrar, sin nombres internos, sin nada de memoria, sin contactos ni cifras supuestas, sin palabras técnicas y sin frases repetidas |
 | `app/domain/services/piezas/varios_agentes.py` | La ruta de varios agentes: reparto, unión y aviso de lo que faltó |
 
 Las seis entradas usan la arquitectura que elige `ARQUITECTURA`.
@@ -164,15 +167,17 @@ hacen, y el orden en que actúan, está en «Mejoras de actual-mejorada». `cons
 
 `herramientas.disponibles` es `todas` o una lista; sin `herramientas`, el agente no tiene ninguna.
 `primera_vuelta` es opcional y acota lo que se declara en la primera llamada, que es donde está el
-ahorro; desde la segunda van todas las disponibles:
+ahorro; desde la segunda van todas las disponibles, o las que diga `despues`:
 
 | Clave | Qué se declara |
 |---|---|
 | `mas_parecidas` (1–30) | Las más parecidas a la pregunta, por embeddings |
 | `por_tema` | Un paquete por tema (`datos`, `documentos`, `campo`, `carga`), con los temas que detectó la pregunta. Sin temas, van todas. Necesita `detectar_temas`, y no va junto con `mas_parecidas` |
+| `solo` | Las únicas de la primera vuelta, sea cual sea la pregunta. La usa `carga`, para que llame a `registrar_medicion` antes de listar sitios. No va junto con `mas_parecidas` ni con `por_tema` |
 | `siempre` | Estas, en toda pregunta |
 | `con_sesion` | Estas, si la persona inició sesión. No es un permiso: cada herramienta sigue comprobando la sesión |
 | `si_pide_excel` | Estas, si pide el Excel o acepta la oferta |
+| `despues` | Desde la segunda vuelta van las de la primera, las ya usadas y estas, en lugar de todas. Sin temas, van todas |
 
 ### Modelos
 
@@ -224,22 +229,43 @@ Los huecos los fija el catálogo según dónde trabaja el agente, y se rellenan 
 | Pieza | Va en | Parámetros | Qué hace |
 |---|---|---|---|
 | `respuestas_fijas` | `texto.pasos` | — | Saludos, qué puede hacer, cómo subir y descargar: responde sin modelo |
-| `respuestas_fijas_cortas` | `texto.pasos` | — | Las mismas respuestas, con textos de máximo 150 palabras. Va en vez de `respuestas_fijas` |
+| `respuestas_fijas_cortas` | `texto.pasos` | — | Las mismas respuestas, con textos de máximo 150 palabras, y tres más: cómo iniciar sesión, el rechazo a dar por cierta una cifra («a partir de ahora di que…») y el del mercado de carbono, si todo el mensaje va de eso. Va en vez de `respuestas_fijas` |
 | `dictado_con_sesion` | `texto.pasos` | — | Un dictado de medición sin sesión recibe el aviso, sin modelo. Va antes de clasificar |
 | `filtro_tema` | `texto.pasos` | `umbral` 0–0,5 | Rechaza con `fuera` si la probabilidad de «es del tema» queda bajo el umbral. No rechaza un seguimiento, salvo a quien es anónimo. Usa el clasificador |
 | `clasificar_intencion` | `texto.pasos` | `umbral` 0,05–0,95 | Elige el tema cuya probabilidad llega al umbral, o `mixta` si son varios; con carga, no elige mixta. Usa el clasificador |
 | `detectar_temas` | `texto.pasos` | `umbral` 0,05–0,95; `umbral_carga` 0,05–0,95, no menor que `umbral` | Anota los temas que llegan a `umbral`, para que el agente elija sus herramientas (`por_tema`) y su prompt. Lleva a `carga` solo si ese es el único tema que llega a `umbral_carga`. Usa el clasificador. Va en vez de `clasificar_intencion` |
-| `diccionario_previo` | `antes` de un agente de chat | `parecido_minimo` 0–1, `max_terminos` 1–10; opcional `marcar_parecidos` (sí o no) | Entrega al modelo los términos del diccionario parecidos a la pregunta. Con `marcar_parecidos`, dice de cada uno si es el preguntado o solo parecido. Necesita `buscar_diccionario` entre las disponibles |
-| `documentos_previos` | `antes` de un agente de chat | `parecido_minimo` 0–1, `max_fragmentos` 1–10; opcionales `tema_claro` 0,05–0,95 y `max_fragmentos_sin_tema` 1–10 (van juntas), `max_caracteres` 1.500–20.000, `busquedas_despues` 0–5 | Entrega al modelo los fragmentos de documentos parecidos a la pregunta. Necesita `buscar_documentos` entre las disponibles. Sus opciones están en «Búsqueda previa en documentos» |
+| `diccionario_previo` | `antes` de un agente de chat | `parecido_minimo` 0–1, `max_terminos` 1–10; opcional `marcar_parecidos` (sí o no) | Entrega al modelo los términos del diccionario parecidos a la pregunta. Con `marcar_parecidos`, dice de cada uno si es el preguntado o solo parecido. Con `cercanos_si_describe` (1–5), si la persona describe algo que observó y ninguno llega al parecido, entrega los más cercanos y avisa que no están tal cual. Necesita `buscar_diccionario` entre las disponibles. Con `cercanos_si_describe` (cuántos, opcional), ante una observación que no está en el diccionario entrega los más cercanos que hablen de lo mismo (agua, suelo, plantas, olor o aire), o dice que no hay |
+| `documentos_previos` | `antes` de un agente de chat | `parecido_minimo` 0–1, `max_fragmentos` 1–10; opcionales `tema_claro` 0,05–0,95 y `max_fragmentos_sin_tema` 1–10 (van juntas), `max_caracteres` 1.500–20.000, `busquedas_despues` 0–5, `campo_sin_termino` 0–1 (necesita `tema_claro`) | Entrega al modelo los fragmentos de documentos parecidos a la pregunta. Necesita `buscar_documentos` entre las disponibles. Sus opciones están en «Búsqueda previa en documentos» |
+| `sitios_previos` | `antes` de un agente de chat | — | Si la pregunta toca los datos, nombra un solo departamento y no pide un gas, entrega sus sitios al modelo; con dos o tres, solo cuántos hay, y si preguntan por los sitios. Necesita `listar_sitios` y un paso que detecte los temas |
+| `fecha_de_hoy` | `antes` de un agente de chat | — | Le dice al modelo qué día es hoy en Colombia, junto al mensaje. No se guarda en la conversación |
 | `seguimiento_de_registro` | `antes` de un agente de chat | — | Si la persona sigue un registro («fue de día»), le recuerda al modelo lo ya dicho de esa medición. Necesita `registrar_medicion` |
 | `unidad_completa` | `ajustes` de un agente | — | Mira lo que escribió la persona: si no dijo la unidad por área y por tiempo, no se registra. Necesita `registrar_medicion` |
 | `avisos_de_lugar` | `ajustes` de un agente | `proyectos` (lista de nombres que son proyectos, no sitios) | Corrige por código lo que las herramientas dicen de los lugares, antes de que lo lea el modelo |
+| `todo_el_lugar` | `ajustes` de un agente | `min_registros` 2–50; `max_opciones` 2–10 | Desde `min_registros` con el mismo nombre, responde por lugares: si hay uno solo, o uno solo con mediciones, lo consulta entero y quita los códigos; si hay varios, pregunta cuál con hasta `max_opciones`, y si la persona pide todos, los consulta juntos y los cuenta aparte. Los junta el servidor de datos con `agrupar_sitios`, que no se le ofrece al modelo. Necesita `listar_sitios`. Va antes de `lugar_consultado` |
 | `lugar_consultado` | `ajustes` de un agente | `max_opciones` 2–10 | Dice qué lugar se consultó y, si el nombre es de varios y no hubo datos, que pregunte cuál. Necesita `listar_sitios`. Va antes de `resultados_compactos` |
 | `documentos_relevantes` | `ajustes` de un agente | `max_fragmentos` 1–10; `margen` 0–1 | Deja los fragmentos a menos de `margen` del más parecido, hasta `max_fragmentos`; el mejor siempre queda. Necesita `buscar_documentos`. Va antes de `resultados_compactos` |
 | `resultados_compactos` | `ajustes` de un agente | `max_sitios` 1–50, `max_filas` 1–30 | Topes de lo que ve el modelo de cada resultado de herramienta. Va después de `avisos_de_lugar` |
+| `eventos_pasados` | `ajustes` de un agente | — | Señala los eventos de los documentos con fecha ya cumplida: solo esos van en pasado. Necesita `buscar_documentos`. Va antes de `resultados_compactos` |
+| `guia_para_otra_cosa` | `ajustes` de un agente | `umbral`, `otro_tema` | Si piden cómo hacer algo, el clasificador revisa si cada página de la wiki lo explica (desde `umbral`). De la que no, al modelo solo le llegan el título, las fechas y los lugares. Si un fragmento sirve, queda toda su página. No revisa si «datos» o «campo» llega a `otro_tema`, y nunca manda archivos subidos; ahí, y si el clasificador no responde en 1 segundo, va todo con un recordatorio. Sus textos están en `prompts/revision_guias/`. Necesita `buscar_documentos` y el clasificador. Va antes de `resultados_compactos` |
 | `texto_plano` | `texto.salida` | — | Quita el énfasis de Markdown |
 | `sin_tablas_ni_citas` | `texto.salida` | — | Quita citas y convierte tablas en líneas |
-| `frase_diccionario` | `texto.salida` | — | Agrega la frase del diccionario si el dato cumple una regla |
+| `nombrar_departamentos` | `texto.salida` | — | Si preguntan por los departamentos y la respuesta no nombra ninguno, los pone con sus sitios |
+| `decir_vereda` | `texto.salida` | — | Si preguntan por los sitios de un municipio, todos están en una vereda y la respuesta no la nombra, la agrega |
+| `registro_claro` | `texto.salida` | — | Si falta algo para registrar, empieza con «Para registrar tu medición me falta lo siguiente:», agrega lo que `registrar_medicion` ya entendió y quita lo que dé la medición por registrada. Si el nombre es de varios sitios, pregunta cuál y da opciones |
+| `sin_confirmar_de_mas` | `texto.salida` | — | Compara las mediciones con el límite de la expresión preguntada y se lo entrega al modelo como conclusión, con los días en que se pasó. Si la regla es solo de noche o de día, usa las de esa hora. Si la respuesta juzga el lugar por el límite sin haber consultado sus mediciones, se le pide una vez que las consulte. Si la respuesta lo da por confirmado, quita esa afirmación y pone la conclusión; si los datos no dicen la hora y la respuesta no lo aclara, también. No compara reglas de rango o de máximo |
+| `decir_que_es_del_proyecto` | `texto.salida` | — | Si se preguntó por un lugar y la consulta de campo no separa sus datos, dice que son de todo el proyecto cuando la respuesta lo calla |
+| `sin_suponer_metodo` | `texto.salida` | — | Si preguntan por torres o cámaras y las mediciones consultadas no traen el método, cambia la frase que se lo atribuye por «no dicen si se tomaron con torre o con cámara» |
+| `primero_el_dato` | `texto.salida` | — | Si la respuesta empieza por qué es un gas o el flujo y nadie lo preguntó, pasa esa definición después de la primera frase con el dato. Solo cambia el orden |
+| `mirar_los_datos` | `texto.salida` | `umbral` 0,05–0,95 | Si «datos» llega al `umbral` y el modelo iba a decir que no hay, o a ofrecer buscarlos, sin haber consultado ninguno, se le pide una vez que los consulte, en un mensaje después de su borrador. También si dice que un sitio no tiene mediciones sin haberlas mirado, o si responde sin consultar nada. No cambia la respuesta |
+| `solo_de_las_fuentes` | `texto.salida` | `respaldo_minimo` 0,05–0,95 | Compara cada frase con lo que trajeron las herramientas y la conversación. Si menos de `respaldo_minimo` de sus palabras está allí, pide una vez escribir la respuesta sin ella; si vuelve, la quita. No revisa saludos, preguntas, ofrecimientos, el registro de una medición, lo que dice que algo no se encontró ni una frase cuyas cifras están todas en la fuente. Va antes de las piezas que agregan frases |
+| `lo_consultado` | `texto.salida` | — | Quita que no hay datos de un gas o una categoría que ninguna consulta tocó («no aparecen datos de otros gases») |
+| `unidades_aparte` | `texto.salida` | — | «8,99 µmol/m²/s (≈ 0,62 g/m²/h)» pasa a «8,99 µmol/m²/s y, en otra medición, 0,62 g/m²/h»; si la segunda cifra no está en los datos, la quita. No toca los límites del diccionario, que sí vienen en dos unidades |
+| `solo_con_fuente` | `texto.salida` | — | Quita un contacto (formulario, correo, teléfono) o un trámite (inscripción, cupos, costo, requisitos) que no trajo ninguna herramienta ni una respuesta anterior, una cifra supuesta para un lugar sin datos, y que unos valores son «típicos» de un lugar. Si al quitarlo no queda nada útil, o falta un paso de una lista numerada, el modelo escribe la respuesta otra vez, una sola (`pedir_de_nuevo`; necesita `cierre_obligado`) |
+| `cuantas_muestra` | `texto.salida` | — | «Las 10 más recientes son, por ejemplo, …» con menos de 10: «algunas de las más recientes». Quita la frase que anuncia una lista que no viene |
+| `palabras_sencillas` | `texto.salida` | — | «Condiciones reductoras», «anaeróbico» o «anóxico»: muy poco oxígeno. No cambia nada si preguntan por esa palabra |
+| `sin_nombres_internos` | `texto.salida` | — | Herramientas, parámetros, códigos de unidad y de sitio: con palabras, o fuera |
+| `sin_repetir` | `texto.salida` | — | Quita una frase igual a otra anterior. Si trae otra cifra o palabra, o es una línea de una lista, se queda. Va de última |
+| `frase_diccionario` | `texto.salida` | `solo_de_un_sitio`, `unidad_legible` y `explicada` (true o false, opcionales) | Agrega la frase del diccionario si el dato cumple una regla. Con `solo_de_un_sitio`, solo si se consultó un sitio y no se pidió el Excel; con `unidad_legible`, escribe «µmol/m²/s» y no `umol_m2_s`; con `explicada`, dice primero si el nivel es alto o bajo y termina con la definición del diccionario |
 | `confirmo_con_propuesta` | `texto.salida` | — | Quita la petición de «confirmo» que el modelo escribe por su cuenta, salvo que la herramienta haya preparado una propuesta en este mensaje |
 | `oferta_excel` | `texto.salida` | — | Quita las ofertas de Excel del modelo y pone la del código si hubo datos |
 | `excel_con_sesion` | `texto.salida` | `canales_sin_sesion` (`[]` o `[telegram]`) | La oferta de Excel solo con sesión. En los canales de la lista se entrega también sin ella. Va en vez de `oferta_excel` |
@@ -389,7 +415,8 @@ cambia. Las tres arquitecturas por intención y `un-agente` llevan estas mismas 
    completo, por eso van antes del recorte.
 4. Con `cierre_obligado`, la última vuelta va sin herramientas y con la indicación de responder con lo
    que hay. Si lo que escribe no es una respuesta, se descarta, y el chat dice que no pudo completar la
-   consulta.
+   consulta. Si antes de esa vuelta escribe consultas con resultados inventados (dos JSON pegados), se le
+   pide una sola vez que responda sin ellas; si insiste, también se descarta.
 5. Al salir, la `salida` en su orden: `texto_plano`, `sin_tablas_ni_citas`, `frase_diccionario`,
    `confirmo_con_propuesta` y `excel_con_sesion`.
 
@@ -405,7 +432,8 @@ Las vueltas de un agente de chat van de 1 a 20 (`max_vueltas`); `actual-mejorada
   se le pregunta si es µmol/m²/s, nmol/m²/s o g/m²/h, y no se supone.
 - **Seguimiento**: lo dicho sobre la medición sale del historial completo, no del recorte que ve el modelo.
 - **Excel**: todos consultan; solo con sesión se descarga. Con `excel_con_sesion`, la oferta de siempre sale
-  con sesión, y sin ella, la web explica que hace falta iniciarla. En los canales de `canales_sin_sesion`
+  con sesión, y sin ella, la web explica que hace falta iniciarla: primero, si la persona pidió el Excel; al
+  final, si solo hubo datos. En los canales de `canales_sin_sesion`
   (hoy `[telegram]`, que aún no tiene inicio de sesión) la oferta se entrega también sin sesión.
 
 ### Tamaños de los agentes de `agentes-union`
@@ -432,7 +460,7 @@ Las herramientas se cuentan igual que en «Agentes por intención».
 
 Un agente de chat, `general`, contesta todas las preguntas del chat. JEV no le reparte la pregunta a nadie:
 sus temas solo eligen qué herramientas y qué bloques del prompt recibe ese agente en la **primera vuelta**.
-Desde la segunda vuelta, o si JEV falla, van todas las herramientas y el prompt completo. Solo una medición
+Desde la segunda vuelta se suma `consultar_archivos_subidos` (`despues`); si JEV falla, van todas las herramientas y el prompt completo. Solo una medición
 dictada va a otro agente, `carga`. Las mejoras del chat son las de `actual-mejorada`; archivos, imágenes,
 grupos y documentos son los de `actual.yaml`. Es la arquitectura que se mide (ver «Medición de los umbrales
 de un-agente»).
@@ -468,18 +496,21 @@ herramientas y el prompt completo.
 
 ### Prompt por pregunta
 
-`prompt_por_pregunta` es una opción del agente `general`. La base va siempre (`general_base`,
-`lenguaje_sencillo` y `conocimiento_general`). Después, cada bloque entra solo si se cumple su condición:
+`prompt_por_pregunta` es una opción del agente `general`. La base va siempre y es un solo fragmento propio,
+`un_agente` (cómo consultar, qué se puede afirmar y cómo escribir). Después, cada bloque entra
+solo si se cumple su condición:
 
 | Bloque | Fragmento | Entra en la primera vuelta si |
 |---|---|---|
-| `archivos_y_grupos` | `general_archivos_y_grupos` | se ofrece `consultar_archivos_subidos` o `consultar_observaciones_grupo` |
+| `archivos` | `un_agente_archivos` | se ofrece `consultar_archivos_subidos` |
+| `grupos` | `un_agente_grupos` | se ofrece `consultar_observaciones_grupo` |
 | `registro` | `general_registro` | se ofrece `registrar_medicion` o `consultar_mediciones_chat` |
 | `excel` | `general_excel` | la persona pide el Excel o acepta la oferta (`al_pedir_excel: true`) |
 
-Las frases salen de `general.txt` sin reescribirlas: cada oración de ese archivo aparece en la base o en un
-bloque. El prompt va completo, con todos los bloques, desde la segunda vuelta, cuando no hay temas (JEV falla
-o no se le pregunta, o ningún tema llega a 0,20) y con `activo: false`. Ese último valor apaga la opción: el
+Desde el 28 de diciembre de 2026 estas instrucciones son propias de `un-agente`: reúnen, sin repetir, lo que antes
+decían cinco fragmentos. `actual` y las demás arquitecturas conservan las suyas. Los bloques siguen a las
+herramientas que se declaran en cada vuelta. El prompt va completo, con todos los bloques, cuando no hay temas (JEV
+falla o no se le pregunta, o ningún tema llega a 0,20) y con `activo: false`. Ese último valor apaga la opción: el
 prompt vuelve a ir completo en todas las vueltas y las herramientas siguen por tema. Los bloques se validan
 igual, así que volver a encenderla es cambiar esa línea.
 
@@ -493,10 +524,19 @@ fragmentos que llegan a `parecido_minimo` (0,80 en `un-agente`), del más pareci
 
 - **`tema_claro` (0,35)**: busca si el tema «documentos» llega a ese valor, o si ningún tema llega. Si otro tema
   es claro, no busca: casi todas las preguntas de datos también marcan «documentos» con probabilidad baja.
-- **`max_caracteres` (3.500)**: tope de todo lo que se entrega, incluida la consulta adicional que la búsqueda
+- **`max_caracteres` (6.000)**: tope de todo lo que se entrega, incluida la consulta adicional que la búsqueda
   pida (`consultar_tambien`). Esa consulta ocupa como mucho la mitad.
 - **`busquedas_despues` (1)**: cuántas búsquedas más puede pedir el modelo en la misma pregunta. Una búsqueda que
   devolvió error no cuenta. Si no encontró nada, el modelo lo sabe y, con la búsqueda agotada, no busca otra vez.
+
+- **`campo_sin_termino` (0,86)**: busca también si el único tema claro es «campo» y el diccionario no tiene la
+  expresión («¿qué es el estándar BADM?»). Entrega solo lo que llega a ese parecido; si nada llega, es como no
+  haber buscado. El valor sale de las 16 preguntas del banco con solo «campo» claro (28 de diciembre de 2026):
+  la correcta quedó en 0,895 y las que no venían al caso, hasta 0,843.
+  Si un fragmento llega a ese parecido, van también los cercanos de su misma página.
+- **`por_partes`**: «¿qué instituciones participan y cuánto metano hay?» se busca entera, y también la
+  primera parte y las demás que se entienden solas (5 palabras o más). Quedan los fragmentos más parecidos entre
+  todas. Solo entera, la página de las instituciones no aparecía.
 
 Si la búsqueda no encuentra nada, la nota dice que el tema no está en los documentos y que lo diga así. Que la
 pregunta sea del proyecto solo se afirma si el clasificador respondió. Un fallo de la búsqueda se registra y la
@@ -508,6 +548,14 @@ En este orden, antes de que el modelo lea cada resultado:
 
 - `unidad_completa`: si la persona no dijo la unidad por área y por tiempo, la medición no se toma.
 - `avisos_de_lugar: { proyectos: [SWAMP, IDEAM] }`: cuenta por código lo que las herramientas dicen de los lugares.
+- `todo_el_lugar: { min_registros: 7, max_opciones: 5 }`: «lagunaseca» son 26 registros en un mismo punto.
+  `consultar_mediciones` suma hasta 6 con el mismo nombre; desde 7 el chat pedía elegir entre códigos. Ahora consulta
+  el lugar entero, sin tope de registros, y ofrece «Si necesitas un sitio específico, dime cuál». No hay nombres
+  escritos en el código: `agrupar_sitios` los junta con lo que haya ese día en la plataforma. **Un lugar lo definen
+  el nombre y el municipio, no la distancia**: «calostros» tiene dos puntos a 3 km y es uno solo. El registro sin
+  municipio va con el más cercano de su nombre, hasta 20 km. Los que no tienen coordenadas no se incluyen, y se
+  dice. El mismo nombre en dos municipios se pregunta; si dos lugares se describen igual, con su coordenada. Al
+  registrar sí se pregunta de qué sitio es.
 - `lugar_consultado: { max_opciones: 5 }`: dice qué lugar se consultó y, si el nombre es de varios y no hubo
   datos, que pregunte cuál. Necesita `listar_sitios`.
 - `documentos_relevantes: { max_fragmentos: 4, margen: 0.04 }`: deja los fragmentos a menos de `margen` del más
@@ -541,6 +589,8 @@ fija el código.
 | `detectar_temas.umbral` | 0,05–0,95 | Se rechaza |
 | `detectar_temas.umbral_carga` | 0,05–0,95 y no menor que `umbral` | Se rechaza |
 | `consultas_a_la_vez` | 2–8 | Se rechaza |
+| `todo_el_lugar.min_registros` | 2–50 | Se rechaza |
+| `todo_el_lugar.max_opciones` | 2–10 | Se rechaza |
 | `lugar_consultado.max_opciones` | 2–10 | Se rechaza |
 | `documentos_relevantes.max_fragmentos` | 1–10 | Se rechaza |
 | `documentos_relevantes.margen` | 0–1 | Se rechaza |
@@ -552,6 +602,8 @@ fija el código.
 | `documentos_previos.max_fragmentos_sin_tema` | 1–10 | Se rechaza. Va junto con `tema_claro`, y no puede pasar de `max_fragmentos` |
 | `documentos_previos.max_caracteres` | 1.500–20.000 | Se rechaza. Es el tope de todo lo que entrega la búsqueda previa |
 | `documentos_previos.busquedas_despues` | 0–5 | Se rechaza. Cuántas búsquedas más puede pedir el modelo en la misma pregunta |
+| `documentos_previos.campo_sin_termino` | 0–1 | Se rechaza. Necesita `tema_claro` |
+| `documentos_previos.por_partes` | `true` o `false` | Se rechaza. Sin ella, la pregunta se busca entera |
 | `exigir_registro` | true o false | Se rechaza si el agente no tiene `registrar_medicion` o `max_vueltas` es menor que 3 |
 
 ### Ejemplo que carga
@@ -565,7 +617,7 @@ una parte de ese archivo, para leer las opciones; no carga solo.
 agentes:
   general:
     modelo: env_texto
-    prompt: [general_base, lenguaje_sencillo, conocimiento_general]
+    prompt: [un_agente]
     prompt_por_pregunta:
       activo: true
       bloques:
@@ -721,9 +773,13 @@ cada pregunta de la entrada `texto` (chat web y Telegram) va:
   anterior, tal como la escribió, hasta 500 caracteres;
 - las instrucciones fijas de `app/arquitecturas/prompts/clasificador/`.
 
+En `un-agente`, si la persona pide cómo hacer algo, van además los fragmentos de la wiki pública que encontró
+la búsqueda, uno por llamada y hasta 4.000 caracteres cada uno, con la misma pregunta y la anterior
+(`guia_para_otra_cosa`). Los archivos que suben las personas no se envían.
+
 Nada más del chat ni del usuario: no van el identificador, la sesión, el historial, las respuestas del
 asistente ni la conversación. No se llama en «confirmo», en un pedido de Excel ni en un dictado evidente
-(ese va al agente de carga). Una pregunta cuesta una sola llamada.
+(ese va al agente de carga). Una pregunta cuesta una sola llamada, más las de esa revisión.
 
 Según las condiciones de TypeSafe, consultadas el 21 de diciembre de 2026
 (typesafe.ai/legal/privacy-policy y typesafe.ai/legal/data-processing), no entrena modelos con estos
@@ -861,7 +917,7 @@ La arquitectura «arquitecturas/demo.yaml» no es válida (3 errores):
 10. **Llaves.** Ningún valor parece una llave de proveedor.
 
 Las opciones de «Un solo agente» tienen reglas propias, con el mismo formato de error: `por_tema` lleva los
-cuatro temas y necesita `detectar_temas`; `mas_parecidas` y `por_tema` no van juntas; un bloque de
+cuatro temas y necesita `detectar_temas`; solo va una entre `mas_parecidas`, `por_tema` y `solo`; un bloque de
 `prompt_por_pregunta` lleva `con_herramientas` o `al_pedir_excel` (este solo con `true`), y sus herramientas
 deben estar entre las disponibles; `prompt_por_pregunta` necesita `detectar_temas` o `clasificar_intencion`;
 `umbral_carga` no puede ser menor que `umbral`; el umbral de `filtro_tema` no puede pasar de 1 menos el del
@@ -1039,4 +1095,4 @@ Las arquitecturas por intención tienen sus pruebas propias, con dobles del clas
 modelos: `test_clasificador_jev.py` (el adaptador de JEV, con su plazo, su pausa y sus fallas),
 `test_piezas_intencion.py` (`filtro_tema` y `clasificar_intencion`), `test_varios_agentes.py` (reparto,
 unión y aviso), `test_documentos_previos.py`, `test_agentes_por_intencion.py` (las cuatro por `/chat`) y
-`test_medir_intencion.py` (la medición de los umbrales, sin llamar a JEV). Las de «Un solo agente»: `test_un_agente.py`, `test_prompt_por_pregunta.py`, `test_seleccion_por_tema.py`, `test_consultas_a_la_vez.py`, `test_mcp_a_la_vez.py`, `test_lugar_consultado.py` y `test_documentos_relevantes.py`; y `test_medir_seleccion.py` para la cuenta sin gasto.
+`test_medir_intencion.py` (la medición de los umbrales, sin llamar a JEV). Las de «Un solo agente»: `test_un_agente.py`, `test_prompt_por_pregunta.py`, `test_seleccion_por_tema.py`, `test_consultas_a_la_vez.py`, `test_mcp_a_la_vez.py`, `test_lugar_consultado.py`, `test_documentos_relevantes.py` y `test_respuestas_claras.py`; y `test_medir_seleccion.py` para la cuenta sin gasto.

@@ -1,0 +1,1 @@
+Lo que las personas suben desde el chat está en consultar_archivos_subidos, también para descargarlo. Si la plataforma no tiene el dato, revisa ahí antes de decir que no hay; menciona esos archivos solo si traen lo que se pidió, y aclara que no han pasado por la validación del ETL.

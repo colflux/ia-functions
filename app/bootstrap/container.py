@@ -35,7 +35,7 @@ from app.adapters.vectorstore.pgvector_store import PgVectorStore
 from app.adapters.web.descarga_publica import descargar
 from app.adapters.vision.gemini_imagenes import GeminiImagenes
 from app.config import parsed_mcp_servers, settings
-from app.domain.arquitectura.catalogo import ENV_IMAGENES, ENV_TEXTO, PROVEEDOR_IMAGENES
+from app.domain.arquitectura.catalogo import ENV_IMAGENES, ENV_TEXTO, PIEZA_GUIAS, PROVEEDOR_IMAGENES
 from app.domain.arquitectura.definicion import (
     Agente, Arquitectura, ErrorArquitectura, PerfilClasificador, PerfilModelo,
 )
@@ -234,6 +234,8 @@ def huella_arquitectura(definicion: Arquitectura) -> str:
     archivos += [CARPETA / HERRAMIENTAS / f"{f}.yaml" for f in sorted(cortas)]
     if definicion.clasificador:
         archivos += sorted((CARPETA / PROMPTS / "clasificador").glob("*.txt"))
+    if any(p.nombre == PIEZA_GUIAS for a in definicion.agentes.values() for p in a.ajustes):
+        archivos += sorted((CARPETA / PROMPTS / "revision_guias").glob("*.txt"))
     huella = hashlib.sha256()
     for archivo in archivos:
         contenido = archivo.read_bytes()

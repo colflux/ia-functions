@@ -35,6 +35,7 @@ _POR_NUMERO = re.compile(
 _NIVELES = {"vereda": "una vereda", "municipio": "un municipio", "departamento": "un departamento"}
 _INDICADOS = {"vereda": ("la vereda", "indicada"), "municipio": ("el municipio", "indicado"),
               "departamento": ("el departamento", "indicado")}
+LUGAR_COMPLETO = "lugar_completo"  # la pone todo_el_lugar: ya se resolvió, no hay que elegir
 _MAX_BUSQUEDA = 50  # lo más que entrega listar_sitios
 _MAX_NOMBRE = 80  # lo que se copia del nombre buscado
 
@@ -51,6 +52,7 @@ class LugarConsultado(Ajuste):
         # Con coordenadas se consulta el punto, no el nombre. `por_proyecto` no miró ningún sitio.
         # Sin respuesta del servidor, preguntarle otra vez solo haría esperar el plazo de nuevo.
         if (not buscado or argumentos.get("latitud") is not None or "por_proyecto" in resultado
+                or LUGAR_COMPLETO in resultado
                 or resultado.get("sin_respuesta")):
             return resultado
         numero = _POR_NUMERO.fullmatch(buscado)

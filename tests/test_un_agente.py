@@ -16,7 +16,6 @@ from test_agentes_por_intencion import DICTADO, NO_ES_DE_AQUI, NUEVAS, RECHAZO, 
 from test_orquestador_caracterizacion import dice, fuente, pide
 from test_piezas_intencion import Clasificador
 from test_piezas_intencion import dice as clasifica
-from test_prompt_general_partido import GENERAL, TOTAL_FRASES, frases
 from test_prompt_por_pregunta import Modelo, fragmento, preguntar
 
 from app.adapters.arquitectura.cargador import CARPETA, arquitecturas_disponibles, cargar_arquitectura
@@ -33,6 +32,7 @@ from app.domain.services.piezas.diccionario_previo import EL_MISMO, NOTA_NO_ESTA
 from app.domain.services.piezas.diccionario_previo import NOTA as NOTA_DICCIONARIO
 from app.domain.services.piezas.documentos_previos import BUSCAR_COMPLETA, ES_DEL_PROYECTO, NOTA, SIN_RESULTADOS
 from app.domain.services.piezas.registro import AVISO_SESION, AVISO_UNIDAD, INDICACION_REGISTRO
+from app.domain.services.piezas.registro_claro import APERTURA
 from app.domain.services.piezas.respuestas_fijas_cortas import BIENVENIDA_CORTA, RespuestasFijasCortas
 from app.domain.services.piezas.turno import Turno
 from app.domain.services.tool_registry import ToolRegistry
@@ -45,17 +45,18 @@ PAQUETES = {
     "campo": set(),
     "carga": {"registrar_medicion", "consultar_mediciones_chat"},
 }
-ARCHIVOS, REGISTRO, EXCEL = "general_archivos_y_grupos", "general_registro", "general_excel"
+ARCHIVOS, GRUPOS, REGISTRO, EXCEL = "un_agente_archivos", "un_agente_grupos", "general_registro", "general_excel"
+DESPUES = {"consultar_archivos_subidos"}  # lo que se agrega desde la segunda vuelta
 
 
-FIJA = ("general_base", "lenguaje_sencillo", "conocimiento_general")
+FIJA = ("un_agente",)
 
 
 def prompt(*bloques):
     return "\n\n".join(map(fragmento, [*FIJA, *bloques]))
 
 
-COMPLETO = prompt(ARCHIVOS, REGISTRO, EXCEL)
+COMPLETO = prompt(ARCHIVOS, GRUPOS, REGISTRO, EXCEL)
 
 
 @pytest.fixture
@@ -82,8 +83,14 @@ def test_dos_agentes_de_chat_y_el_de_carga_es_el_de_agentes():
     rutas = definicion.entradas["texto"].rutas
     assert {nombre: r.agente for nombre, r in rutas.items()} == {"fuera": None, "carga": "carga",
                                                                  "por_defecto": "general"}
-    # Solo cambia que no contesta un registro sin llamar a la herramienta; nadie más trae esa opción.
-    assert replace(definicion.agentes["carga"], exigir_registro=False) == cargar_arquitectura("agentes").agentes["carga"]
+    # Cambia que no contesta un registro sin llamar a la herramienta (nadie más trae esa opción), que sabe qué día es
+    # hoy, que empieza por lo que falta y que en la primera vuelta no lista sitios.
+    suyo, otro = definicion.agentes["carga"], cargar_arquitectura("agentes").agentes["carga"]
+    assert suyo.fragmentos == (*otro.fragmentos, "registro_claro")
+    assert [p.nombre for p in suyo.antes] == ["fecha_de_hoy", *(p.nombre for p in otro.antes)]
+    assert replace(suyo, exigir_registro=False, fragmentos=otro.fragmentos, prompt=otro.prompt, antes=otro.antes,
+                   herramientas=replace(suyo.herramientas, primera_vuelta=None)) == otro
+    assert suyo.herramientas.primera_vuelta.solo == ("registrar_medicion", "consultar_mediciones_chat")
     assert [(nombre, a.nombre) for nombre in arquitecturas_disponibles()
             for a in cargar_arquitectura(nombre).agentes.values() if a.exigir_registro] == [("un-agente", "carga")]
     primera = definicion.agentes["general"].herramientas.primera_vuelta
@@ -91,37 +98,61 @@ def test_dos_agentes_de_chat_y_el_de_carga_es_el_de_agentes():
     assert {t: set(p) - FIJAS for t, p in primera.por_tema.items()} == PAQUETES
 
 
-def test_el_conocimiento_general_va_en_la_parte_fija_y_solo_en_un_agente():
-    con_el = {(nombre, agente.nombre) for nombre in arquitecturas_disponibles()
-              for agente in cargar_arquitectura(nombre).agentes.values() if "conocimiento_general" in agente.fragmentos}
-    assert con_el == {("un-agente", "general")}
+def test_sus_instrucciones_son_propias_y_ninguna_deja_responder_de_memoria():
+    """Decisión de Juan (28 de diciembre de 2026): solo con sus fuentes."""
+    assert "Única excepción" not in COMPLETO and "responde breve lo que se sabe" not in COMPLETO
     assert cargar_arquitectura("un-agente").agentes["general"].fragmentos[:len(FIJA)] == FIJA  # después, los bloques
     assert re.findall(r"(\d+(?: a \d+)?) palabras", COMPLETO) == ["120"]  # un solo tope, con todos los bloques
+
+
+@pytest.mark.parametrize("regla", [
+    "No inventes, estimes ni calcules cifras", "conversiones de unidades", "Si no trae unidad, dilo",
+    "Lo que significa una expresión de campo sale solo del diccionario", "SWAMP e IDEAM son proyectos, no sitios",
+    "No inventes funciones, botones, secciones, niveles de acceso, correos ni formularios", "nunca de memoria", "ni aclarando que es conocimiento general",
+    "el mercado de carbono, no se responde", "Nunca digas que no tienes algo sin haberlo consultado",
+    "no es el dato de un lugar", "La primera frase responde lo que se preguntó",
+])
+def test_al_acortarlas_no_se_perdio_ninguna_regla_de_las_que_evitan_inventar(regla):
+    assert regla in fragmento("un_agente")
+
+
+def test_son_mas_cortas_que_las_de_antes():
+    """Van en todas las llamadas: con las de actual-mejorada.yaml y sus agregados eran 6.815 caracteres."""
+    assert len(fragmento("un_agente")) < 5000
 
 
 # ── qué recibe en cada vuelta ──────────────────────────────────────────────
 
 @pytest.mark.parametrize("temas,bloques", [
     (("datos",), (REGISTRO,)),                      # su paquete trae consultar_mediciones_chat
-    (("documentos",), (ARCHIVOS,)),
+    (("documentos",), (ARCHIVOS, GRUPOS)),
     (("campo",), ()),
-    (("datos", "documentos"), (ARCHIVOS, REGISTRO)),
+    (("datos", "documentos"), (ARCHIVOS, GRUPOS, REGISTRO)),
     (("datos", "carga"), (REGISTRO,)),
 ])
 def test_cada_pregunta_recibe_las_fijas_y_los_paquetes_de_sus_temas(chat, temas, bloques):
     chat.clasificacion = jev(*temas)
     chat.guion(general=[pide(("listar_sitios", {})), dice("Listo.")])
     assert chat.preguntar("pregunta de prueba")["answer"] == "Listo."
-    assert vueltas(chat) == [("general", FIJAS.union(*(PAQUETES[t] for t in temas)), prompt(*bloques)),
-                             ("general", set(HERRAMIENTAS), COMPLETO)]
+    primeras = FIJAS.union(*(PAQUETES[t] for t in temas))
+    segundos = [b for b in (ARCHIVOS, GRUPOS, REGISTRO) if b in {ARCHIVOS, *bloques}]
+    assert vueltas(chat) == [("general", primeras, prompt(*bloques)), ("general", primeras | DESPUES, prompt(*segundos))]
     assert len(chat.clasificadas) == 1
+
+
+def test_la_que_pide_sin_que_se_le_ofrezca_se_ejecuta_y_sigue_declarada(chat):
+    chat.clasificacion = jev("campo")
+    chat.guion(general=[pide(("consultar_promedio", {})), pide(("listar_sitios", {})), dice("Listo.")])
+    assert "consultar_promedio" in chat.preguntar("pregunta de prueba")["herramientas"]
+    assert [v[1] for v in vueltas(chat)] == [FIJAS, FIJAS | DESPUES | {"consultar_promedio"}] + [
+        FIJAS | DESPUES | {"consultar_promedio"}]
 
 
 def test_con_sesion_va_siempre_la_de_los_grupos(chat):
     chat.clasificacion = jev("campo")
     chat.guion(general=[dice("Listo.")])
     chat.preguntar("pregunta de prueba", SESION)
-    assert vueltas(chat) == [("general", FIJAS | {"consultar_observaciones_grupo"}, prompt(ARCHIVOS))]
+    assert vueltas(chat) == [("general", FIJAS | {"consultar_observaciones_grupo"}, prompt(GRUPOS))]
 
 
 @pytest.mark.parametrize("temas,agente", [
@@ -138,7 +169,9 @@ def test_solo_se_desvia_lo_que_es_carga_y_nada_mas(chat, temas, agente):
 def test_un_dictado_evidente_va_a_carga_sin_llamar_a_jev(chat):
     chat.guion(carga=[pide((REGISTRAR, DICHO)), dice("¿Fue de día o de noche?")])
     chat.preguntar(DICTADO, SESION)
-    assert [v[:2] for v in vueltas(chat)] == [("carga", SUYAS["carga"])] * 2 and not chat.clasificadas
+    # En la primera no puede listar sitios: registrar_medicion es quien reconoce cuál es.
+    assert [v[:2] for v in vueltas(chat)] == [("carga", SUYAS["carga"] - {"listar_sitios"}), ("carga", SUYAS["carga"])]
+    assert not chat.clasificadas
 
 
 # ── un registro no se contesta sin la herramienta que lo prepara ───────────
@@ -155,6 +188,12 @@ def reintentos(chat):
     return [n for n, e in enumerate(chat.envios) if INDICACION_REGISTRO in e["prompt"]]
 
 
+def pregunta(r):
+    """Lo que preguntó el modelo, entre lo que agrega registro_claro."""
+    assert r["answer"].startswith(f"{APERTURA}\n\n")
+    return r["answer"].removeprefix(f"{APERTURA}\n\n").partition("\n\nHasta ahora entendí: ")[0]
+
+
 def registro_abierto(chat, texto=DICTADO, respuesta="¿La medición fue de día o de noche?"):
     chat.conversaciones.mensajes += [Message("user", texto), Message("assistant", respuesta)]
 
@@ -167,7 +206,7 @@ def test_un_dictado_pregunta_solo_lo_que_falta_y_al_completarlo_sale_el_resumen(
     resultado = chat.envios[-1]["mensajes"][-1].tool_result
     assert resultado["faltan"] == faltan and resultado["problemas"] == []  # ni el sitio ni sus coordenadas
     assert ("avisos" in resultado) == (FALTA_UNIDAD in faltan) and resultado.get("avisos", [AVISO_UNIDAD]) == [AVISO_UNIDAD]
-    assert r["answer"] == " ".join(faltan) and r["pendiente_de_confirmacion"] is None
+    assert pregunta(r) == " ".join(faltan) and r["pendiente_de_confirmacion"] is None
     assert reintentos(chat) == [1] and len(chat.envios) == 3
     # Lo que iba a contestar no le llega a la persona ni queda en la conversación.
     assert all(POR_SU_CUENTA.text != m.text for e in chat.envios for m in e["mensajes"])
@@ -196,18 +235,18 @@ def test_hay_un_solo_reintento_aunque_insista(chat, segunda, queda):
     chat.guion(carga=[POR_SU_CUENTA, segunda])
     r = chat.preguntar(DICTADO, SESION)
     assert len(chat.envios) == 2 and reintentos(chat) == [1]
-    assert r["answer"] == queda and r["pendiente_de_confirmacion"] is None and not chat.base.filas
+    assert pregunta(r) == queda and r["pendiente_de_confirmacion"] is None and not chat.base.filas
 
 
 def test_consultar_los_sitios_no_reemplaza_a_la_herramienta(chat):
     chat.guion(carga=[pide(("listar_sitios", {"texto": "105"})), POR_SU_CUENTA, pide((REGISTRAR, DICHO)), dice(FALTA_LUZ)])
-    assert chat.preguntar(DICTADO, SESION)["answer"] == FALTA_LUZ
+    assert pregunta(chat.preguntar(DICTADO, SESION)) == FALTA_LUZ
     assert reintentos(chat) == [2] and len(chat.envios) == 4
 
 
 def test_en_el_reintento_puede_consultar_antes_y_sigue_siendo_uno(chat):
     chat.guion(carga=[POR_SU_CUENTA, pide(("listar_sitios", {"texto": "105"})), dice("¿Cuál sitio?")])
-    assert chat.preguntar(DICTADO, SESION)["answer"] == "¿Cuál sitio?"
+    assert pregunta(chat.preguntar(DICTADO, SESION)) == "¿Cuál sitio?"
     assert len(chat.envios) == 3
 
 
@@ -247,7 +286,7 @@ def test_lo_que_sigue_el_registro_si_lo_exige(chat, texto):
     registro_abierto(chat)
     chat.clasificacion = jev("carga")
     chat.guion(carga=[dice("¿Cuál sitio?"), pide((REGISTRAR, DICHO)), dice(FALTA_LUZ)])
-    assert chat.preguntar(texto, SESION)["answer"] == FALTA_LUZ
+    assert pregunta(chat.preguntar(texto, SESION)) == FALTA_LUZ
     assert reintentos(chat) == [1]
 
 
@@ -301,7 +340,7 @@ def entregado(chat):
     (Clasificacion(causa="caído"), 2),
     (probabilidades(datos=0.9), 0),
     (probabilidades(datos=0.92, documentos=0.25), 0),              # así salen casi todas las de solo datos
-    (probabilidades(campo=0.8), 0),
+    (probabilidades(datos=0.9, campo=0.8), 0),
 ])
 def test_cuando_se_busca_antes_y_cuanto_se_entrega(chat, clasificacion, cuantos):
     chat.clasificacion = clasificacion
@@ -377,7 +416,7 @@ def test_los_topes_se_cambian_en_el_yaml(tmp_path):
     shutil.copytree(CARPETA, carpeta, ignore=shutil.ignore_patterns("*.py", "__pycache__"))
     archivo = carpeta / "un-agente.yaml"
     texto = archivo.read_text(encoding="utf-8")
-    for antes, despues in (("parecido_minimo: 0.80", "parecido_minimo: 0.875"), ("max_caracteres: 3500", "max_caracteres: 1500"),
+    for antes, despues in (("parecido_minimo: 0.80", "parecido_minimo: 0.875"), ("\n          max_caracteres: 6000", "\n          max_caracteres: 1500"),
                            ("busquedas_despues: 1", "busquedas_despues: 0"), ("tema_claro: 0.35", "tema_claro: 0.95")):
         assert texto.count(antes) == 1
         texto = texto.replace(antes, despues)
@@ -423,7 +462,7 @@ def test_si_jev_falla_responde_el_general_con_todo(abrir, jev_caido):  # noqa: F
 # ── el prompt por pregunta, apagado ────────────────────────────────────────
 
 @pytest.mark.parametrize("tema", ["datos", "documentos", "campo"])
-def test_apagado_el_general_recibe_todas_las_frases_de_general_txt_en_todas_las_vueltas(tmp_path, tema):
+def test_apagado_el_general_recibe_el_prompt_completo_en_todas_las_vueltas(tmp_path, tema):
     carpeta = tmp_path / "arquitecturas"
     shutil.copytree(CARPETA, carpeta, ignore=shutil.ignore_patterns("*.py", "__pycache__"))
     archivo = carpeta / "un-agente.yaml"
@@ -435,11 +474,9 @@ def test_apagado_el_general_recibe_todas_las_frases_de_general_txt_en_todas_las_
                               clasificador=Clasificador(clasifica(**{tema: 0.9})), usuarios=MagicMock(),
                               definicion=cargar_arquitectura("un-agente", carpeta))
     assert preguntar(motor).ruta == "por_defecto"
-    todas = frases(GENERAL.read_text(encoding="utf-8"))
-    assert len(todas) == TOTAL_FRASES and len(modelo.prompts) == 3
+    assert len(modelo.prompts) == 3
     for recibido in modelo.prompts:
         assert recibido.removesuffix(f"\n\n{INDICACION_CIERRE}") == COMPLETO
-        assert not [f for f in todas if f not in recibido]
     # Las herramientas se siguen eligiendo por tema (el doble no registra todas).
     assert set(modelo.recibido[0]["ofrecidas"]) == (FIJAS | PAQUETES[tema]) & set(car.CATALOGO)
 

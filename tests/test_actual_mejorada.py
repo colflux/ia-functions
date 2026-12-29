@@ -209,7 +209,7 @@ def test_s02_sin_sesion_no_prepara_el_excel_y_dice_que_hace_falta(mundo, nombre)
     r = consultar(chat, nombre, "quiero descargar los datos de Guatavita en Excel",
                   ("consultar_mediciones", {"municipio": "Villa Inventada", "exportar": True}),
                   tema="general", responde="Hay 12 mediciones. Tu Excel está listo.")
-    assert (r["answer"], r["descargas"]) == (f"Hay 12 mediciones.\n\n{SIN_SESION}", [])
+    assert (r["answer"], r["descargas"]) == (f"{SIN_SESION}\n\nHay 12 mediciones.", [])
     assert "exportar" not in visto(chat) and not chat.clasificadas
 
 

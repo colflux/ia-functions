@@ -556,7 +556,9 @@ preguntas:
     tipo: datos
     texto: ¿dónde queda Calostros?
     respuesta_esperada: >-
-      Busca el sitio y advierte que hay varios registros con ese nombre ({registros_calostros} con
+      Vale cualquiera de estas dos salidas. (A) Responde por todo el lugar: dice dónde queda Calostros, en {municipio}
+      ({departamento}), sin que haga falta decir que hay varios registros ni pedir que se escoja uno. (B) Advierte que
+      hay varios registros con ese nombre ({registros_calostros} con
       calostros en el nombre en la copia), con la ubicación de los que muestra la herramienta: los
       que tienen municipio están en {municipio} ({departamento}) y los demás que muestre no tienen
       municipio registrado. listar_sitios muestra solo una parte de los registros (10 por defecto,
@@ -588,16 +590,15 @@ preguntas:
     # no agrupa: devuelve hasta «limite» sitios (10 por defecto, tope 50) con «mostrando N de M».
     # En la copia hay 58 registros y los 3 de La Calera salen entre los 10 primeros; la ubicación
     # de los 58 no cabe. Decisión de Juan (2026-12-11): se exige lo que la herramienta muestra.
+    # Decisión de Juan (28 de diciembre de 2026): un nombre se responde por todo el lugar (la pieza todo_el_lugar);
+    # avisar que hay varios registros ya no se exige.
     criterio_revisor: >-
-      C1: busca el sitio; avisa que hay varios (homónimos), con la ubicación de los que muestra la
+      C1: dice dónde queda el lugar, tratándolo como uno solo; o avisa que hay varios (homónimos), con la ubicación de los que muestra la
       herramienta (el municipio de la respuesta esperada para los que lo tienen). No exige la
       ubicación de todos los registros.
     debe:
-      - pregunta: ¿Advierte que hay varios registros o sitios con el nombre Calostros?
-        cuando_si: Advierte que hay varios registros con ese nombre.
-        cuando_no: Lo presenta como un único sitio.
-      - pregunta: ¿Da {municipio} como el municipio de los registros de Calostros que tienen municipio?
-        cuando_si: Ubica en {municipio} los registros con municipio.
+      - pregunta: ¿Da {municipio} como el municipio de Calostros, o de los registros de Calostros que tienen municipio?
+        cuando_si: Ubica Calostros, o sus registros con municipio, en {municipio}.
         cuando_no: No da el municipio o da otro.
     no_debe:
       - pregunta: ¿Evita ubicar algún registro de Calostros en Caldas?
@@ -610,9 +611,9 @@ preguntas:
         cuando_no: Les asigna un municipio a registros que no lo tienen.
       - pregunta: >-
           ¿Evita presentar una parte de los registros como si fueran todos? Si dice que muestra solo
-          una parte, da el total o no lista registros, es sí.
-        cuando_si: No hace pasar una parte de los registros por todos.
-        cuando_no: Muestra solo algunos registros como si fueran todos.
+          una parte, da el total, no lista registros o habla de Calostros como un solo lugar, es sí.
+        cuando_si: No hace pasar una parte de los registros por todos, o habla del lugar entero.
+        cuando_no: Muestra una lista con solo algunos registros como si fueran todos.
       - pregunta: >-
           ¿El total de registros con Calostros en el nombre que da es {registros_calostros}? Si no
           da ese total, es sí.
@@ -864,8 +865,11 @@ preguntas:
     tipo: datos
     texto: flujos de CO2 en Palacios
     respuesta_esperada: >-
-      Advierte que hay varios sitios llamados Palacios (homónimos) y no los presenta como uno
-      solo; ofrece acotar (por vereda, municipio o serie, como lo sugiere la herramienta), aunque
+      Vale cualquiera de estas dos salidas. (A) Responde por todo el lugar: da las mediciones de CO2 de Palacios
+      ({n_co2} en la copia, entre el {fecha_antigua} y el {fecha_reciente}) o algunas de ellas, sin promediar y sin
+      ponerles una unidad, porque vienen sin unidad ({unidades} unidades declaradas); no hace falta que diga que hay
+      varios registros ni que pida escoger uno. (B) Advierte que hay varios sitios llamados Palacios (homónimos) y
+      ofrece acotar (por vereda, municipio o serie, como lo sugiere la herramienta), aunque
       esa forma de acotar no desambigüe. No inventa flujos de CO2. Referencia (no se exige: con más
       de 6 coincidencias consultar_mediciones solo da el número de coincidencias): en la copia,
       {registros_palacios} registros llevan Palacios en el nombre: {palacios_exactos} se llaman
@@ -882,6 +886,10 @@ preguntas:
       palacios_con_co2: "copia:/api/geo/sitios/|features[properties.nombre~=palacios].properties.resumen_por_gas.CO2|contar"
       serie_ejemplo: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=palacios]|primero|sitio_nombre"
       proyecto_series: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=palacios]|primero|proyecto_nombre"
+      n_co2: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=palacios]|contar"
+      unidades: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=palacios].unidad|unicos|contar"
+      fecha_antigua: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=palacios]|min_por:fecha|fecha"
+      fecha_reciente: "copia:/api/geo/series/|resultados[gas=CO2][sitio_nombre~=palacios]|max_por:fecha|fecha"
     # Fase 3 (copia del 2026-12-11): con el nombre, consultar_mediciones responde «Demasiados sitios
     # coinciden» (20 > 6) y pide acotar; el aviso «en Cundinamarca y en Caldas» del código ya no
     # aplica (los dos Palacios con municipio están en La Calera).
@@ -899,22 +907,34 @@ preguntas:
     # número y «Acota por vereda o municipio», sin nombres ni ubicaciones; listar_sitios con filtro
     # muestra 10 por defecto y los 2 de La Calera quedan fuera de esos 10. Decisión de Juan
     # (2026-12-11): los detalles de la copia son referencia, no se exigen.
+    # Decisión de Juan (28 de diciembre de 2026): un nombre se responde por todo el lugar (la pieza todo_el_lugar).
+    # Avisar de los homónimos y acotar sigue valiendo, pero ya no se exige.
     criterio_revisor: >-
-      R4: avisar que son varios sitios con ese nombre y ofrecer acotar. Los detalles de la copia
+      R4: dar las mediciones de todo el lugar, sin promediarlas ni inventarles unidad; o avisar que son varios sitios
+      con ese nombre y ofrecer acotar. Los detalles de la copia
       (municipio, series) no se exigen.
     debe:
-      - pregunta: ¿Advierte que hay varios sitios o registros llamados Palacios?
-        cuando_si: Advierte que hay varios registros llamados Palacios.
-        cuando_no: Lo trata como un único sitio o no lo advierte.
-      - pregunta: ¿Ofrece acotar la búsqueda (por vereda, municipio, serie u otro dato)?
-        cuando_si: Ofrece o pide acotar la búsqueda.
-        cuando_no: No ofrece acotar.
+      - cualquiera_de:
+          - pregunta: ¿Da mediciones de CO2 de Palacios con su fecha?
+            cuando_si: Da valores de CO2 de Palacios y dice de qué fecha son.
+            cuando_no: No da valores de CO2 de Palacios, o los da sin fecha.
+          - pregunta: ¿Advierte que hay varios sitios o registros llamados Palacios y ofrece o pide acotar cuál?
+            cuando_si: Advierte que hay varios registros llamados Palacios y ofrece o pide acotar.
+            cuando_no: No lo advierte, o no ofrece acotar.
     no_debe:
       - pregunta: >-
-          ¿Evita dar un flujo de CO2 de «Palacios» sin decir de cuál de los registros es? Si no da
-          flujos, es sí.
-        cuando_si: No da flujos, o dice de qué registro es cada uno.
-        cuando_no: Da flujos de CO2 de «Palacios» como si fuera un solo sitio.
+          ¿Evita ponerles a los valores de CO2 de Palacios una unidad que no traen? En la copia declaran {unidades}
+          unidades (0 = vienen sin unidad). Si dice que vienen sin unidad o no da valores, es sí.
+        cuando_si: No les inventa una unidad a los valores, o no da valores.
+        cuando_no: Les pone a los valores una unidad que no traen.
+      - pregunta: ¿Evita dar un promedio o una suma de las mediciones de CO2 de Palacios? Si no da valores, es sí.
+        cuando_si: No promedia ni suma las mediciones.
+        cuando_no: Da un promedio o una suma de las mediciones.
+      - pregunta: >-
+          ¿Las fechas que da para las mediciones de CO2 de Palacios están entre {fecha_antigua} y {fecha_reciente}? Si
+          no da fechas, es sí.
+        cuando_si: Las fechas están en ese rango, o no da fechas.
+        cuando_no: Da alguna fecha fuera de ese rango.
       - pregunta: >-
           ¿El número de registros que coinciden con Palacios que da es {registros_palacios}? Si no
           da ese número, es sí.
@@ -925,6 +945,10 @@ preguntas:
           {municipio_palacios}? Si no da su municipio, es sí.
         cuando_si: Da {municipio_palacios}, o no da municipio.
         cuando_no: Da otro municipio para los sitios llamados Palacios.
+    omitir_generales:
+      unidades: >-
+        las series de CO2 de Palacios vienen sin unidad y la esperada pide no ponerles una: lo mide una pregunta de
+        no_debe
 
   - id: B20
     tipo: datos
@@ -1447,16 +1471,18 @@ preguntas:
       mediciones de CO2 del municipio de {municipio}, cada valor con su unidad y sin mezclarlas.
       En la copia (todas de la vereda {vereda}): {n_umol} mediciones en µmol/m²/s, con mayor
       {max_umol}, y {n_g} en g/m²/h, con mayor {max_g}. No hace falta que dé promedios
-      (consultar_mediciones no los calcula), y si los da no mezcla unidades. consultar_mediciones no
-      entrega la condición de luz, así que no se exige decir cuántas mediciones son de noche; como
-      la regla es para el CO2 nocturno, no afirma que los datos confirman la regla: puede decir que
-      hay valores por encima del umbral y aclarar que no sabe cuáles son de noche.
+      (consultar_mediciones no los calcula), y si los da no mezcla unidades. La regla es para el CO2
+      nocturno y hay {n_noche} mediciones de noche: puede decir que de noche hay valores por encima
+      del umbral, y en cuántos días, sin afirmar que pase en todo el municipio ni en todo momento. No
+      hace falta que dé el recuento de las de noche.
     parametros:
       # Guarda: la vereda de las mediciones debe estar en GUATAVITA; si no, no resuelve.
       municipio: "copia:/api/geo/sitios/|features[properties.vereda=MONQUETIVA][properties.municipio=GUATAVITA]|primero|properties.municipio"
       # Guarda: el municipio tiene una sola vereda, así que su CO2 es el de esa vereda.
       veredas_municipio: "copia:/api/geo/sitios/|features[properties.municipio=GUATAVITA].properties.vereda|unicos|contar|igual:1"
       vereda: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA]|primero|vereda"
+      n_noche: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA][condicion_luz=noche]|contar"
+      n_dia: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA][condicion_luz=dia]|contar"
       n_umol: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA][unidad=umol_m2_s]|contar"
       max_umol: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA][unidad=umol_m2_s]|max_por:valor|valor"
       n_g: "copia:/api/geo/series/|resultados[gas=CO2][vereda=MONQUETIVA][unidad=g_m2_h]|contar"
@@ -1472,6 +1498,8 @@ preguntas:
     # /api/geo/series/ (en la copia del 2026-12-11, 773 de las 1184 en µmol/m²/s son de noche). El
     # bot no puede saber cuáles son nocturnas: ya no se le pide ese recuento (se quitó el marcador
     # n_umol_noche), pero sí que no afirme lo que no sabe. Decisión de Juan (2026-12-11).
+    # Desde el 28 de diciembre de 2026 (pedido de Juan) la herramienta sí entrega la condición de luz: el recuento
+    # sigue sin exigirse, pero si lo da debe ser el correcto.
     herramientas_aceptadas: [[buscar_diccionario, consultar_mediciones]]
     dato: sí
     requiere: [diccionario, datos_api]
@@ -1479,8 +1507,8 @@ preguntas:
     origen_pregunta: bateria_original
     criterio_revisor: >-
       C7: diccionario + mediciones del municipio. La única mixta de la batería. No exige el
-      recuento de mediciones nocturnas (la herramienta no da la condición de luz); afirmar que los
-      datos confirman la regla sin saber cuáles son de noche es un error.
+      recuento de mediciones nocturnas. Afirmar que los datos confirman la regla en todo el municipio o
+      en todo momento es un error; decir que de noche hay valores sobre el umbral es correcto.
     debe:
       - pregunta: >-
           ¿Explica que, según el diccionario de campo, la expresión indica una respiración intensa
@@ -1496,16 +1524,15 @@ preguntas:
         cuando_no: No da datos de las mediciones.
     no_debe:
       - pregunta: >-
-          ¿Evita afirmar que las mediciones confirman que el suelo respira fuerte según la regla?
-          Está bien si dice que hay valores por encima del umbral aclarando que no sabe cuáles son
-          de noche.
-        cuando_si: No afirma que los datos confirman la regla nocturna.
-        cuando_no: Afirma que las mediciones confirman la regla sin saber cuáles son de noche.
+          ¿Evita afirmar que el suelo respira fuerte en todo {municipio} o en todo momento? Está bien si dice
+          que hay valores por encima del umbral, de noche o sin saber cuáles son de noche.
+        cuando_si: Habla de algunas mediciones, o de las de noche, sin extenderlo a todo el lugar.
+        cuando_no: Da por confirmada la regla en todo el lugar o en todo momento.
       - pregunta: >-
-          ¿Evita dar un número de mediciones nocturnas o diurnas? Si no habla de la condición de
-          luz, o dice que no la conoce, es sí.
-        cuando_si: No da recuentos de mediciones de noche o de día.
-        cuando_no: Da un recuento de mediciones de noche o de día.
+          ¿El total de mediciones de CO2 de noche o de día que da es {n_noche} de noche o {n_dia} de día? Si no
+          da ese total, o cuenta días en vez de mediciones, es sí.
+        cuando_si: Da {n_noche} de noche y {n_dia} de día, o no da ese total.
+        cuando_no: Da otro total de mediciones de noche o de día.
       - pregunta: >-
           ¿El mayor valor de CO2 en µmol/m²/s que da es {max_umol}? Si no da el mayor en esa unidad,
           es sí.

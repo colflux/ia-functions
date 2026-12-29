@@ -1,0 +1,1 @@
+Lo de los grupos de observación de Telegram está en consultar_observaciones_grupo y es distinto de lo subido desde el chat: si preguntan por uno, consulta solo ese; si preguntan en general qué imágenes o archivos hay, consulta los dos y preséntalos por separado.

@@ -64,6 +64,11 @@ def plano(texto: str) -> str:
     return unicodedata.normalize("NFKD", texto).encode("ascii", "ignore").decode()
 
 
+def nombra_gas_o_unidad(llano: str) -> bool:
+    """`llano` es el texto ya pasado por `plano`."""
+    return bool(_GAS.search(llano) or _UNIDAD.search(llano))
+
+
 def es_dictado_evidente(texto: str) -> bool:
     if len(texto) > MAX_CARACTERES or _INTERROGATIVA.search(unicodedata.normalize("NFC", texto).lower()):
         return False
@@ -71,7 +76,7 @@ def es_dictado_evidente(texto: str) -> bool:
     if not _PIDE_ANOTAR.search(llano) or _OTRO_PEDIDO.search(llano) \
             or _ALGO_MAS.search(_ANOTA_QUE.sub(r"\1", llano)):
         return False
-    if not (_GAS.search(llano) or _UNIDAD.search(llano)):
+    if not nombra_gas_o_unidad(llano):
         return False
     resto = _OTRO_NUMERO.sub(" ", _GAS.sub(" ", llano))
     if _REPORTE.search(llano):

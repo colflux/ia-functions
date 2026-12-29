@@ -3,11 +3,14 @@
 `canales_sin_sesion` son los canales donde se entrega sin ella; los decide el YAML. Con sesión, o en uno de
 esos canales, es la oferta de siempre. La regla es solo del Excel: registrar una medición la exige siempre."""
 import logging
+import re
 from collections.abc import Iterable
+from datetime import date
 from typing import Any
 
 from app.domain.ports.user_directory import UserDirectory
 from app.domain.services.contexto import autorizacion_actual
+from app.domain.services.piezas.fecha_de_hoy import en_palabras
 from app.domain.services.piezas.frases import quitar_frases
 from app.domain.services.piezas.oferta_excel import OfertaExcel, pide_excel
 from app.domain.services.piezas.turno import Turno
@@ -20,6 +23,8 @@ SESION_VENCIDA = ("Tu sesión no es válida o expiró. Para descargar los datos 
 SIN_VERIFICAR = "No pude verificar tu sesión para preparar el Excel; intenta de nuevo más tarde."
 NOTA_SIN_EXCEL = ("No se preparó el Excel: hace falta iniciar sesión. Da los datos en el texto y no hables del Excel ni "
                   "de un botón de descarga: el chat agrega cómo obtenerlo.")
+
+_COMO_DESCARGAR = re.compile(r"desc[aá]rg|\bexporta|\binici\w+ (?:la |tu )?sesi[oó]n", re.IGNORECASE)
 
 
 class ExcelConSesion(OfertaExcel):
@@ -44,9 +49,16 @@ class ExcelConSesion(OfertaExcel):
             return super().aplicar(turno, respuesta)
         turno.hojas_excel.clear()
         limpia = quitar_frases(respuesta, _habla_del_excel)
-        if not (turno.hubo_datos or turno.acepta_excel or pide_excel(turno.texto)):
+        aviso = turno.sin_excel or SIN_SESION
+        if turno.acepta_excel or pide_excel(turno.texto):  # es lo que preguntó: va primero
+            # Cómo se descarga ya lo dice el aviso; el modelo agregaba pasos que la plataforma no tiene.
+            limpia = quitar_frases(limpia, _dice_como_descargar)
+            if not re.search(r"\d", limpia) and (hay := _lo_que_hay(turno)):
+                limpia = hay  # al quitar lo del Excel quedaba solo «Fuente: mediciones de COLFLUX»
+            return f"{aviso}\n\n{limpia}".strip()
+        if not turno.hubo_datos:
             return limpia or respuesta
-        return f"{limpia}\n\n{turno.sin_excel or SIN_SESION}".strip()
+        return f"{quitar_frases(limpia, _dice_como_descargar)}\n\n{aviso}".strip()  # lo dice una vez: el aviso
 
     def _impedimento(self) -> str | None:
         """Por qué no se puede entregar; None si la sesión vale. Se pregunta solo cuando hay algo que
@@ -59,6 +71,25 @@ class ExcelConSesion(OfertaExcel):
         except Exception as exc:
             logger.warning("EXCEL no se pudo verificar la sesión (%s)", type(exc).__name__)
             return SIN_VERIFICAR
+
+
+def _lo_que_hay(turno: Turno) -> str:
+    """Cuántas mediciones hay de lo que pidió descargar y de qué fechas, según lo que se consultó."""
+    frases = []
+    for r in (m.tool_result for m in turno.mensajes if m.role == "tool" and m.tool_name == "consultar_mediciones"):
+        if r.get("total_mediciones") and r.get("ambito"):
+            fechas = ""
+            if r.get("desde") and r.get("hasta"):
+                desde, hasta = (en_palabras(date.fromisoformat(r[k][:10])) for k in ("desde", "hasta"))
+                fechas = f", entre el {desde} y el {hasta}"
+            nivel, _, nombre = r["ambito"].partition(" ")
+            lugar = f"{nivel} {nombre.title()}" if nivel in ("municipio", "vereda", "departamento") else r["ambito"]
+            frases.append(f"Hay {r['total_mediciones']} mediciones de {r['gas']} ({lugar}){fechas}.")
+    return "\n".join(dict.fromkeys(frases))
+
+
+def _dice_como_descargar(frase: str) -> bool:
+    return bool(_COMO_DESCARGAR.search(frase))
 
 
 def _habla_del_excel(frase: str) -> bool:

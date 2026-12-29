@@ -95,12 +95,22 @@ class Turno:
     ajustes: tuple[Ajuste, ...] = ()                           # los del agente que responde
     mensajes: list[Message] = field(default_factory=list)      # la conversación que ve el modelo
     declarar: list[str] = field(default_factory=list)  # las que una pieza pide desde la primera vuelta
-    herramientas_usadas: list[str] = field(default_factory=list)
+    herramientas_usadas: list[str] = field(default_factory=list)  # también las que consultó el código
+    pedidas: list[str] = field(default_factory=list)  # solo las que pidió el modelo; lo lee la evaluación
     fuentes: list[dict] = field(default_factory=list)
     hojas_excel: list[dict] = field(default_factory=list)
     propuesta: PendingConfirmation | None = None
     hubo_datos: bool = False                # lo anota oferta_excel
+    departamentos: list[dict] = field(default_factory=list)  # los anota nombrar_departamentos
+    vereda_comun: str | None = None         # la anota decir_vereda: la de todos los sitios de un municipio
     sin_excel: str | None = None            # lo anota excel_con_sesion: por qué no se prepara
+    registro_incompleto: dict[str, Any] | None = None  # lo anota registro_claro: lo que falta para registrar
+    unidad_a_medias: str | None = None      # la anota unidad_completa: «nmol», sin área ni tiempo
+    lugares_por_nombre: dict[tuple[str, str], Any] = field(default_factory=dict)  # los anota todo_el_lugar
+    consultas_con_datos: list[bool] = field(default_factory=list)  # las anota solo_con_fuente
+    comparacion: tuple[str, bool] | None = None  # la anota sin_confirmar_de_mas: la conclusión y si depende de la hora
+    de_todo_el_proyecto: str | None = None  # lo anota decir_que_es_del_proyecto
+    metodo_sin_dato: bool = False           # lo anota sin_suponer_metodo
     frase_diccionario: str | None = None   # la anota frase_diccionario
     busqueda_diccionario: dict[str, Any] | None = None  # la previa, sin filtrar; None: no se ha hecho
     hay_terminos: bool = False  # esa búsqueda encontró en la pregunta alguna expresión del diccionario
@@ -140,6 +150,9 @@ class Rastro:
     causa: str = ""                   # por qué no pudo clasificar
     es_del_tema: float | None = None  # None: no se clasificó o no se pudo
     probabilidades: dict[str, float] = field(default_factory=dict)  # tema → probabilidad
+    # Las herramientas que pidió el modelo, sin las que consultó el código por su cuenta (búsquedas previas y
+    # consultas encadenadas). Detalle también: no distingue el camino.
+    pedidas: tuple[str, ...] = field(default=(), compare=False)
     # De la primera vuelta del agente que responde solo; vacíos si la respuesta la unieron varios. Son
     # detalle: dos preguntas atendidas por el mismo camino tienen rastros iguales aunque difieran aquí.
     ofrecidas: tuple[str, ...] = field(default=(), compare=False)  # las herramientas que se le declararon
@@ -177,10 +190,19 @@ class PasoPrevio:
 class PasoSalida:
     """Pieza de `salida`: transforma la respuesta del modelo."""
 
+    # Lo que devuelve `pedir_de_nuevo` pide consultar algo: el modelo lo lee como último mensaje, después de lo que iba a
+    # responder. Al final del prompt no lo atendía la mitad de las veces.
+    pide_consultar = False
+
     def al_usar_herramienta(self, turno: Turno, nombre: str, argumentos: dict[str, Any],
                             resultado: dict[str, Any]) -> None:
         """Se llama con el resultado de cada herramienta que pidió el modelo, antes de
         entregárselo. Para las piezas que necesitan saber qué datos hubo."""
+
+    def pedir_de_nuevo(self, turno: Turno, respuesta: str) -> str | None:
+        """Qué indicarle al modelo si la pieza dejaría la respuesta sin nada útil; None si no hace falta. Se le
+        pide una sola vez."""
+        return None
 
     def aplicar(self, turno: Turno, respuesta: str) -> str:
         raise NotImplementedError

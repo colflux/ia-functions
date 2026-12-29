@@ -1,0 +1,5 @@
+Pregunta: ¿El texto explica cómo hacer u obtener justo lo que la persona pide?
+
+Sí: Lo que el texto explica es lo mismo que la persona quiere lograr, aunque lo diga con otras palabras o sea un caso particular de eso.
+
+No: El texto explica cómo hacer otra cosa, cuenta una actividad que ya se hizo o solo toca el mismo tema, y no dice cómo lograr lo que la persona pide.

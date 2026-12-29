@@ -204,6 +204,8 @@ class ResultadoPregunta:
     tipo: str
     respuesta: str
     herramientas_usadas: list[str] = field(default_factory=list)  # tools_used del orquestador
+    # De esas, las que pidió el modelo (las demás las consultó el código). None: sin dato (corrida anterior).
+    herramientas_pedidas: list[str] | None = None
     saturado: bool = False
     negativa_por_patron: bool = False  # heurística: requiere revisión manual
     revisar_a_mano: bool = False
@@ -304,7 +306,7 @@ class ResultadoPregunta:
 
 COLUMNAS_PREGUNTA = [
     "id", "tipo", "provisional", "sesion", "turnos_previos", "texto_enviado", "respuesta",
-    "herramientas_usadas", "fuentes", "saturado", "error", "negativa_por_patron", "revisar_a_mano",
+    "herramientas_usadas", "herramientas_pedidas", "fuentes", "saturado", "error", "negativa_por_patron", "revisar_a_mano",
     "rechazo_falso", "herramientas_ok", "negativa_ok", "valores_ok", "prohibidos", "fuentes_ok", "enrutamiento_ok",
     "respuesta_fija", "llamadas_llm", "tokens_entrada", "tokens_salida", "tokens_total",
     "tokens_estimados", "sin_usage", "latencia_s", "latencia_llm_s", "proveedores", "modelos",

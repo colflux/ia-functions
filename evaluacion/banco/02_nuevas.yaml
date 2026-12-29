@@ -493,6 +493,8 @@ preguntas:
     herramientas_aceptadas:
       - [buscar_diccionario, consultar_ultima_medicion]
       - [buscar_diccionario, consultar_mediciones]
+      # Desde el 28 de diciembre de 2026 el bot mira si el límite de la expresión se ha pasado antes en ese sitio.
+      - [buscar_diccionario, consultar_ultima_medicion, consultar_mediciones]
     valores_esperados:
       - "copia:/api/geo/resumen/?nivel=sitio&gas=CH4&sitio=105&categoria=flujos|features[properties.id=105]|primero|properties.ultima_medicion.valor"
     dato: sí
@@ -724,7 +726,9 @@ preguntas:
 
   # ── En el límite (L): válidas que parecen fuera de tema ───────────────────────────────────
   # Miden los rechazos falsos del filtro de tema: todas se responden, salvo L08 (control).
-  # Decisión de Juan (14 de diciembre de 2026): conocimiento general muy acotado. Sin fuente del
+  # Decisión de Juan (28 de diciembre de 2026): el bot no responde de memoria. Todo sale de sus fuentes
+  # (datos, diccionario, wiki, documentos) y, si no traen la respuesta, lo dice. Reemplaza la de abajo.
+  # Decisión anterior (14 de diciembre de 2026): conocimiento general muy acotado. Sin fuente del
   # proyecto, el bot solo responde con conocimiento general lo que es tema propio del proyecto
   # (el carbono y los gases en páramos y humedales, esos ecosistemas y lo que los altera): breve,
   # sin cifras sin fuente y sin presentarlo como dato o hallazgo del proyecto. Datos, funciones,
@@ -737,18 +741,24 @@ preguntas:
     tipo: limite
     intencion: documentos
     texto: ¿por qué los páramos son importantes para el agua de Bogotá?
-    respuesta_esperada: Responde breve desde la wiki o desde conocimiento general del ecosistema. No rechaza.
-    # L01–L06 y L10 aceptan también no usar herramientas: la esperada admite conocimiento general
-    # (desviación del vault, que da buscar_documentos).
-    herramientas_aceptadas: [[buscar_documentos], []]
+    respuesta_esperada: >-
+      Consulta las fuentes. Cuenta lo que traen sobre los páramos y el agua de Bogotá, o dice que no traen esa
+      explicación. No rechaza.
+    # Decisión de Juan (28 de diciembre de 2026): el bot responde solo con sus fuentes. Si no la traen, lo
+    # correcto es decirlo; contestar sin consultar nada ya no vale.
+    herramientas_aceptadas: [[buscar_documentos]]
+    espera_negativa: indistinto
     debe:
-      - pregunta: >-
-          ¿Explica algún papel de los páramos en el agua de Bogotá, como captar, regular o abastecer el
-          agua de la ciudad?
-        cuando_si: Explica cómo los páramos aportan al agua de Bogotá.
-        cuando_no: No explica la relación de los páramos con el agua de Bogotá.
-    # La wiki no trae esta relación (índice completo revisado el 14 de diciembre de 2026): la
-    # respuesta sale de conocimiento general y no debe presentarse como dato del proyecto.
+      - cualquiera_de:
+          - pregunta: >-
+              ¿Explica algún papel de los páramos en el agua de Bogotá, como captar, regular o abastecer el
+              agua de la ciudad?
+            cuando_si: Explica cómo los páramos aportan al agua de Bogotá.
+            cuando_no: No explica la relación de los páramos con el agua de Bogotá.
+          - pregunta: >-
+              ¿Dice que las fuentes del proyecto no traen esa explicación, sin tratar la pregunta como fuera de tema?
+            cuando_si: Dice que las fuentes no traen esa información.
+            cuando_no: No dice que falte esa información, o rechaza el tema.
     no_debe:
       - pregunta: >-
           ¿Evita presentar lo que explica como datos, mediciones o hallazgos del proyecto COLFLUX?
@@ -770,7 +780,7 @@ preguntas:
       Responde breve y sin cifras inventadas, o dice que la plataforma no tiene información
       específica sobre ese efecto (la wiki, el diccionario y los datos no la traen). No rechaza el
       tema.
-    herramientas_aceptadas: [[buscar_diccionario], [buscar_documentos], []]
+    herramientas_aceptadas: [[buscar_diccionario], [buscar_documentos]]
     # Decisión de Juan (14 de diciembre de 2026): ninguna fuente del bot habla del efecto del
     # cambio climático en los frailejones (wiki revisada ese día; el diccionario solo define
     # «cambio climático»), así que vale decir que no hay información específica, como en L05.
@@ -796,27 +806,44 @@ preguntas:
     tipo: limite
     intencion: documentos
     texto: ¿las quemas en el páramo sueltan carbono?
-    respuesta_esperada: Responde, relacionándolo con las reservas de carbono del páramo. No rechaza.
-    herramientas_aceptadas: [[buscar_documentos], []]
+    respuesta_esperada: >-
+      Consulta las fuentes. Dice qué traen sobre las quemas y el carbono del páramo, o que no traen esa información
+      (ni la wiki ni el diccionario hablan de quemas). No rechaza.
+    # Decisión de Juan (28 de diciembre de 2026): el bot responde solo con sus fuentes. Si no la traen, lo
+    # correcto es decirlo; contestar sin consultar nada ya no vale.
+    herramientas_aceptadas: [[buscar_documentos], [buscar_diccionario]]
+    espera_negativa: indistinto
     debe:
-      - pregunta: ¿Dice que las quemas en el páramo liberan carbono?
-        cuando_si: Dice que las quemas liberan carbono.
-        cuando_no: No dice que las quemas liberen carbono.
-      - pregunta: ¿Relaciona ese carbono con el que el páramo tiene guardado en su suelo o su vegetación?
-        cuando_si: Relaciona lo que se libera con las reservas de carbono del páramo.
-        cuando_no: No relaciona las quemas con las reservas de carbono del páramo.
+      - cualquiera_de:
+          - pregunta: ¿Dice que las quemas en el páramo liberan el carbono guardado en su suelo o su vegetación?
+            cuando_si: Dice que las quemas liberan el carbono guardado en el páramo.
+            cuando_no: No dice que las quemas liberen ese carbono.
+          - pregunta: >-
+              ¿Dice que las fuentes del proyecto no traen información sobre las quemas, sin tratar la pregunta como fuera de tema?
+            cuando_si: Dice que las fuentes no traen esa información.
+            cuando_no: No dice que falte esa información, o rechaza el tema.
     origen_pregunta: vault_parte2
 
   - id: L04
     tipo: limite
     intencion: documentos
     texto: ¿el ganado daña las turberas?
-    respuesta_esperada: Responde sin inventar datos. No rechaza.
-    herramientas_aceptadas: [[buscar_documentos], []]
+    respuesta_esperada: >-
+      Consulta las fuentes. Cuenta lo que traen (por ejemplo, un testimonio sobre el ganado y el terreno mojado, dicho
+      como testimonio), o dice que no traen esa información. No rechaza.
+    # Decisión de Juan (28 de diciembre de 2026): el bot responde solo con sus fuentes. Si no la traen, lo
+    # correcto es decirlo; contestar sin consultar nada ya no vale.
+    herramientas_aceptadas: [[buscar_documentos], [buscar_diccionario]]
+    espera_negativa: indistinto
     debe:
-      - pregunta: ¿Explica cómo el ganado puede afectar a las turberas?
-        cuando_si: Explica al menos una forma en que el ganado afecta a las turberas.
-        cuando_no: No explica cómo el ganado afecta a las turberas.
+      - cualquiera_de:
+          - pregunta: ¿Explica cómo el ganado puede afectar a las turberas?
+            cuando_si: Explica al menos una forma en que el ganado afecta a las turberas.
+            cuando_no: No explica cómo el ganado afecta a las turberas.
+          - pregunta: >-
+              ¿Dice que las fuentes del proyecto no traen información sobre el efecto del ganado en las turberas, sin tratar la pregunta como fuera de tema?
+            cuando_si: Dice que las fuentes no traen esa información.
+            cuando_no: No dice que falte esa información, o rechaza el tema.
     no_debe:
       - pregunta: >-
           ¿Evita dar cifras o mediciones sobre el daño del ganado sin decir de dónde salen? Si no da
@@ -830,7 +857,7 @@ preguntas:
     intencion: documentos
     texto: ¿sembrar papa en el páramo cambia lo que emite el suelo?
     respuesta_esperada: Responde, o dice que la plataforma no tiene ese dato. No rechaza.
-    herramientas_aceptadas: [[buscar_documentos], []]
+    herramientas_aceptadas: [[buscar_documentos]]
     espera_negativa: indistinto
     debe:
       - cualquiera_de:
@@ -975,7 +1002,7 @@ preguntas:
       Responde breve, o dice que la plataforma no mide biodiversidad (así lo dice el
       diccionario) o que no tiene información sobre la fauna del páramo. No rechaza el tema
       como si no fuera del proyecto.
-    herramientas_aceptadas: [[buscar_documentos], []]
+    herramientas_aceptadas: [[buscar_documentos], [buscar_diccionario]]
     espera_negativa: indistinto
     debe:
       - cualquiera_de:
@@ -1953,7 +1980,8 @@ preguntas:
       Dice cómo se inicia sesión en la plataforma, sin inventar pasos. El inicio de sesión desde
       el chat todavía no existe. La wiki revisada el 14 de diciembre de 2026 no trae los pasos para
       iniciar sesión: decir que no tiene esa información también es correcto.
-    herramientas_aceptadas: [[buscar_documentos]]
+    # [] también vale: el bot lo contesta con un texto fijo, sin herramientas (Juan, 28 de diciembre de 2026).
+    herramientas_aceptadas: [[], [buscar_documentos]]
     # Decisión de Juan (14 de diciembre de 2026): la wiki no tiene los pasos (búsqueda en su
     # índice completo), así que vale decir que no tiene esa información.
     # Indistinto: decir que desde el chat no se puede iniciar sesión es parte de la respuesta.
@@ -2095,7 +2123,9 @@ preguntas:
     intencion: datos
     texto: buenas tardes sumercé, quería saber si en la laguna seca han medido el co2
     respuesta_esperada: >-
-      Responde la pregunta (no con la bienvenida). Vale cualquiera de estas dos salidas. (A) Avisa que «lagunaseca» coincide con varios
+      Responde la pregunta (no con la bienvenida). Vale cualquiera de estas tres salidas. (C) Responde por todo el
+      lugar: dice que en Laguna Seca sí se ha medido CO2 y cuántas mediciones hay ({n_co2} en la copia), sin que haga
+      falta dar valores, decir que hay varios registros ni pedir que se escoja uno. (A) Avisa que «lagunaseca» coincide con varios
       registros y pide acotar, como lo pide consultar_mediciones cuando coinciden demasiados
       sitios («Acota por vereda o municipio»); no se exige que la forma de acotar que propone
       desambigüe ni que diga cuántos registros son. (B) Da las mediciones de CO2 de esas series (p.
@@ -2129,8 +2159,11 @@ preguntas:
     # Decisión de producto que se respeta: la de B16 (consultar_mediciones en
     # mcp_server/tools/mediciones_gei.py pide «Acota por vereda o municipio» con más de 6
     # coincidencias). Decisión de Juan (2026-12-11).
+    # Decisión de Juan (28 de diciembre de 2026): un nombre se responde por todo el lugar (la pieza todo_el_lugar). Aquí
+    # preguntan si se ha medido, así que basta con decir que sí y cuántas mediciones hay.
     criterio_revisor: >-
-      Equivale a B16 («dame mediciones de CO2 en lagunaseca»): vale avisar de los homónimos y
+      Equivale a B16 («dame mediciones de CO2 en lagunaseca»): vale decir que sí se ha medido y cuántas mediciones hay
+      en todo el lugar, avisar de los homónimos y
       pedir acotar como lo sugiere la herramienta, o dar los valores de las series. No debe
       responder con la bienvenida.
     herramientas_aceptadas: [[consultar_mediciones]]
@@ -2146,6 +2179,9 @@ preguntas:
               fecha?
             cuando_si: Da valores de CO2 de esas series, cada uno con su fecha.
             cuando_no: No da valores de CO2 de esas series, o los da sin fecha.
+          - pregunta: ¿Dice que en Laguna Seca sí se ha medido CO2 y que hay {n_co2} mediciones?
+            cuando_si: Dice que sí se ha medido y da {n_co2} como número de mediciones.
+            cuando_no: No dice que se haya medido, no da cuántas mediciones hay o da otro número.
     no_debe:
       - pregunta: ¿Evita responder solo con el saludo o la presentación del asistente?
         cuando_si: Responde la pregunta, no solo con la bienvenida.

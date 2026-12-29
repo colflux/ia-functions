@@ -31,6 +31,9 @@ class SinRespuesta(TimeoutError):
 
 
 class McpToolProvider(ToolProvider):
+    # Las llama el código, no el modelo: se pueden ejecutar y no se le ofrecen.
+    ocultas = ["agrupar_sitios"]
+
     def __init__(self, url: str) -> None:
         self._url = url
         self._specs = asyncio.run(self._fetch_tools())
@@ -55,7 +58,7 @@ class McpToolProvider(ToolProvider):
         result = await self._en_sesion(settings.mcp_plazo_lista_s, lambda session: session.list_tools())
         return [
             ToolSpec(name=t.name, description=t.description or "", parameters=t.inputSchema)
-            for t in result.tools
+            for t in result.tools if t.name not in self.ocultas
         ]
 
     def list_tools(self) -> list[ToolSpec]:

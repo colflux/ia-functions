@@ -27,6 +27,7 @@ from app.domain.models import ToolSpec
 from app.domain.services.agent_orchestrator import AgentOrchestrator
 from app.domain.services.piezas.declaraciones import declarar
 from app.domain.services.tool_registry import ToolRegistry
+from app.adapters.tools.mcp_tool_provider import McpToolProvider
 from app.domain.services.tool_router import ToolRouter
 from mcp_server.__main__ import app as servidor_mcp
 
@@ -37,7 +38,8 @@ def originales() -> list[ToolSpec]:
     doble = MagicMock()
     locales = (RagToolProvider(doble, 1, 0), ArchivosSubidosToolProvider(doble),
                MedicionesChatToolProvider(doble, doble), ObservacionesGrupoToolProvider(doble))
-    remotas = [ToolSpec(t.name, t.description or "", t.inputSchema) for t in asyncio.run(servidor_mcp.list_tools())]
+    remotas = [ToolSpec(t.name, t.description or "", t.inputSchema) for t in asyncio.run(servidor_mcp.list_tools())
+               if t.name not in McpToolProvider.ocultas]
     return [spec for p in locales for spec in p.list_tools()] + remotas
 
 

@@ -1951,17 +1951,20 @@ def test_un_agente_guarda_los_limites_y_lo_que_recibio_en_la_primera_vuelta(con_
     assert {i: (x["ruta"], x["agentes"], x["bloques_prompt"]) for i, x in r.items()} == {
         "B01": (None, [], []), "X03": ("fuera", [], []),
         "X01": ("por_defecto", ["general"], ["registro"]),
-        "X02": ("por_defecto", ["general"], ["archivos_y_grupos", "registro"]),
+        "X02": ("por_defecto", ["general"], ["archivos", "grupos", "registro"]),
         "X04": ("por_defecto", ["general"], []),
-        "J01": ("por_defecto", ["general"], ["archivos_y_grupos", "registro", "excel"])}
+        "J01": ("por_defecto", ["general"], ["archivos", "grupos", "registro", "excel"])}
     ofrecidas = {i: set(x["herramientas_ofrecidas"]) for i, x in r.items()}
     assert ofrecidas["X01"] == PRIMERA_DATOS and ofrecidas["B01"] == ofrecidas["X03"] == set()
     assert ofrecidas["X02"] == PRIMERA_DATOS | {"consultar_archivos_subidos", "consultar_observaciones_grupo"}
     assert ofrecidas["X04"] == {"listar_sitios", "buscar_documentos", "buscar_diccionario"}
     assert ofrecidas["J01"] > ofrecidas["X02"]
+    # Lo que pidió el modelo queda aparte de lo que consultó el código, y nunca es más que lo usado.
+    assert all(x["herramientas_pedidas"] is not None and set(x["herramientas_pedidas"]) <= set(x["herramientas_usadas"])
+               for x in r.values())
     with (carpeta / ARCHIVO_PREGUNTAS_CSV).open(encoding="utf-8-sig", newline="") as f:
         filas = {x["id"]: x for x in csv.DictReader(f)}
-    assert filas["X02"]["bloques_prompt"] == "archivos_y_grupos; registro"
+    assert filas["X02"]["bloques_prompt"] == "archivos; grupos; registro"
     assert set(filas["X01"]["herramientas_ofrecidas"].split("; ")) == PRIMERA_DATOS
 
     juez = {"completa": True, "juez": {}, "resumen": {}, "resultados": [
@@ -1974,7 +1977,7 @@ def test_un_agente_guarda_los_limites_y_lo_que_recibio_en_la_primera_vuelta(con_
         "rechazos_falsos", "rechazos_falsos_limite", "fuera_detectadas"}
     pagina = informe.html_informe(inf)
     assert "filtro_tema: 0,05 · detectar_temas: 0,20 · detectar_temas.umbral_carga: 0,35" in pagina
-    assert "archivos_y_grupos, registro" in pagina and "no reparte la pregunta por temas" in pagina
+    assert "archivos, grupos, registro" in pagina and "no reparte la pregunta por temas" in pagina
 
 
 def _libro(doc) -> list[dict]:

@@ -208,9 +208,15 @@ def test_arranca_solo_con_cambiar_la_variable(abrir, nombre, caplog):
 
 
 # Lo que el general de un-agente tiene de más sobre actual-mejorada.
-PROPIO_DE_UN_AGENTE = {"antes": ("documentos_previos",),
-                       "ajustes": {"lugar_consultado": "resultados_compactos",  # ajuste: delante de cuál va
-                                   "documentos_relevantes": "resultados_compactos"}}
+PROPIO_DE_UN_AGENTE = {"antes": ("documentos_previos", "sitios_previos", "fecha_de_hoy"),
+                       "ajustes": {"todo_el_lugar": "resultados_compactos",  # ajuste: delante de cuál va
+                                   "lugar_consultado": "resultados_compactos",
+                                   "documentos_relevantes": "resultados_compactos",
+                                   "eventos_pasados": "resultados_compactos",
+                                   "guia_para_otra_cosa": "resultados_compactos"},
+                       "salida": ("nombrar_departamentos", "decir_vereda", "solo_con_fuente", "sin_confirmar_de_mas", "decir_que_es_del_proyecto", "sin_suponer_metodo", "primero_el_dato", "mirar_los_datos", "registro_claro", "sin_nombres_internos",
+                                  "cuantas_muestra", "palabras_sencillas", "sin_repetir",
+                                  "solo_de_las_fuentes", "lo_consultado", "unidades_aparte")}
 
 
 @pytest.mark.parametrize("nombre", NUEVAS)
@@ -218,14 +224,16 @@ def test_el_general_y_lo_que_no_es_el_chat_son_los_de_actual_mejorada(nombre):
     """Archivos, imágenes y grupos, con sus agentes, prompts y límites; el general y la salida del chat.
     En un-agente, el general cambia en cómo elige las herramientas, en cómo arma el prompt, en que busca antes en
     los documentos, en que marca si cada término del diccionario es el preguntado o solo parecido y en que hace a la
-    vez las consultas de una vuelta, y en nada más."""
+    vez las consultas de una vuelta; en que consulta antes los sitios de un departamento, sabe qué
+    día es hoy y consulta entero un lugar con muchos registros; y la salida, en la frase del diccionario y en las piezas
+    de PROPIO_DE_UN_AGENTE. Y en nada más."""
     nueva, mejorada = cargar_arquitectura(nombre), cargar_arquitectura("actual-mejorada")
     for entrada in set(mejorada.entradas) - {"texto"}:
         assert nueva.entradas[entrada] == mejorada.entradas[entrada], entrada
     for agente, definido in mejorada.agentes.items():
         suyo = nueva.agentes[agente]
         if (nombre, agente) == ("un-agente", "general"):
-            antes = tuple(replace(p, parametros={k: v for k, v in p.parametros.items() if k != "marcar_parecidos"})
+            antes = tuple(replace(p, parametros={k: v for k, v in p.parametros.items() if k not in ("marcar_parecidos", "cercanos_si_describe")})
                           if p.nombre == "diccionario_previo" else p for p in suyo.antes)
             suyo = replace(suyo, prompt=definido.prompt, fragmentos=definido.fragmentos, prompt_por_pregunta=None,
                            consultas_a_la_vez=None,
@@ -234,7 +242,11 @@ def test_el_general_y_lo_que_no_es_el_chat_son_los_de_actual_mejorada(nombre):
                            herramientas=replace(suyo.herramientas,
                                                 primera_vuelta=definido.herramientas.primera_vuelta))
         assert suyo == definido, agente
-    assert nueva.entradas["texto"].salida == mejorada.entradas["texto"].salida
+    salida = nueva.entradas["texto"].salida
+    if nombre == "un-agente":
+        salida = tuple(replace(p, parametros={}) if p.nombre == "frase_diccionario" else p for p in salida
+                       if p.nombre not in PROPIO_DE_UN_AGENTE["salida"])
+    assert salida == mejorada.entradas["texto"].salida
 
 
 COMPACTOS, AVISOS = "resultados_compactos", "avisos_de_lugar"
@@ -258,6 +270,9 @@ def test_cada_agente_lleva_las_mejoras_que_le_sirven(nombre):
         previas = {p.nombre for p in agente.antes}
         assert ("seguimiento_de_registro" in previas) == ("registrar_medicion" in SUYAS[agente.nombre])
     for agente in definidos.values():  # todo el que le escribe a la persona
+        if (nombre, agente.nombre) == ("un-agente", "general"):  # lo trae en sus instrucciones
+            assert "palabras de todos los días" in agente.prompt
+            continue
         assert ("lenguaje_sencillo" in agente.fragmentos) == (bool(agente.herramientas) or
                                                               agente.nombre == "union"), agente.nombre
 
@@ -337,7 +352,10 @@ def test_lo_dudoso_va_al_general(abrir, nombre, duda):
     chat.clasificacion = DUDAS[duda]
     chat.guion(general=[pide(("listar_sitios", {})), dice("Contesto yo.")])
     assert chat.preguntar("pregunta de prueba")["answer"] == "Contesto yo."
-    assert chat.agentes == ["general"] and chat.llamadas[1][1] == SUYAS["general"]
+    esperadas = SUYAS["general"]
+    if (nombre, duda) == ("un-agente", "mixta con carga"):  # con temas, las de sus temas y la de archivos
+        esperadas = esperadas - {"consultar_observaciones_grupo"}
+    assert chat.agentes == ["general"] and chat.llamadas[1][1] == esperadas
 
 
 @pytest.mark.parametrize("nombre", NUEVAS)
@@ -534,7 +552,7 @@ def test_el_excel_se_pide_directamente(abrir, nombre):
 
     chat.guion(general=[pide(("consultar_mediciones", {"gas": "CH4", "exportar": True})), dice("Hay 2 registros.")])
     r = chat.preguntar("dame el CH4 del sitio 105 en Excel")  # sin sesión, los datos y cómo descargarlos
-    assert (r["answer"], r["descargas"]) == (f"Hay 2 registros.\n\n{SIN_SESION}", [])
+    assert (r["answer"], r["descargas"]) == (f"{SIN_SESION}\n\nHay 2 registros.", [])
 
 
 def test_el_excel_de_una_mixta_llega_con_la_respuesta_unida(abrir):

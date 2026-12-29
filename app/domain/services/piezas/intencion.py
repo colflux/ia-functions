@@ -50,6 +50,11 @@ def _previa(turno: Turno) -> tuple[bool, str | None]:
     return conversacion_previa(turno.historial, turno.texto_fuera)
 
 
+def pregunta_anterior(turno: Turno) -> str | None:
+    """La que da contexto a un seguimiento, si la hay."""
+    return _previa(turno)[1]
+
+
 def _regla(turno: Turno) -> str | None:
     # El Excel lo atiende el general, que tiene todas las herramientas que exportan: el historial
     # guarda los textos, no qué agente contestó la pregunta anterior.

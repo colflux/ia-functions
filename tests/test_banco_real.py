@@ -225,10 +225,11 @@ def test_nuevas_marcas():
     # las audite una persona.
     assert {i for i, p in por_id.items() if p.provisional} == {"M06", "M08", *MIXTAS_SIN_AUDITAR}
     assert {i for i, p in por_id.items() if p.espera_negativa == "indistinto"} == {
-        "L05", "L07", "L09", "L10", "W05", "S04", "S05", "V05", "M01", "M05", "M06", "M13", "M16", "X3.1"}
-    # L01–L06 y L10 admiten conocimiento general: también valen sin herramientas.
-    for id_ in ("L01", "L02", "L03", "L04", "L05", "L06", "L10"):
-        assert [] in por_id[id_].herramientas_aceptadas, id_
+        "L01", "L03", "L04", "L05", "L07", "L09", "L10", "W05", "S04", "S05", "V05", "M01", "M05", "M06", "M13", "M16", "X3.1"}
+    # El bot responde solo con sus fuentes (28 de diciembre de 2026): sin consultar nada solo vale el rechazo de L06.
+    for id_ in ("L01", "L02", "L03", "L04", "L05", "L10"):
+        assert [] not in por_id[id_].herramientas_aceptadas, id_
+    assert [] in por_id["L06"].herramientas_aceptadas
     # listar_sitios como auxiliar la tolera el código: ningún conjunto la repite junto a una consulta.
     consultas = {"consultar_mediciones", "consultar_promedio", "consultar_ultima_medicion", "consultar_datos_campo",
                  "registrar_medicion"}

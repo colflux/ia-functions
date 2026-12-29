@@ -217,6 +217,7 @@ def juntar(turno: Turno, entregaron: Iterable[Turno], fuentes_diccionario: list[
     usadas = [HERRAMIENTA_DICCIONARIO] if hay_terminos else []
     for suyo in entregaron:
         usadas += suyo.herramientas_usadas
+        unido.pedidas += suyo.pedidas
         unido.fuentes += suyo.fuentes
         for hoja in suyo.hojas_excel:
             if hoja not in unido.hojas_excel:
@@ -224,7 +225,11 @@ def juntar(turno: Turno, entregaron: Iterable[Turno], fuentes_diccionario: list[
         unido.hubo_datos = unido.hubo_datos or suyo.hubo_datos
         unido.sin_excel = unido.sin_excel or suyo.sin_excel
         unido.frase_diccionario = unido.frase_diccionario or suyo.frase_diccionario
+        unido.comparacion = unido.comparacion or suyo.comparacion
+        unido.de_todo_el_proyecto = unido.de_todo_el_proyecto or suyo.de_todo_el_proyecto
+        unido.metodo_sin_dato = unido.metodo_sin_dato or suyo.metodo_sin_dato
     unido.herramientas_usadas = list(dict.fromkeys(usadas))
+    unido.pedidas = list(dict.fromkeys(unido.pedidas))
     return unido
 
 

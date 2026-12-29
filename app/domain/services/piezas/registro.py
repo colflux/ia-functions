@@ -22,7 +22,7 @@ from app.domain.services.piezas.dictado import (
 from app.domain.services.piezas.frases import quitar_frases
 from app.domain.services.piezas.oferta_excel import OFERTA_EXCEL
 from app.domain.services.piezas.turno import Ajuste, PasoEntrada, PasoPrevio, PasoSalida, Responder, Turno
-from app.domain.services.piezas.unidad import dijo_la_unidad, unica_completa
+from app.domain.services.piezas.unidad import base_dicha, dijo_la_unidad, unica_completa
 
 AVISO_SESION = ("Para registrar mediciones tienes que iniciar sesión en la plataforma con una cuenta de nivel "
                 "reportador. No se guardó nada: cuando inicies sesión, vuelve a escribirme la medición.")
@@ -168,6 +168,7 @@ class UnidadCompleta(Ajuste):
         if herramienta != HERRAMIENTA_DE_CARGA or not argumentos.get("unidad") \
                 or dijo_la_unidad(argumentos["unidad"], _textos_del_registro(turno)):
             return argumentos, None
+        turno.unidad_a_medias = base_dicha(argumentos["unidad"], _textos_del_registro(turno))
         return {c: v for c, v in argumentos.items() if c != "unidad"}, AVISO_UNIDAD
 
 
@@ -191,6 +192,8 @@ class ConfirmoConPropuesta(PasoSalida):
         limpia = quitar_frases(respuesta, la_pide)
         if limpia == quitar_frases(respuesta, lambda _: False):
             return respuesta
-        if limpia and uso_la_herramienta:  # lo que queda ya pide lo que dijo la herramienta
+        # Lo que queda ya pide lo que dijo la herramienta. Y si no se está registrando nada, «no se guardó nada» sobra:
+        # se le decía a quien solo preguntó si hay mediciones.
+        if limpia and (uso_la_herramienta or not registrando):
             return limpia
         return f"{limpia}\n\n{AVISO_SIN_PROPUESTA if turno.con_sesion else AVISO_SESION}".strip()

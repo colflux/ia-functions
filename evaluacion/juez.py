@@ -752,7 +752,8 @@ def _herramientas_vigentes(corrida: dict[str, Any], preguntas: dict[str, Pregunt
         antes = r.get("herramientas_ok")
         if p is None or p.id not in aceptadas or antes is None:
             continue
-        ahora = herramientas_correctas(p, list(r.get("herramientas_usadas") or []), auxiliares)
+        ahora = herramientas_correctas(p, list(r.get("herramientas_usadas") or []), auxiliares,
+                                       pedidas=r.get("herramientas_pedidas"))
         if ahora is not None and ahora != antes:
             cambios[p.id] = (bool(antes), bool(ahora))
     return cambios

@@ -17,7 +17,7 @@ logger = logging.getLogger("uvicorn.error")
 
 
 def prompt_inicial(agente: Agente, turno: Turno, ofrecidas: Iterable[ToolSpec]) -> tuple[str, tuple[str, ...]]:
-    """El prompt de la primera vuelta y los bloques que lleva; desde la segunda va `agente.prompt`.
+    """El prompt de una vuelta y los bloques que lleva; desde la segunda va `agente.prompt`, salvo con `despues`.
     `ofrecidas` son las herramientas que se declaran en esa vuelta, vengan de donde vengan."""
     opcion = agente.prompt_por_pregunta
     if opcion is None:

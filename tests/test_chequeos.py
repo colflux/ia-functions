@@ -163,6 +163,19 @@ def test_auxiliar_prohibida_hace_fallar(banco, monkeypatch):
     assert herramientas_correctas(banco.por_id("H4"), ["consultar_mediciones"]) is True
 
 
+def test_lo_que_consulto_el_codigo_cumple_pero_nunca_sobra(banco, monkeypatch):
+    monkeypatch.delenv(VAR_AUXILIARES, raising=False)
+    datos, usadas = banco.por_id("H1"), ["consultar_mediciones", "buscar_documentos"]
+    assert herramientas_correctas(datos, usadas, pedidas=["consultar_mediciones"]) is True   # la agregó el código
+    assert herramientas_correctas(datos, usadas, pedidas=usadas) is False                    # la pidió el modelo
+    assert herramientas_correctas(datos, usadas) is False                                    # corrida sin el dato
+    assert herramientas_correctas(banco.por_id("H6"), ["buscar_documentos"], pedidas=[]) is True
+    assert herramientas_correctas(datos, ["buscar_documentos"], pedidas=[]) is False         # falta la aceptada
+    # Prohibida: falla la agregue quien la agregue.
+    assert herramientas_correctas(banco.por_id("H4"), ["buscar_diccionario", "consultar_mediciones"],
+                                  pedidas=["consultar_mediciones"]) is False
+
+
 def test_archivos_subidos_solo_con_buscar_documentos_o_consultar_mediciones(banco, monkeypatch):
     # El orquestador solo la encadena cuando buscar_documentos o consultar_mediciones (sin
     # datos en la plataforma) la piden con «consultar_tambien».

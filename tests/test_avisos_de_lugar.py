@@ -49,7 +49,7 @@ def backend(monkeypatch):
         "features": [{"properties": {"id": s["id"], "promedio": 1.0}} for s in sitios]})
     monkeypatch.setattr(backend_client, "get_geo_ids", lambda: [
         {c: s[c] for c in ("vereda", "municipio", "departamento")} for s in sitios])
-    monkeypatch.setattr(backend_client, "get_proyectos", lambda: [{"id": 3, "nombre": "SWAMP"}])
+    monkeypatch.setattr(backend_client, "get_proyectos", lambda: [{"id": 3, "nombre": "SWAMP"}, {"id": 9, "nombre": "IDEAM"}])
     monkeypatch.setattr(backend_client, "get_mediciones", lambda **_: [])
     return sitios
 

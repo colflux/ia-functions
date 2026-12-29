@@ -38,6 +38,9 @@ class SeleccionHerramientas:
         elegidas = turno.disponibles
         if primera.por_tema is not None:
             elegidas = self._de_los_temas(turno, primera.por_tema)
+        elif primera.solo is not None:
+            # Todas si no hay ninguna registrada: su servidor está caído.
+            elegidas = agregar([], turno.disponibles, primera.solo) or turno.disponibles
         elif self._enrutador and primera.mas_parecidas is None:
             elegidas = self._enrutador.elegir(turno.texto, turno.disponibles)
         elif self._enrutador:
@@ -53,6 +56,14 @@ class SeleccionHerramientas:
             # «dámelo en Excel» no se parece a ninguna herramienta.
             elegidas = agregar(elegidas, turno.disponibles, primera.si_pide_excel)
         return elegidas
+
+    def siguientes(self, turno: Turno, primeras: list[ToolSpec]) -> list[ToolSpec]:
+        """Las que se declaran desde la segunda vuelta. Todas, si la definición no trae `despues` o si no hubo temas con
+        qué elegir las primeras. El modelo puede llamar a cualquiera de las disponibles aunque no se le declare."""
+        primera = self._definidas.primera_vuelta if self._definidas else None
+        if primera is None or primera.despues is None or (primera.por_tema is not None and not turno.temas):
+            return turno.disponibles
+        return agregar(primeras, turno.disponibles, primera.despues)
 
     @staticmethod
     def _de_los_temas(turno: Turno, paquetes: Mapping[str, tuple[str, ...]]) -> list[ToolSpec]:

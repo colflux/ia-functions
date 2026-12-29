@@ -42,7 +42,8 @@ from app.domain.services.consumo import es_anonimo
 from app.domain.services.contexto import autorizacion_actual
 from app.domain.services.piezas import Servicios, construir
 from app.domain.services.piezas.cierre import (
-    INDICACION_CIERRE, NOTA_REPETIDA, NOTA_SIN_MAS_BUSQUEDAS, es_respuesta, sin_restos,
+    INDICACION_CIERRE, INDICACION_ESCRITAS, NOTA_REPETIDA, NOTA_SIN_MAS_BUSQUEDAS, consultas_escritas, es_respuesta,
+    sin_restos,
 )
 from app.domain.services.piezas.declaraciones import declarar
 from app.domain.services.piezas.diccionario_previo import DiccionarioPrevio
@@ -248,7 +249,7 @@ class AgentOrchestrator:
     def _llenar_rastro(rastro: Rastro, turno: Turno, ruta: Ruta) -> None:
         """Los agentes no van aquí: cada uno se anota cuando se llama."""
         rastro.ruta, rastro.temas = ruta.nombre, turno.temas
-        rastro.agentes = rastro.fallaron = rastro.ofrecidas = rastro.bloques = ()
+        rastro.agentes = rastro.fallaron = rastro.ofrecidas = rastro.bloques = rastro.pedidas = ()
         if turno.clasificacion is not None:
             rastro.clasificada, rastro.causa = True, turno.clasificacion.causa
             rastro.es_del_tema = turno.clasificacion.es_del_tema
@@ -272,6 +273,7 @@ class AgentOrchestrator:
     def _responder_con_agente(self, turno: Turno, agente: _AgenteListo, external_user_id: str,
                               rastro: Rastro) -> dict:
         reply = self._trabajar(turno, agente, agente.antes, rastro=rastro)
+        rastro.pedidas = tuple(dict.fromkeys(turno.pedidas))
         if reply and reply.text:
             answer = reply.text
         elif turno.fuentes:
@@ -323,6 +325,7 @@ class AgentOrchestrator:
             rastro.fallaron += (varios.union,)
             return None
         unido = juntar(turno, [t for n, t in turnos.items() if n not in fallaron], fuentes, bool(terminos))
+        rastro.pedidas = tuple(unido.pedidas)
         return self._entregar(unido, con_aviso(respuesta, faltaron), external_user_id)
 
     def _investigar(self, turno: Turno, agente: _AgenteListo, temas: tuple[str, ...]) -> str | None:
@@ -353,9 +356,13 @@ class AgentOrchestrator:
         else:
             inicial, bloques = prompt_inicial(agente.definicion, turno, visibles)
             completo = agente.definicion.prompt
+        siguientes = agente.seleccion.siguientes(turno, visibles)
+        if len(siguientes) < len(turno.disponibles) and not self._system_prompt:
+            completo, _ = prompt_inicial(agente.definicion, turno, siguientes)
         if rastro:
             rastro.ofrecidas, rastro.bloques = tuple(t.name for t in visibles), bloques
-        return self._conversar(turno, agente.definicion, visibles, inicial + indicaciones, completo + indicaciones)
+        return self._conversar(turno, agente.definicion, visibles, inicial + indicaciones, completo + indicaciones,
+                               siguientes)
 
     def _entregar(self, turno: Turno, answer: str, external_user_id: str) -> dict:
         """Lo que se hace una sola vez con la respuesta: piezas de salida, Excel, guardar el turno."""
@@ -376,17 +383,21 @@ class AgentOrchestrator:
             "descargas": descargas,
         }
 
-    def _conversar(self, turno: Turno, agente: Agente, visibles: list, inicial: str,
-                   completo: str) -> ModelReply | None:
+    def _conversar(self, turno: Turno, agente: Agente, visibles: list, inicial: str, completo: str,
+                   siguientes: list) -> ModelReply | None:
         """El bucle de tool-calling: lo que el modelo responde cuando deja de pedir herramientas, o su
         última respuesta si se le acabaron las vueltas. Con cierre_obligado, en la última ya no las
         puede pedir, y lo que no sea una respuesta no sale de aquí (None). Lo mismo pasa antes si insiste
         en buscar cuando ya no le quedan búsquedas (`limite_busquedas` del turno). Con exigir_registro, si
-        contesta un registro sin llamar a su herramienta, se le pide una sola vez que la llame."""
+        contesta un registro sin llamar a su herramienta, se le pide una sola vez que la llame. Una pieza de
+        salida (`pedir_de_nuevo`) puede pedir una vez que consulte algo y otra que escriba la respuesta de nuevo."""
         llm = self._modelos.get(agente.nombre, self._llm)
         tope = agente.consultas_a_la_vez or 1
         reply = None
-        cierre = insiste = False
+        cierre = insiste = por_consultar = consulto = False
+        reescribir: str | None = None  # lo que se le indica si hay que pedirle otra vez la respuesta: una sola vez
+        nota: list[Message] = []  # si lo que se le indica es consultar algo: su borrador y la indicación, para una llamada
+        primera: ModelReply | None = None  # la que se le pidió escribir de nuevo por una pieza de salida
         sin_registro: ModelReply | None = None  # lo que contestó antes del reintento de exigir_registro
         for vuelta in range(agente.max_vueltas):
             if turno.detenido:  # ya nadie espera la respuesta: no se gasta otra llamada
@@ -399,7 +410,9 @@ class AgentOrchestrator:
             # imitaba el protocolo en texto plano e inventaba resultados. Por eso
             # en el cierre siguen declaradas y es el proveedor quien las prohibe.
             # Solo cambia lo que lee el modelo: el enrutador ya eligió con las originales.
-            declaradas = declarar(visibles if vuelta == 0 else turno.disponibles, agente.herramientas)
+            # Con `despues`, las que casi nunca se usaban no van: 1 de 543 respuestas pidió otra. Las que ya usó siempre van.
+            declaradas = declarar(visibles if vuelta == 0 else agregar(siguientes, turno.disponibles,
+                                                                       turno.herramientas_usadas), agente.herramientas)
             # El prompt sigue a las herramientas: con todas declaradas hacen falta todos sus bloques.
             prompt = inicial if vuelta == 0 else completo
             cierre = insiste or (agente.cierre_obligado and vuelta == agente.max_vueltas - 1)
@@ -408,7 +421,10 @@ class AgentOrchestrator:
             else:
                 if sin_registro and HERRAMIENTA_DE_CARGA not in turno.herramientas_usadas:
                     prompt = f"{prompt}\n\n{INDICACION_REGISTRO}"
-                reply = llm.converse(turno.mensajes, declaradas, prompt)
+                if reescribir and not por_consultar:
+                    prompt = f"{prompt}\n\n{reescribir}"
+                reply = llm.converse([*turno.mensajes, *nota], declaradas, prompt)
+                nota = []
             if turno.detenido:  # el plazo venció mientras respondía: lo que pidió ya no se ejecuta
                 return None
             if cierre or not reply.tool_calls:
@@ -419,6 +435,29 @@ class AgentOrchestrator:
                                 HERRAMIENTA_DE_CARGA)
                     sin_registro = reply
                     continue
+                if (agente.cierre_obligado and not cierre and not reescribir
+                        and consultas_escritas(reply.text or "")):
+                    logger.info("AGENTE %s escribió consultas en la respuesta: se le pide otra vez", agente.nombre)
+                    reescribir = INDICACION_ESCRITAS
+                    continue
+                # Una vez para que consulte y otra para que la escriba de nuevo: lo segundo se ve con lo que consultó.
+                if (agente.cierre_obligado and not cierre and not reply.saturado
+                        and (not reescribir or (por_consultar and vuelta + 1 < agente.max_vueltas))):
+                    consulto, reescribir = por_consultar, None
+                    for pieza in self._salida:
+                        if consulto and pieza.pide_consultar:
+                            continue
+                        reescribir = pieza.pedir_de_nuevo(turno, reply.text or "")
+                        if reescribir:
+                            por_consultar = pieza.pide_consultar
+                            break
+                    if reescribir:
+                        if por_consultar:
+                            nota = [Message(role="assistant", text=reply.text), Message(role="user", text=reescribir)]
+                            siguientes = turno.disponibles  # la que se le pide puede no estar entre las de sus temas
+                        logger.info("AGENTE %s: una pieza de salida pide otra respuesta", agente.nombre)
+                        primera = reply
+                        continue
                 break
             turno.mensajes.append(Message(role="assistant", text=reply.text, tool_calls=reply.tool_calls))
             encadenadas: list[dict] = []
@@ -432,6 +471,8 @@ class AgentOrchestrator:
         if sin_registro and HERRAMIENTA_DE_CARGA not in turno.herramientas_usadas \
                 and (reply.saturado or not es_respuesta(reply, turno.disponibles)):
             reply = sin_registro  # el reintento no sirvió de nada: queda lo que ya había contestado
+        if primera and (reply.saturado or not es_respuesta(reply, turno.disponibles)):
+            reply = primera
         reply = sin_restos(reply, turno.disponibles)  # lo que quede sin JSON de argumentos es lo que sale
         if (cierre or agente.cierre_obligado) and not es_respuesta(reply, turno.disponibles):
             # Sin el texto: puede traer lo que escribió la persona.
@@ -465,6 +506,8 @@ class AgentOrchestrator:
              if c.permitida and not c.repetida and not c.frenada], tope))
         for consulta in consultas:
             call = consulta.call
+            if consulta.permitida:  # también si no se ejecuta por repetida: la decisión fue del modelo
+                turno.pedidas.append(call.name)
             if consulta.repetida:
                 logger.info("HERRAMIENTA %s | repetida: no se ejecuta otra vez", call.name)
                 turno.agregar_resultado(consulta.pedida, {"nota": NOTA_REPETIDA})
@@ -527,6 +570,7 @@ class AgentOrchestrator:
         turno.fuentes.extend(result.pop("sources", None) or [])
         for pieza in self._salida:
             pieza.al_usar_herramienta(turno, call.name, call.arguments, result)
+        result.pop("por_dia", None)  # detalle para las piezas: el modelo recibe lo que ellas concluyen
 
         proposal = result.pop("pending_confirmation", None)
         herramienta_confirmar = result.pop("confirmar_con", None)
