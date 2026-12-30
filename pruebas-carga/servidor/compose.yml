@@ -1,0 +1,56 @@
+# Instancia desechable para pruebas de carga. No es el bot publicado (colflux-bot) ni la evaluación.
+# Los datos salen de una copia local: colflux.com queda anulado con extra_hosts.
+name: colflux-carga
+x-sin-produccion: &sin-produccion
+  extra_hosts: ["colflux.com:127.0.0.1", "www.colflux.com:127.0.0.1"]
+services:
+  api:
+    <<: *sin-produccion
+    image: colflux-bot-api:${COMMIT:?falta COMMIT}
+    env_file:
+      - ../colflux-eval/ia-functions/.env
+      - ../colflux-bot/.env
+    environment:
+      ARQUITECTURA: ${ARQUITECTURA:-un-agente}
+      DATABASE_URL: postgresql://colflux:colflux-carga@db:5432/colflux_ia
+      BACKEND_API_BASE_URL: http://datos:9000
+      LLM_PROVIDER: cerebras
+      LLM_RESPALDO: ""
+      CEREBRAS_MODEL: gpt-oss-120b
+      CONSUMO_ORIGEN: carga
+      RETRIEVAL_TOP_K: "8"
+      RETRIEVAL_MIN_SCORE: "0.78"
+      EMBEDDING_MODEL: intfloat/multilingual-e5-base
+      EMBEDDING_DIM: "768"
+      BUCKET_NAME: ""
+      MCP_SERVERS: colflux-backend=http://mcp-backend:8000/mcp
+      WIKI_URL: ""
+      OMP_NUM_THREADS: "${HILOS:-2}"   # 2 es lo que usa hoy el bot en esta máquina
+    ports: ["127.0.0.1:18020:8000"]
+    depends_on:
+      db: { condition: service_healthy }
+      mcp-backend: { condition: service_started }
+    volumes: ["modelos:/root/.cache/huggingface:ro"]
+  mcp-backend:
+    <<: *sin-produccion
+    image: colflux-bot-api:${COMMIT}
+    command: python -m mcp_server
+    environment: { MCP_PORT: 8000, BACKEND_API_BASE_URL: "http://datos:9000" }
+    depends_on: [datos]
+  datos:
+    <<: *sin-produccion
+    image: colflux-bot-api:${COMMIT}
+    command: python /datos.py
+    volumes:
+      - ./datos.py:/datos.py:ro
+      - ../colflux-eval/ia-functions/evaluacion/datos/copia_api.json:/copia.json:ro
+  db:
+    image: pgvector/pgvector:pg16
+    environment: { POSTGRES_USER: colflux, POSTGRES_PASSWORD: colflux-carga, POSTGRES_DB: colflux_ia }
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U colflux -d colflux_ia"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+volumes:
+  modelos: { external: true, name: colflux-bot_modelos }
