@@ -6,7 +6,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 from mcp_server import backend_client
-from mcp_server.geografia import id_de_nivel, nivel_de
+from mcp_server.geografia import en_su_nivel, id_de_nivel, nivel_de
 from mcp_server.backend_client import GASES
 from mcp_server.texto import en_cifras, nombre_y_parque
 
@@ -146,6 +146,7 @@ def consultar_mediciones(gas: str = "CO2", sitio: str | int = "", vereda: str = 
     if g not in GASES:
         return {"error": "Gas no reconocido.", "gases_validos": sorted(GASES),
                 "nota": f"La plataforma solo mide {', '.join(sorted(GASES))}: dilo en la respuesta."}
+    vereda, municipio, departamento = en_su_nivel(vereda, municipio, departamento)
     tope = max(1, min(int(limite or 10), 30))
     filas: list[dict] = []
     ambito = "todos los sitios"

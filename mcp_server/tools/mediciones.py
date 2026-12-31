@@ -9,7 +9,7 @@ from mcp_server.backend_client import GASES
 from mcp_server.catalogo import CATEGORIAS
 from mcp_server.texto import normalizar
 from mcp_server.tools.mediciones_gei import NOTA_METODO
-from mcp_server.geografia import id_de_nivel, nivel_de
+from mcp_server.geografia import en_su_nivel, id_de_nivel, nivel_de
 
 
 NOTA_SIN_UNIDAD = (
@@ -77,6 +77,7 @@ def consultar_promedio(variable: str = "", sitio: str | int | None = None,
     if error:
         return error
 
+    vereda, municipio, departamento = en_su_nivel(vereda, municipio, departamento)
     # «promedio de CO2 en Cundinamarca»: el modelo pasaba el departamento como sitio.
     if sitio and not (vereda or municipio or departamento):
         nivel = nivel_de(sitio)

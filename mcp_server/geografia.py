@@ -57,3 +57,29 @@ def nivel_de(texto: str) -> str:
             if v == normalizar(props.get(campo)):
                 return campo
     return ""
+
+
+def en_su_nivel(vereda: str, municipio: str, departamento: str) -> tuple[str, str, str]:
+    """(vereda, municipio, departamento) con cada nombre en el nivel que le toca.
+
+    «Monquetiva» pedida como municipio es una vereda: sin esto se contestaba que
+    allí no hay mediciones. Un nombre solo se mueve si en su nivel no hay ninguno
+    parecido, es exactamente el de otro y ese otro no trae ya un nombre distinto."""
+    dados = {"vereda": vereda or "", "municipio": municipio or "", "departamento": departamento or ""}
+
+    def mal_puestos(lugares: list[dict]) -> list[str]:
+        return [n for n, d in dados.items()
+                if normalizar(d) and not any(normalizar(d) in normalizar(p.get(n)) for p in lugares)]
+
+    if not any(normalizar(d) for d in dados.values()):
+        return dados["vereda"], dados["municipio"], dados["departamento"]
+    # Los sitios primero: incluyen los lugares sin mediciones y casi siempre bastan.
+    lugares = backend_client.get_sitios()
+    if mal_puestos(lugares):
+        lugares = [*lugares, *backend_client.get_geo_ids()]
+        for nivel in mal_puestos(lugares):
+            nombre = dados[nivel]
+            suyo = next((n for p in lugares for n in NIVELES if normalizar(nombre) == normalizar(p.get(n))), None)
+            if suyo and normalizar(dados[suyo]) in ("", normalizar(nombre)):
+                dados[nivel], dados[suyo] = "", nombre
+    return dados["vereda"], dados["municipio"], dados["departamento"]

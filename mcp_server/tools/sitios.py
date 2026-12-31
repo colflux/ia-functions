@@ -6,6 +6,7 @@ import logging
 
 from mcp_server import backend_client
 from mcp_server.backend_client import GASES
+from mcp_server.geografia import en_su_nivel
 from mcp_server.texto import en_cifras, normalizar
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,7 @@ def listar_sitios(departamento: str = "", municipio: str = "", vereda: str = "",
         if uno:
             return {"nivel": "sitio", "total_sitios": 1, "mostrados": 1, "sitios": uno}
     sitios = backend_client.get_sitios(filtro or None)
+    vereda, municipio, departamento = en_su_nivel(vereda, municipio, departamento)
     sitios = _acotar(sitios, "departamento", departamento)
     sitios = _acotar(sitios, "municipio", municipio)
     sitios = _acotar(sitios, "vereda", vereda)
